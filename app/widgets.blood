@@ -1,0 +1,199 @@
+namespace leaf
+
+// Numeric actions are sent by GTK callbacks on the same thread.
+const QUIT: u32 = 1
+const FILE: u32 = 2
+const FOLDER: u32 = 3
+const QUERY: u32 = 4
+const ENTER: u32 = 5
+const MONO: u32 = 6
+const PLUM: u32 = 7
+const NIGHT: u32 = 8
+const SMALLER: u32 = 9
+const LARGER: u32 = 10
+const SIDEBAR: u32 = 11
+const OUTLINE: u32 = 12
+const NEXT: u32 = 13
+const PREV: u32 = 14
+const RESIZE: u32 = 15
+const SCROLL: u32 = 16
+const REVEAL: u32 = 17
+const TYPING: u32 = 18
+const SHOW_DOC: u32 = 1000
+const SECTION: u32 = 2000
+const FOLLOW: u32 = 10000
+
+struct Screen {
+    window: W
+    css: W
+    title: W
+    sidebar: W
+    folder: W
+    files: W
+    search: W
+    hint: W
+    match_bar: W
+    counter: W
+    switch_a: W
+    switch_b: W
+    moon: W
+    page: W
+    sheet: W
+    aside: W
+    headings: W
+    reading: W
+    notice: W
+}
+
+fn icon(key: str) -> W needs { Gtk } {
+    provide { std.mem.Arena } {
+        let image = Gtk.image(std.ffi.CStr.from_str(key) ?? c"", 1)
+        Gtk.image_size(image,16)
+        image
+    }
+}
+
+struct ButtonText {
+    caption: str
+    hint: str
+}
+
+fn button(id: u32, key: str, glyph: str, text: ButtonText) -> W needs { Gtk } {
+    let caption = text.caption
+    let hint = text.hint
+    let w = Gtk.button()
+    name(w, key)
+    let row = Gtk.row(0,7)
+    if !glyph.is_empty() { pack(row,icon(glyph)) }
+    if !caption.is_empty() {
+        let t = label(caption,"buttonText")
+        if key == "file" || key == "current" || key == "toc" || key == "here" {
+            Gtk.max_chars(t,1)
+            Gtk.ellipsis(t,3)
+        } else { Gtk.x(t,0.5) }
+        fill(row,t)
+    }
+    Gtk.add(w,row)
+    if !hint.is_empty() { tooltip(w,hint) }
+    Gtk.watch(w,c"clicked",id)
+    w
+}
+
+fn tool(id: u32, symbol: str, text: str, hint: str) -> W needs { Gtk } {
+    button(id,"tool",symbol,ButtonText { caption: text.clone(), hint: hint.clone() })
+}
+
+fn scroll_area(parent: W, content: W) -> W needs { Gtk } {
+    let area = Gtk.scroll(0,0)
+    Gtk.policy(area,2,1)
+    Gtk.add(area,content)
+    fill(parent,area)
+    area
+}
+
+fn screen() -> Screen needs { Gtk } {
+    let window = Gtk.window(0)
+    Gtk.title(window,c"Leaf")
+    Gtk.size(window,1280,840)
+    name(window,"leaf")
+    Gtk.icon_name(window,c"accessories-text-editor")
+    Gtk.watch(window,c"destroy",QUIT)
+    Gtk.keys(window)
+    Gtk.resize(window,RESIZE)
+    let css = Gtk.provider()
+    Gtk.register(Gtk.screen(),css,700)
+
+    let bar = Gtk.bar()
+    name(bar,"bar")
+    Gtk.titlebar(window,bar)
+    Gtk.bar_close(bar,1)
+    Gtk.bar_left(bar,label("Leaf","brand"))
+    Gtk.bar_left(bar,tool(SIDEBAR,"sidebar-show-symbolic","","切换文档栏"))
+    Gtk.bar_left(bar,tool(FILE,"document-open-symbolic","打开文件","打开 Markdown 文件  ·  Ctrl+O"))
+    Gtk.bar_left(bar,tool(FOLDER,"folder-symbolic","文件夹","打开文件夹  ·  Ctrl+Shift+O"))
+    let title = label("","title")
+    Gtk.max_chars(title,26)
+    Gtk.ellipsis(title,2)
+    Gtk.bar_center(bar,title)
+    Gtk.bar_right(bar,tool(OUTLINE,"sidebar-show-right-symbolic","","切换目录"))
+    let night = Gtk.button()
+    name(night,"moon")
+    let moon = icon("weather-clear-night-symbolic")
+    Gtk.add(night,moon)
+    Gtk.watch(night,c"clicked",NIGHT)
+    tooltip(night,"切换深浅模式")
+    Gtk.bar_right(bar,night)
+    Gtk.bar_right(bar,tool(LARGER,"","A+","增大字号  ·  Ctrl++"))
+    Gtk.bar_right(bar,tool(SMALLER,"","A−","缩小字号  ·  Ctrl+-"))
+
+    let surface = Gtk.row(0,0)
+    name(surface,"surface")
+    Gtk.add(window,surface)
+    let sidebar = Gtk.row(1,0)
+    name(sidebar,"shelf")
+    Gtk.request(sidebar,242,-1)
+    pack(surface,sidebar)
+    let search = Gtk.entry()
+    name(search,"search")
+    let overlay = Gtk.overlay()
+    Gtk.add(overlay,search)
+    let hint = label("搜索全文       Ctrl K","hint")
+    Gtk.over(overlay,hint)
+    Gtk.passthrough(overlay,hint,1)
+    Gtk.watch(search,c"changed",TYPING)
+    Gtk.max_length(search,128)
+    Gtk.entry_chars(search,12)
+    Gtk.watch(search,c"search-changed",QUERY)
+    Gtk.watch(search,c"activate",ENTER)
+    pack(sidebar,overlay)
+    let match_bar = Gtk.row(0,1)
+    name(match_bar,"focusrow")
+    let counter = label("","counter")
+    fill(match_bar,counter)
+    pack(match_bar,tool(PREV,"go-up-symbolic","","上一个匹配段落"))
+    pack(match_bar,tool(NEXT,"go-down-symbolic","","下一个匹配段落"))
+    pack(sidebar,match_bar)
+    let folder = label("","summary")
+    Gtk.max_chars(folder,1)
+    Gtk.ellipsis(folder,3)
+    pack(sidebar,folder)
+    let files = Gtk.row(1,0)
+    let _ = scroll_area(sidebar,files)
+    let switches = Gtk.row(0,3)
+    name(switches,"switches")
+    Gtk.equal(switches,1)
+    let switch_a = button(MONO,"chosen","",ButtonText { caption: "黑白灰", hint: "黑白灰" })
+    let switch_b = button(PLUM,"choice","",ButtonText { caption: "紫红色", hint: "紫红色" })
+    fill(switches,switch_a)
+    fill(switches,switch_b)
+    pack(sidebar,switches)
+    pack(sidebar,label("只读    ·    仅在本机打开","private"))
+
+    let center = Gtk.row(1,0)
+    fill(surface,center)
+    let notice = label("","notice")
+    Gtk.wrap(notice,1)
+    Gtk.max_chars(notice,1)
+    pack(center,notice)
+    let sheet = Gtk.row(1,0)
+    name(sheet,"sheet")
+    // Paint the full scrollable width, including the margins around the reading column.
+    let canvas = Gtk.row(1,0)
+    name(canvas,"canvas")
+    fill(canvas,sheet)
+    let page = scroll_area(center,canvas)
+    name(page,"page")
+    Gtk.watch(Gtk.get_scroll(page),c"value-changed",SCROLL)
+
+    let aside = Gtk.row(1,0)
+    name(aside,"aside")
+    Gtk.request(aside,209,-1)
+    pack(surface,aside)
+    pack(aside,label("本文目录","contents"))
+    let headings = Gtk.row(1,0)
+    let _ = scroll_area(aside,headings)
+    let reading = label("","reading")
+    pack(aside,reading)
+
+    Screen { window, css, title, sidebar, folder, files, search, hint, match_bar, counter, switch_a, switch_b, moon, page, sheet, aside, headings, reading, notice }
+}

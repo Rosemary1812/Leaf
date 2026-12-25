@@ -1,0 +1,100 @@
+namespace leaf
+
+struct Document {
+    path: str
+    blocks: Vec<book.Block>
+    chars: u64
+    index: str
+}
+
+fn documents(files: Vec<reader.File>) -> Vec<Document> {
+    let output: Vec<Document> = []
+    let total: u64 = 0
+    for f in files {
+        let blocks = book.parse(f.source)
+        // Keep the native view bounded even for Markdown with many tiny rows.
+        let widgets = blocks.len()
+        let plain = ""
+        let chars: u64 = 0
+        for b in blocks {
+            widgets += b.cells.len()
+            plain.push(b.text)
+            plain.push("\n")
+            for c in b.text.chars() { if c > 32 { chars += 1 } }
+        }
+        total += widgets
+        if widgets > 4096 || total > 65536 || blocks.is_empty() { return [] }
+        output.push(Document { path: f.path.clone(), blocks: move blocks, chars, index: std.text.lower(plain) })
+    }
+    output
+}
+
+fn basename(path: str) -> str {
+    let parts = path.split("/")
+    parts[parts.len()-1].clone()
+}
+
+fn display_name(path: str) -> str {
+    let name = basename(path)
+    let n: u64 = if std.text.ascii_lower_str(name).ends_with(".markdown") { 9 } else { 3 }
+    if name.len() > n { name[0..name.len()-n].clone() } else { name }
+}
+
+fn folder_name(path: str) -> str {
+    let base = basename(path)
+    if path.len() == base.len() { "" } else { path[0..path.len()-base.len()-1].clone() }
+}
+
+fn find_docs(docs: Vec<Document>, q: str) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for i in 0..docs.len() {
+        if q.is_empty() || docs[i].index.contains(q) || std.text.lower(docs[i].path).contains(q) {
+            out.push(i)
+        }
+    }
+    out
+}
+
+fn find_blocks(d: Document, q: str) -> Vec<u64> {
+    let out: Vec<u64> = []
+    if !q.is_empty() {
+        for i in 0..d.blocks.len() {
+            if std.text.lower(d.blocks[i].text).contains(q) { out.push(i) }
+        }
+    }
+    out
+}
+
+fn linked_document(docs: Vec<Document>, at: u64, link: str) -> u64 {
+    if link.is_empty() { return docs.len() }
+    let path = reader.resolve(docs[at].path, link)
+    for i in 0..docs.len() { if docs[i].path == path { return i } }
+    docs.len()
+}
+
+fn anchor(d: Document, link: str) -> u64 {
+    let mark = link.find("#") ?? link.len()
+    if mark == link.len() { return 0 }
+    let target = std.text.lower(link[mark+1..link.len()].clone())
+    let used = Set.new<str>()
+    for i in 0..d.blocks.len() {
+        if d.blocks[i].kind != "heading" { continue }
+        let base = std.text.lower(d.blocks[i].text.trim()).replace(" ","-")
+        let key = base.clone()
+        let n: u64 = 0
+        while used.contains(key) {
+            n += 1
+            key = "$base-$n"
+        }
+        if key == target { return i }
+        let _ = used.insert(move key)
+    }
+    0
+}
+
+fn imported(path: str) -> Vec<Document> needs { std.sys.Fs, std.os.Libc } {
+    try { documents(reader.collect(path)?) } catch {
+        std.sys.IoError { .. } => [],
+        std.os.Errno { .. } => [],
+    }
+}

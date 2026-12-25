@@ -1,0 +1,13 @@
+Package {
+    name: "leaf"
+    entry: "leaf.main"
+    deps: [Dep { name: "book" }, Dep { name: "reader", caps: [.Fs], allow_ffi: true }]
+    caps: [.Fs, .Stdio, .Env]
+    ffi: Ffi {
+        symbols: ["gtk_*","gdk_*","g_*","leaf_*","pango_*"]
+        linux: Link {
+            c_sources: ["signals.c"]
+            libs: ["gtk-3", "gdk-3", "gobject-2.0", "glib-2.0", "pango-1.0"]
+        }
+    }
+}

@@ -1,0 +1,175 @@
+namespace book
+
+/// Owned display data. Only markup is Pango input. Cells, text and link are plain text.
+pub struct Block {
+    pub kind: str
+    pub text: str = ""
+    pub markup: str = ""
+    pub level: u64 = 0
+    pub cells: Vec<str> = []
+    pub link: str = ""
+}
+
+priv struct Line {
+    priv block: Block
+    priv images: u64 = 0
+    priv underline: bool = false
+}
+
+/// In a text node no attribute or tag can be created by the source. Replace
+/// control bytes that could terminate a native string or invalidate markup.
+priv fn literal(mut b: Block, bytes: [u8]) {
+    let start: u64 = 0
+    for i in 0..bytes.len {
+        let c = bytes[i]
+        if (c < 32 && c != '\n' && c != '\t') || c == 127 {
+            append(mut b, std.text.from_utf8_slice(bytes[start..i]) ?? "")
+            append(mut b, "�")
+            start = i + 1
+        }
+    }
+    append(mut b, std.text.from_utf8_slice(bytes[start..bytes.len]) ?? "")
+}
+
+priv fn append(mut b: Block, s: str) {
+    b.text.push(s)
+    b.markup.push(s.replace("&","&amp;").replace("<","&lt;").replace(">","&gt;"))
+}
+
+/// A logical path only. The host must resolve it against the selected document map.
+priv fn relative(dest: [u8]) -> str {
+    if dest.len == 0 || dest.len > 4096 { return "" }
+    let name = std.text.from_utf8_slice(dest) ?? ""
+    let hash = name.find("#") ?? name.len()
+    let path = std.text.ascii_lower_str(name[0..hash].clone())
+    if !path.ends_with(".md") && !path.ends_with(".markdown") && !(hash == 0 && name.len() > 1) { return "" }
+    if path.starts_with("/") || name.trim() != name { return "" }
+    for bad in [":", "\\", "?", "//", "%00", "%2f", "%5c", "%3a", "%2e"] {
+        if path.contains(bad) { return "" }
+    }
+    for c in name.chars() {
+        if c < 32 || c == 127 || (c >= 0x202a && c <= 0x202e) || (c >= 0x2066 && c <= 0x2069) { return "" }
+    }
+    name
+}
+
+priv fn inline_event(mut line: Line, event: md.Inline) {
+    match event {
+        .Text { text } => literal(mut line.block, text)
+        .Html { text } => literal(mut line.block, text)
+        .Autolink { text, .. } => literal(mut line.block, text)
+        .Code { text } => {
+            if line.images == 0 { line.block.markup.push("<tt>") }
+            literal(mut line.block, text)
+            if line.images == 0 { line.block.markup.push("</tt>") }
+        }
+        .Open { tag } => if line.images == 0 {
+            line.block.markup.push(match tag { .Em => "<i>", .Strong => "<b>", .Del => "<s>" })
+        }
+        .Close { tag } => if line.images == 0 {
+            line.block.markup.push(match tag { .Em => "</i>", .Strong => "</b>", .Del => "</s>" })
+        }
+        .Break { kind } => append(mut line.block, if kind is .Hard { "\n" } else { " " })
+        .Image { .. } => { line.images += 1 }
+        .EndImage => { line.images -= 1 }
+        .Link { dest, safe, .. } => if line.images == 0 && safe && line.block.link.is_empty() {
+            line.block.link = relative(dest)
+            if !line.block.link.is_empty() {
+                line.underline = true
+                line.block.markup.push("<u>")
+            }
+        }
+        .EndLink => if line.images == 0 && line.underline {
+            line.block.markup.push("</u>")
+            line.underline = false
+        }
+    }
+}
+
+priv fn cell(mut row: Line, mut inlines: md.Inlines, bytes: [u8]) {
+    if !row.block.cells.is_empty() { append(mut row.block, "\t") }
+    let start = row.block.text.len()
+    inlines.parse_cell(bytes, |event| { inline_event(mut row, event) })
+    let value = row.block.text[start..row.block.text.len()].clone()
+    row.block.cells.push(value)
+}
+
+priv fn table(mut out: Vec<Block>, mut inlines: md.Inlines, data: [u8], layout: md.TableLayout, columns: [md.TableColumn]) {
+    let header = Line { block: Block { kind: "th" } }
+    for i in layout.start..layout.end {
+        cell(mut header, mut inlines, columns[i].cell.slice(data))
+    }
+    out.push(move header.block)
+    let spans: Vec<md.Span> = []
+    let at = layout.body
+    let width = layout.end - layout.start
+    // Bound padding of short rows as in md's GFM renderers.
+    let padding = 1024 + data.len / 8
+    while at < data.len {
+        let end = std.bytes.find_byte(data, at, data.len, '\n')
+        let src = data[at..end]
+        md.split_table_row(src, mut spans)
+        let row = Line { block: Block { kind: "tr" } }
+        for i in 0..std.num.min(width, spans.len()) {
+            cell(mut row, mut inlines, spans[i].slice(src))
+        }
+        while row.block.cells.len() < width && padding > 0 {
+            cell(mut row, mut inlines, b"")
+            padding -= 1
+        }
+        out.push(move row.block)
+        at = end + 1
+    }
+}
+
+priv fn marker(kind: md.ListKind, task: md.TaskState) -> str {
+    match task {
+        .Checked => "☑ "
+        .Unchecked => "☐ "
+        .None => match kind { .Bullet => "• ", .Ordered { start } => "$start. " }
+    }
+}
+
+priv fn verbatim(kind: str, data: [u8]) -> Block {
+    let b = Block { kind: kind.clone() }
+    let end = if data.len > 0 && data[data.len - 1] == '\n' { data.len - 1 } else { data.len }
+    literal(mut b, data[0..end])
+    b
+}
+
+priv fn blocks(batch: md.Batch, mut inlines: md.Inlines, mut out: Vec<Block>) {
+    let quotes: u64 = 0
+    for i in 0..batch.events.len {
+        match batch.events[i] {
+            .Quote { count } => { quotes += count }
+            .EndQuote { count } => { quotes -= count }
+            .Heading { level, text } => {
+                let line = Line { block: Block { kind: "heading", level } }
+                inlines.parse(text.slice(batch.text), |event| { inline_event(mut line, event) })
+                out.push(move line.block)
+            }
+            .Para { text, .. } => {
+                let kind = if quotes > 0 { "quote" } else { "para" }
+                let line = Line { block: Block { kind } }
+                if i > 0 && batch.events[i - 1] is .Item { kind: list, task, .. } {
+                    line.block.kind = "item"
+                    append(mut line.block, marker(list, task))
+                }
+                inlines.parse(text.slice(batch.text), |event| { inline_event(mut line, event) })
+                out.push(move line.block)
+            }
+            .Rule => out.push(Block { kind: "rule" })
+            .Raw { text } => out.push(verbatim(if quotes > 0 { "quote" } else { "para" }, text.slice(batch.text)))
+            .Code { text, .. } => out.push(verbatim("code", text.slice(batch.text)))
+            .Table { text, layout } => table(mut out, mut inlines, text.slice(batch.text), layout, batch.columns)
+            _ => ()
+        }
+    }
+}
+
+/// Parse GitHub-flavored Markdown through the official native event pipeline.
+pub fn parse(source: str) -> Vec<Block> {
+    let out: Vec<Block> = []
+    md.parse_events(source, .Gfm, |batch, mut inlines| { blocks(batch, mut inlines, mut out) })
+    out
+}

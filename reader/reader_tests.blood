@@ -1,0 +1,51 @@
+namespace reader
+
+test "only scoped Markdown names are accepted" {
+    assert accepts("散步/湖边.MARKDOWN")
+    assert accepts("Book.Md")
+    for bad in ["", "../a.md", "/a.md", "x//a.md", "x/./a.md", "x/../a.md", ".git/a.md", "C:\\a.md", "x\na.md", "a.txt", "a.md.js"] {
+        assert !accepts(bad)
+    }
+}
+
+test "links resolve without consulting the file system" {
+    assert resolve("散步/湖边.md", "../林中.md#树") == "林中.md"
+    assert resolve("散步/湖边.md", "./林中.md") == "散步/林中.md"
+    assert resolve("散步/湖边.md", "#水") == "散步/湖边.md"
+    assert resolve("a.md", "") == "a.md"
+    assert resolve("../a.md", "b.md") == ""
+    for bad in ["../../other.md", "//example.org/a.md", "https://example.org/a.md", "file:a.md", "d\\a.md", "/a.md", ".x.md", "b.txt", "b.txt#x.md", "b.md/.", "b.txt?q=.md", "file:x/../ok.md"] {
+        assert resolve("notes/a.md", bad) == ""
+    }
+}
+
+test "reject traversal, hidden paths, empty input and filesystem root" {
+    for arg in ["", "/", "/./", "..", "a/../b", ".hidden/book.md", "a\\b.md"] {
+        assert (try components(arg)).is_err()
+    }
+    assert components("./")?.is_empty()
+    assert components("./docs//a.md")?.len() == 2
+}
+
+test "skip invalid UTF-8, embedded NULs and blank files but preserve valid Markdown" {
+    let docs = Collection {}
+    append(mut docs, "invalid.md", [255u8])?
+    append(mut docs, "null.md", [97u8, 0u8])?
+    append(mut docs, "blank.md", " \r\n")?
+    append(mut docs, "first.md", "# 菜单\n\n**one**\n")?
+    assert docs.files.len() == 1
+    assert docs.files[0].path == "first.md"
+    assert docs.files[0].source == "# 菜单\n\n**one**\n"
+}
+
+test "collection limits reject an entire over-budget selection" {
+    let full = Collection { bytes: INPUT_BYTES }
+    assert (try append(mut full, "extra.md", "# Title")).is_err()
+    assert full.files.is_empty()
+    let docs = Collection {}
+    for i in 0..FILE_LIMIT {
+        append(mut docs, "$i.md", "# Title")?
+    }
+    assert (try append(mut docs, "extra.md", "# Title")).is_err()
+    assert docs.files.len() == FILE_LIMIT
+}

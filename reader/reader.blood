@@ -1,0 +1,158 @@
+namespace reader
+
+priv const FILE_BYTES: u64 = 1_048_576
+priv const INPUT_BYTES: u64 = 16_777_216
+priv const FILE_LIMIT: u64 = 256
+
+pub struct File {
+    pub path: str
+    pub source: str
+}
+
+priv struct Collection {
+    files: Vec<File> = []
+    bytes: u64 = 0
+    entries: u64 = 0
+}
+
+/// Paths are logical keys inside the current selection, never URLs or OS paths.
+pub fn accepts(path: str) -> bool {
+    if path.is_empty() || path.len() > 4096 { return false }
+    let key = std.text.ascii_lower_str(path)
+    if !key.ends_with(".md") && !key.ends_with(".markdown") { return false }
+    if key.contains("\\") || key.contains(":") { return false }
+    for c in path.chars() {
+        if c < 32 || c == 127 || (c >= 0x202a && c <= 0x202e) || (c >= 0x2066 && c <= 0x2069) { return false }
+    }
+    let parts = path.split("/")
+    if parts.len() > 13 { return false }
+    for part in parts {
+        if part.is_empty() || part.starts_with(".") || part.len() > 255 { return false }
+    }
+    true
+}
+
+/// Resolve decoded links in memory only. Callers must check exact membership
+/// in the selected file list and must never open this result on disk.
+pub fn resolve(current: str, target: str) -> str {
+    if !accepts(current) || target.len() > 4096 { return "" }
+    let end = target.find("#") ?? target.len()
+    let link = target[0..end].clone()
+    if link.is_empty() { return current.clone() }
+    if link.ends_with(".") || link.starts_with("/") || link.contains("\\") || link.contains(":") || link.contains("?") { return "" }
+    let parts = current.split("/")
+    let _ = parts.pop() ?? ""
+    for part in link.split("/") {
+        if part.is_empty() { return "" }
+        if part == ".." {
+            if parts.is_empty() { return "" }
+            let _ = parts.pop() ?? ""
+        } else if part != "." {
+            if part.starts_with(".") { return "" }
+            parts.push(part.clone())
+        }
+    }
+    let key = std.text.join(parts, "/")
+    if accepts(key) { key } else { "" }
+}
+
+priv fn invalid() -> std.sys.IoError {
+    std.sys.io(.Invalid, "")
+}
+
+// Include skipped binary or malformed files in the I/O budget.
+priv fn append(mut docs: Collection, path: str, bytes: [u8]) fails { std.sys.IoError } {
+    if docs.bytes + bytes.len() > INPUT_BYTES { fail invalid() }
+    docs.bytes += bytes.len()
+    if std.bytes.find_byte(bytes, 0, bytes.len(), 0) < bytes.len() { return }
+    let source = std.text.from_utf8_slice(bytes) ?? ""
+    if source.trim().is_empty() { return }
+    if docs.files.len() >= FILE_LIMIT { fail invalid() }
+    docs.files.push(File { path: path.clone(), source: move source })
+}
+
+priv fn read_one(parent: std.os.DirFd, name: str, path: str, mut docs: Collection)
+    needs { std.sys.Fs, std.os.Libc } fails { std.sys.IoError, std.os.Errno } {
+    if !accepts(path) { return }
+    let fd = parent.open_at_bytes(name, std.sys.open_flags(.ReadNonBlockNoFollow), 0)?
+    defer std.os.close_quiet(move fd)
+    let st = std.sys.Fs.stat_fd(fd)?
+    if !(st.kind is .File) || st.nlink != 1 || st.len > FILE_BYTES { return }
+    let bytes = std.sys.Fs.read_regular_bounded_fd(fd, FILE_BYTES)?
+    append(mut docs, path, bytes)?
+}
+
+// All names are single components, never paths obtained from Markdown links.
+// Pin each directory and reapply O_NOFOLLOW on open even after a successful lstat.
+priv fn scan(dir: std.os.DirFd, prefix: str, depth: u64, mut docs: Collection)
+    needs { std.sys.Fs, std.os.Libc } fails { std.sys.IoError, std.os.Errno } {
+    let entries = dir.list_dir()?
+    docs.entries += entries.len()
+    if docs.entries > 4096 { fail invalid() }
+    let names: Vec<str> = []
+    for entry in entries {
+        if !entry.hidden && !entry.name.starts_with(".") && !entry.name.contains("\\") {
+            names.push(entry.name.clone())
+        }
+    }
+    names.sort()
+    for name in names {
+        let st = std.sys.stat_meta(dir.fstatat(name, std.os.AT_SYMLINK_NOFOLLOW)?)
+        let path = if prefix.is_empty() { name.clone() } else { "$prefix/$name" }
+        if st.kind is .Dir && depth < 12 {
+            let next = dir.open_dir_at_nofollow(name)?
+            defer std.os.DirFd.close_quiet(move next)
+            scan(next, path, depth + 1, mut docs)?
+        } else if st.kind is .File {
+            read_one(dir, name, path, mut docs)?
+        }
+    }
+}
+
+// Reject traversal before any I/O. Explicit "." means the working directory.
+priv fn components(arg: str) -> Vec<str> fails { std.sys.IoError } {
+    if arg.is_empty() || arg.contains("\\") || arg.len() > 4096 { fail invalid() }
+    for c in arg.chars() {
+        if c == 0 { fail invalid() }
+    }
+    let parts: Vec<str> = []
+    for part in arg.split("/") {
+        if part.is_empty() || part == "." { continue }
+        if part.starts_with(".") || parts.len() >= 64 { fail invalid() }
+        parts.push(part.clone())
+    }
+    if parts.is_empty() && arg.starts_with("/") { fail invalid() }
+    parts
+}
+
+priv fn select(dir: std.os.DirFd, parts: Vec<str>, at: u64, mut docs: Collection)
+    needs { std.sys.Fs, std.os.Libc } fails { std.sys.IoError, std.os.Errno } {
+    if at == parts.len() {
+        scan(dir, "", 0, mut docs)?
+        return
+    }
+    let name = parts[at]
+    let st = std.sys.stat_meta(dir.fstatat(name, std.os.AT_SYMLINK_NOFOLLOW)?)
+    if st.kind is .Dir {
+        let next = dir.open_dir_at_nofollow(name)?
+        defer std.os.DirFd.close_quiet(move next)
+        select(next, parts, at + 1, mut docs)?
+    } else if st.kind is .File && at + 1 == parts.len() {
+        read_one(dir, name, name, mut docs)?
+    } else {
+        fail invalid()
+    }
+}
+
+/// Read a single file or a bounded tree. Results contain only relative logical keys.
+/// Fail the selection atomically on I/O errors, global limits or no usable documents.
+pub fn collect(arg: str) -> Vec<File>
+    needs { std.sys.Fs, std.os.Libc } fails { std.sys.IoError, std.os.Errno } {
+    let parts = components(arg)?
+    let base = std.os.DirFd.open_dir_nofollow(if arg.starts_with("/") { "/" } else { "." })?
+    defer std.os.DirFd.close_quiet(move base)
+    let docs = Collection {}
+    select(base, parts, 0, mut docs)?
+    if docs.files.is_empty() { fail invalid() }
+    docs.files
+}

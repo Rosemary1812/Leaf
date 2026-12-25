@@ -1,0 +1,204 @@
+namespace leaf
+
+fn progress(mut s: App) needs { Gtk } {
+    let adj = Gtk.get_scroll(s.ui.page)
+    let y = Gtk.value(adj)
+    let end = Gtk.max_value(adj) - Gtk.page_size(adj)
+    let pct: u64 = if end <= 1.0 { 100 } else { (100.0 * std.num.max(0.0,y) / end + 0.5).to_u64() }
+    set_text(s.ui.reading,"阅读进度    ${std.num.min(100,pct)}%")
+    if s.layout.nav.is_empty() { return }
+    let active: u64 = 0
+    for i in 0..s.layout.at.len() {
+        let b = s.layout.at[i]
+        if Gtk.position(s.ui.sheet,s.layout.blocks[b]).to_f64() <= y + 58.0 { active = i }
+    }
+    if end > 0.0 && y >= end - 1.0 { active = s.layout.nav.len() - 1 }
+    if active != s.current_heading {
+        name(s.layout.nav[s.current_heading],"toc")
+        name(s.layout.nav[active],"here")
+        s.current_heading = active
+    }
+}
+
+fn reveal(mut s: App, i: u64) needs { Gtk } {
+    if i >= s.layout.blocks.len() { return }
+    if i == 0 { Gtk.change(Gtk.get_scroll(s.ui.page),0.0) }
+    else { Gtk.reveal(s.ui.page,s.ui.sheet,s.layout.blocks[i]) }
+    progress(mut s)
+    for k in 0..s.layout.at.len() {
+        if s.layout.at[k] == i {
+            name(s.layout.nav[s.current_heading],"toc")
+            name(s.layout.nav[k],"here")
+            s.current_heading = k
+        }
+    }
+}
+
+fn refresh_hits(s: App) needs { Gtk } {
+    Gtk.visible(s.ui.match_bar,if s.query.is_empty() { 0 } else { 1 })
+    let count = s.found.len()
+    let now = if count == 0 { 0u64 } else { s.hit + 1 }
+    set_text(s.ui.counter,"本篇    $now / $count 段")
+    for i in 0..count {
+        let ctx = Gtk.context(s.layout.blocks[s.found[i]])
+        Gtk.class_add(ctx,c"found")
+        if i == s.hit { Gtk.class_add(ctx,c"match") }
+        else { Gtk.class_remove(ctx,c"match") }
+    }
+}
+
+fn show(mut s: App, index: u64, at: u64) needs { Gtk } {
+    if index >= s.docs.len() { return }
+    note(s.ui,"")
+    s.doc = index
+    s.current_heading = 0
+    s.layout = draw_article(s.ui,s.docs,index)
+    draw_files(s)
+    s.found = find_blocks(s.docs[index],s.query)
+    s.hit = 0
+    refresh_hits(s)
+    s.pending = if at == 0 && !s.found.is_empty() { s.found[0] } else { at }
+    s.waiting = true
+    Gtk.later(REVEAL)
+}
+
+fn search(mut s: App) needs { Gtk } {
+    let q = std.text.lower(entry_value(s.ui.search).trim())
+    if q == s.query { return }
+    for i in s.found {
+        let ctx = Gtk.context(s.layout.blocks[i])
+        Gtk.class_remove(ctx,c"match")
+        Gtk.class_remove(ctx,c"found")
+    }
+    s.query = move q
+    draw_files(s)
+    s.found = find_blocks(s.docs[s.doc],s.query)
+    s.hit = 0
+    refresh_hits(s)
+    if !s.found.is_empty() {
+        let first = s.found[0]
+        reveal(mut s,first)
+    }
+}
+
+fn step_hit(mut s: App, id: u32) needs { Gtk } {
+    let count = s.found.len()
+    if count == 0 {
+        let ids = find_docs(s.docs,s.query)
+        if !ids.is_empty() { show(mut s,ids[0],0) }
+        return
+    }
+    if id == PREV { s.hit = (s.hit + count - 1) % count }
+    if id == NEXT || id == ENTER { s.hit = (s.hit + 1) % count }
+    refresh_hits(s)
+    let k = s.found[s.hit]
+    reveal(mut s,k)
+}
+
+fn open_path(mut s: App, path: str) needs { Gtk, std.sys.Fs, std.os.Libc } {
+    if path.is_empty() { return }
+    let docs = imported(path)
+    if docs.is_empty() {
+        note(s.ui,"未打开文档。请检查路径、权限、文件大小和 UTF-8 编码。")
+        return
+    }
+    s.docs = move docs
+    s.folder = if s.docs.len() == 1 { "本地文档" } else { basename(path) }
+    s.query = ""
+    Gtk.set_entry(s.ui.search,c"")
+    show(mut s,0,0)
+}
+
+fn action(mut s: App, id: u32) needs { Gtk, std.sys.Fs, std.os.Libc } {
+    if id >= FOLLOW && id < FOLLOW + 4096 {
+        let at = (id-FOLLOW).to_u64()
+        if at >= s.layout.blocks.len() { return }
+        let link = s.docs[s.doc].blocks[at].link.clone()
+        let i = linked_document(s.docs,s.doc,link)
+        if i < s.docs.len() {
+            let dest = anchor(s.docs[i],link)
+            show(mut s,i,dest)
+        }
+    } else if id >= SECTION && id < SECTION + 4096 {
+        reveal(mut s,(id-SECTION).to_u64())
+    } else if id >= SHOW_DOC && id < SHOW_DOC + 256 {
+        show(mut s,(id-SHOW_DOC).to_u64(),0)
+    } else if id == FILE || id == FOLDER || id == 65647 || id == 65615 {
+        let path = choose(s.ui.window,id == FOLDER || id == 65615)
+        open_path(mut s,path)
+    } else if id == TYPING {
+        Gtk.visible(s.ui.hint,if entry_value(s.ui.search).is_empty() { 1 } else { 0 })
+    } else if id == QUERY { search(mut s) }
+    else if id == NEXT || id == PREV || id == ENTER {
+        let orig = s.query.clone()
+        search(mut s)
+        if orig == s.query || s.found.is_empty() { step_hit(mut s,id) }
+    } else if id == MONO || id == PLUM || id == NIGHT {
+        if id == NIGHT { s.dark = !s.dark } else { s.plum = id == PLUM }
+        theme(s)
+    } else if id == SMALLER || id == 65581 {
+        if s.size > 14 { s.size -= 2; theme(s) }
+    } else if id == LARGER || id == 65579 || id == 65597 {
+        if s.size < 26 { s.size += 2; theme(s) }
+    } else if id == SIDEBAR || id == OUTLINE {
+        if id == SIDEBAR {
+            s.shelf = !s.shelf
+            if s.shelf && s.width < 970 { s.outline = false }
+        } else {
+            s.outline = !s.outline
+            if s.outline && s.width < 970 { s.shelf = false }
+        }
+        resize_view(s)
+    } else if id == RESIZE {
+        let width = Gtk.width(s.ui.window)
+        if width < 970 && s.width >= 970 { s.outline = false }
+        if width < 760 && s.width >= 760 { s.shelf = false }
+        if width >= 970 && s.width < 970 { s.outline = true }
+        if width >= 760 && s.width < 760 { s.shelf = true }
+        s.width = width
+        resize_view(s)
+    } else if id == SCROLL { progress(mut s) }
+    else if id == REVEAL && s.waiting {
+        s.waiting = false
+        let n = s.pending
+        reveal(mut s,n)
+    } else if id == 65638 || id == 65643 || id == 65606 || id == 65611 {
+        s.shelf = true
+        if s.width < 970 { s.outline = false }
+        resize_view(s)
+        Gtk.focus(s.ui.search)
+    } else if id == 65563 {
+        Gtk.set_entry(s.ui.search,c"")
+        search(mut s)
+        note(s.ui,"")
+    }
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Fs, std.os.Libc } {
+    let args = std.os.args()
+    if args.len() > 1 || (args.len() == 1 && args[0] == "--help") {
+        std.sys.Stdio.eprintln("Leaf [FILE.md | DIRECTORY]  ·  Ctrl+O file  ·  Ctrl+Shift+O folder  ·  Ctrl+K search")
+        return if args.len() > 1 { 2 } else { 0 }
+    }
+    provide { Gtk } {
+        if Gtk.init() == 0 {
+            std.sys.Stdio.eprintln("Leaf needs a graphical Linux session with GTK 3.")
+            return 2
+        }
+        let app = App { ui: screen(), docs: documents(samples()) }
+        show(mut app,0,0)
+        if args.len() == 1 { open_path(mut app,args[0]) }
+        theme(app)
+        resize_view(app)
+        Gtk.show(app.ui.window)
+        Gtk.blur(app.ui.window,0)
+        Gtk.visible(app.ui.match_bar,0)
+        if args.len() == 0 || app.folder != "示例文集" { note(app.ui,"") }
+        loop {
+            let id = Gtk.next()
+            if id == QUIT || id == 65649 || id == 65617 { break }
+            action(mut app,id)
+        }
+        0
+    }
+}

@@ -1,0 +1,126 @@
+namespace leaf
+
+// Opaque GTK/GObject handles. GTK owns children from container insertion to destruction.
+@derive(Copy) @repr(transparent)
+pub struct W { priv handle: u64 = 0 }
+
+pub extern service Gtk {
+    fn init() -> i32 = "leaf_init"
+    fn window(kind: i32) -> W = "gtk_window_new"
+    fn title(w: W, s: std.ffi.CStr) = "gtk_window_set_title"
+    fn size(w: W, width: i32, height: i32) = "gtk_window_set_default_size"
+    fn icon_name(w: W, name: std.ffi.CStr) = "gtk_window_set_icon_name"
+    fn titlebar(w: W, bar: W) = "gtk_window_set_titlebar"
+    fn bar() -> W = "gtk_header_bar_new"
+    fn bar_close(w: W, yes: i32) = "gtk_header_bar_set_show_close_button"
+    fn bar_left(w: W, child: W) = "gtk_header_bar_pack_start"
+    fn bar_right(w: W, child: W) = "gtk_header_bar_pack_end"
+    fn bar_center(w: W, child: W) = "gtk_header_bar_set_custom_title"
+    fn row(axis: i32, spacing: i32) -> W = "gtk_box_new"
+    fn pack(w: W, child: W, expand: i32, fill: i32, pad: u32) = "gtk_box_pack_start"
+    fn equal(w: W, yes: i32) = "gtk_box_set_homogeneous"
+    fn add(w: W, child: W) = "gtk_container_add"
+    fn scroll(a: u64, b: u64) -> W = "gtk_scrolled_window_new"
+    fn policy(w: W, h: i32, v: i32) = "gtk_scrolled_window_set_policy"
+    fn name(w: W, name: std.ffi.CStr) = "gtk_widget_set_name"
+    fn tip(w: W, s: std.ffi.CStr) = "gtk_widget_set_tooltip_text"
+    fn request(w: W, width: i32, height: i32) = "gtk_widget_set_size_request"
+    fn show(w: W) = "gtk_widget_show_all"
+    fn visible(w: W, yes: i32) = "gtk_widget_set_visible"
+    fn focus(w: W) = "gtk_widget_grab_focus"
+    fn blur(w: W, child: u64) = "gtk_window_set_focus"
+    fn width(w: W) -> i32 = "gtk_widget_get_allocated_width"
+    fn align_y(w: W, pos: i32) = "gtk_widget_set_valign"
+    fn left(w: W, n: i32) = "gtk_widget_set_margin_start"
+    fn right(w: W, n: i32) = "gtk_widget_set_margin_end"
+    fn button() -> W = "gtk_button_new"
+    fn image(name: std.ffi.CStr, size: i32) -> W = "gtk_image_new_from_icon_name"
+    fn image_size(w: W, px: i32) = "gtk_image_set_pixel_size"
+    fn label(text: std.ffi.CStr) -> W = "gtk_label_new"
+    fn text(w: W, text: std.ffi.CStr) = "gtk_label_set_text"
+    fn markup(w: W, text: std.ffi.CStr) = "gtk_label_set_markup"
+    fn x(w: W, align: f32) = "gtk_label_set_xalign"
+    fn wrap(w: W, yes: i32) = "gtk_label_set_line_wrap"
+    fn wrap_mode(w: W, mode: i32) = "gtk_label_set_line_wrap_mode"
+    fn max_chars(w: W, n: i32) = "gtk_label_set_max_width_chars"
+    fn ellipsis(w: W, kind: i32) = "gtk_label_set_ellipsize"
+    fn selectable(w: W, yes: i32) = "gtk_label_set_selectable"
+    fn entry() -> W = "gtk_search_entry_new"
+    fn set_entry(w: W, text: std.ffi.CStr) = "gtk_entry_set_text"
+    fn overlay() -> W = "gtk_overlay_new"
+    fn over(parent: W, child: W) = "gtk_overlay_add_overlay"
+    fn passthrough(parent: W, child: W, yes: i32) = "gtk_overlay_set_overlay_pass_through"
+    fn max_length(w: W, limit: i32) = "gtk_entry_set_max_length"
+    fn entry_chars(w: W, n: i32) = "gtk_entry_set_width_chars"
+    fn provider() -> W = "gtk_css_provider_new"
+    fn screen() -> W = "gdk_screen_get_default"
+    fn register(screen: W, provider: W, rank: u32) = "gtk_style_context_add_provider_for_screen"
+    fn css(provider: W, style: std.ffi.CStr, len: i64, error: u64) -> i32 = "gtk_css_provider_load_from_data"
+    fn watch(w: W, name: std.ffi.CStr, id: u32) = "leaf_watch"
+    fn keys(w: W) = "leaf_keys"
+    fn link(w: W, id: u32) = "leaf_link"
+    fn resize(w: W, id: u32) = "leaf_resize"
+    fn context(w: W) -> W = "gtk_widget_get_style_context"
+    fn class_add(ctx: W, name: std.ffi.CStr) = "gtk_style_context_add_class"
+    fn class_remove(ctx: W, name: std.ffi.CStr) = "gtk_style_context_remove_class"
+    fn sensitive(w: W, enabled: i32) = "gtk_widget_set_sensitive"
+    fn set_icon(w: W, icon: std.ffi.CStr, size: i32) = "gtk_image_set_from_icon_name"
+    fn get_scroll(w: W) -> W = "gtk_scrolled_window_get_vadjustment"
+    fn value(adj: W) -> f64 = "gtk_adjustment_get_value"
+    fn change(adj: W, amount: f64) = "gtk_adjustment_set_value"
+    fn max_value(adj: W) -> f64 = "gtk_adjustment_get_upper"
+    fn page_size(adj: W) -> f64 = "gtk_adjustment_get_page_size"
+    fn next() -> u32 = "leaf_next"
+    fn later(id: u32) = "leaf_later"
+    fn clear(w: W) = "leaf_clear"
+    fn position(parent: W, child: W) -> i32 = "leaf_position"
+    fn reveal(scroll: W, content: W, child: W) = "leaf_reveal"
+    fn input(w: W, mut data: [u8]) -> u64 = "leaf_input"
+    fn pick(w: W, folder: i32, title: std.ffi.CStr, cancel: std.ffi.CStr, ok: std.ffi.CStr, mut data: [u8]) -> u64 = "leaf_choose"
+}
+
+fn name(w: W, key: str) needs { Gtk } {
+    provide { std.mem.Arena } { Gtk.name(w, std.ffi.CStr.from_str(key) ?? c"label") }
+}
+
+fn tooltip(w: W, value: str) needs { Gtk } {
+    provide { std.mem.Arena } { Gtk.tip(w, std.ffi.CStr.from_str(value) ?? c"") }
+}
+
+fn set_text(w: W, value: str) needs { Gtk } {
+    provide { std.mem.Arena } { Gtk.text(w, std.ffi.CStr.from_str(value) ?? c"") }
+}
+
+fn label(text: str, key: str) -> W needs { Gtk } {
+    let w = Gtk.label(c"")
+    name(w, key)
+    set_text(w, text)
+    Gtk.x(w, 0.0)
+    w
+}
+
+fn pack(parent: W, w: W) needs { Gtk } {
+    Gtk.pack(parent, w, 0, 1, 0)
+}
+
+fn fill(parent: W, w: W) needs { Gtk } {
+    Gtk.pack(parent, w, 1, 1, 0)
+}
+
+fn empty() -> W { W {} }
+
+fn choose(w: W, folder: bool) -> str needs { Gtk } {
+    let buf = Vec.filled<u8>(4096, 0)
+    let n = if folder {
+        Gtk.pick(w, 1, c"打开文件夹", c"取消", c"选择", mut buf.items.slice_mut(0,4096))
+    } else {
+        Gtk.pick(w, 0, c"打开 Markdown", c"取消", c"打开", mut buf.items.slice_mut(0,4096))
+    }
+    std.text.from_utf8_slice(buf.view_of()[0..n]) ?? ""
+}
+
+fn entry_value(w: W) -> str needs { Gtk } {
+    let buf = Vec.filled<u8>(1024, 0)
+    let n = Gtk.input(w, mut buf.items.slice_mut(0,1024))
+    std.text.from_utf8_slice(buf.view_of()[0..n]) ?? ""
+}

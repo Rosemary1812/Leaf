@@ -1,0 +1,4 @@
+Workspace {
+    members: ["app", "reader", "book", "vendor/md", "vendor/ansi"]
+    toolchain: "0.0.22"
+}

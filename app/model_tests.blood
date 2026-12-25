@@ -1,0 +1,28 @@
+namespace leaf
+
+test "search uses rendered text and respects case, path and block boundaries" {
+    let docs = documents([reader.File { path: "子目录/散步.md", source: "# 标题\n\n跨**行内**格式。Leaf\n\nLEAF" }])
+    assert find_docs(docs, "子目录").len() == 1
+    assert find_docs(docs, "行内格式").len() == 1
+    assert find_blocks(docs[0], "leaf").len() == 2
+    assert find_blocks(docs[0], "行内格式")[0] == 1
+    assert find_docs(docs, "missing").is_empty()
+}
+
+test "duplicate headings retain their own scroll destinations" {
+    let docs = documents([reader.File { path: "文档.md", source: "# 标题\n\n## 重复\n\n## 重复" }])
+    assert anchor(docs[0], "文档.md#重复-1") == 2
+    assert anchor(docs[0], "文档.md#重复") == 1
+    let ref = book.parse("[标题](#重复-1)")
+    assert ref[0].link == "#重复-1"
+    assert linked_document(docs,0,ref[0].link) == 0
+    assert anchor(docs[0],ref[0].link) == 2
+}
+
+test "follow only local links to already selected documents" {
+    let docs = documents([reader.File { path: "笔记/1.md", source: "# One" }, reader.File { path: "2.md", source: "# Two" }])
+    assert linked_document(docs, 0, "../2.md") == 1
+    for link in ["../../2.md", "/tmp/2.md", "other.md", "https://invalid.example/test.md"] {
+        assert linked_document(docs, 0, link) == docs.len()
+    }
+}

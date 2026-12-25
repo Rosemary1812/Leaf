@@ -1,0 +1,148 @@
+namespace leaf
+
+struct Layout {
+    blocks: Vec<W> = []
+    nav: Vec<W> = []
+    at: Vec<u64> = []
+}
+
+struct App {
+    ui: Screen
+    docs: Vec<Document>
+    folder: str = "示例文集"
+    doc: u64 = 0
+    layout: Layout = Layout {}
+    query: str = ""
+    found: Vec<u64> = []
+    hit: u64 = 0
+    plum: bool = false
+    dark: bool = false
+    size: u64 = 18
+    shelf: bool = true
+    outline: bool = true
+    width: i32 = 1280
+    pending: u64 = 0
+    waiting: bool = false
+    current_heading: u64 = 0
+}
+
+fn text_block(b: book.Block, i: u64, linked: bool) -> W needs { Gtk } {
+    let heading = b.kind == "heading"
+    let key = if heading {
+        if b.level == 1 { "h1" } else if b.level == 2 { "h2" } else { "h3" }
+    } else { b.kind.clone() }
+    let w = label("",key)
+    if b.kind == "rule" { return w }
+    Gtk.wrap(w,1)
+    Gtk.wrap_mode(w,2)
+    Gtk.max_chars(w,1)
+    Gtk.selectable(w,1)
+    let markup = if linked {
+        Gtk.link(w,FOLLOW+i.to_u32())
+        b.markup.replace("<u>","<a href=\"leaf\">").replace("</u>","</a>")
+    } else { b.markup.replace("<u>","").replace("</u>","") }
+    let height = if heading { "1.12" } else if b.kind == "code" { "1.17" } else { "1.25" }
+    let body = if b.kind == "item" { markup.replace("☑","✓") } else { markup.clone() }
+    let value = "<span line_height=\"$height\">$body</span>"
+    provide { std.mem.Arena } {
+        Gtk.markup(w,std.ffi.CStr.from_str(value) ?? c"")
+    }
+    w
+}
+
+fn table_row(b: book.Block) -> W needs { Gtk } {
+    let row = Gtk.row(0,0)
+    name(row,b.kind)
+    Gtk.equal(row,1)
+    for cell in b.cells {
+        let w = label(cell,"cell")
+        Gtk.max_chars(w,1)
+        Gtk.wrap(w,1)
+        Gtk.wrap_mode(w,2)
+        Gtk.selectable(w,1)
+        fill(row,w)
+    }
+    row
+}
+
+fn draw_article(ui: Screen, docs: Vec<Document>, doc: u64) -> Layout needs { Gtk } {
+    Gtk.clear(ui.sheet)
+    Gtk.clear(ui.headings)
+    let view = Layout {}
+    let d = docs[doc]
+    let file = basename(d.path)
+    set_text(ui.title,file)
+    provide { std.mem.Arena } { Gtk.title(ui.window,std.ffi.CStr.from_str("Leaf · $file") ?? c"Leaf") }
+    for i in 0..d.blocks.len() {
+        let b = d.blocks[i]
+        let w = if b.kind == "th" || b.kind == "tr" {
+            if b.cells.len() <= 8 { table_row(b) } else { text_block(b,i,false) }
+        } else { text_block(b,i,linked_document(docs,doc,b.link) < docs.len()) }
+        pack(ui.sheet,w)
+        view.blocks.push(w)
+        if b.kind == "heading" {
+            let key = if view.nav.is_empty() { "here" } else { "toc" }
+            let caption = if b.text.is_empty() { "无标题" } else if b.level > 2 { "    ${b.text}" } else { b.text.clone() }
+            let nav = button(SECTION+i.to_u32(),key,"",ButtonText { caption, hint: b.text.clone() })
+            pack(ui.headings,nav)
+            view.nav.push(nav)
+            view.at.push(i)
+            if i == 0 && b.level == 1 {
+                let minutes = (d.chars + 349) / 350
+                let meta = label("${d.chars} 字     ·     约 $minutes 分钟","info")
+                pack(ui.sheet,meta)
+            }
+        }
+    }
+    if view.nav.is_empty() { pack(ui.headings,label("本文没有标题","counter")) }
+    Gtk.show(ui.sheet)
+    Gtk.show(ui.headings)
+    view
+}
+
+fn draw_files(s: App) needs { Gtk } {
+    Gtk.clear(s.ui.files)
+    let ids = find_docs(s.docs,s.query)
+    let title = if s.query.is_empty() { s.folder.clone() } else { "搜索结果" }
+    set_text(s.ui.folder,"$title    ${ids.len()}")
+    let group = ""
+    for i in ids {
+        let path = s.docs[i].path
+        let folder = folder_name(path)
+        if folder != group {
+            group = folder.clone()
+            let cap = label(if group.is_empty() { "根目录" } else { group.clone() },"folder")
+            Gtk.ellipsis(cap,3)
+            Gtk.max_chars(cap,1)
+            tooltip(cap,group)
+            pack(s.ui.files,cap)
+        }
+        let key = if i == s.doc { "current" } else { "file" }
+        let btn = button(SHOW_DOC+i.to_u32(),key,"text-x-generic-symbolic",ButtonText { caption: display_name(path), hint: path.clone() })
+        pack(s.ui.files,btn)
+    }
+    if ids.is_empty() { pack(s.ui.files,label("  没有匹配的文档","info")) }
+    Gtk.show(s.ui.files)
+}
+
+fn theme(s: App) needs { Gtk } {
+    apply_theme(s.ui.css,palette(s),s.size)
+    name(s.ui.switch_a, if s.plum { "choice" } else { "chosen" })
+    name(s.ui.switch_b, if s.plum { "chosen" } else { "choice" })
+    if s.dark { Gtk.set_icon(s.ui.moon,c"weather-clear-symbolic",1) }
+    else { Gtk.set_icon(s.ui.moon,c"weather-clear-night-symbolic",1) }
+}
+
+fn resize_view(s: App) needs { Gtk } {
+    Gtk.visible(s.ui.sidebar,if s.shelf { 1 } else { 0 })
+    Gtk.visible(s.ui.aside,if s.outline { 1 } else { 0 })
+    let available = s.width - (if s.shelf { 242 } else { 0 }) - (if s.outline { 209 } else { 0 })
+    let pad: i32 = std.num.max(24,(available-690)/2)
+    Gtk.left(s.ui.sheet,pad)
+    Gtk.right(s.ui.sheet,pad)
+}
+
+fn note(ui: Screen, text: str) needs { Gtk } {
+    set_text(ui.notice,text)
+    Gtk.visible(ui.notice,if text.is_empty() { 0 } else { 1 })
+}

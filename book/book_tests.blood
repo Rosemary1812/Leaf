@@ -1,0 +1,64 @@
+namespace book
+
+test "Chinese headings are not deduplicated and levels are preserved" {
+    let entries = parse("# 林间\n\n## 重复\n\n## 重复\n\n###### 小溪")
+    assert entries.len() == 4
+    assert entries[0].kind == "heading" && entries[0].level == 1
+    assert entries[1].text == "重复" && entries[2].text == "重复"
+    assert entries[1].level == 2 && entries[3].level == 6
+}
+
+test "styled prose has a matching plain representation" {
+    let entries = parse("**加粗** *斜体* ~~旧~~ `a < b` &amp; c  \n换行")
+    assert entries[0].kind == "para"
+    assert entries[0].text == "加粗 斜体 旧 a < b & c\n换行"
+    assert entries[0].markup == "<b>加粗</b> <i>斜体</i> <s>旧</s> <tt>a &lt; b</tt> &amp; c\n换行"
+}
+
+test "quoted paragraphs tasks numbered items and rules" {
+    let entries = parse("> 雨后\n\n- [x] 一\n- [ ] 二\n- 三\n\n7. 四\n8. 五\n\n---")
+    assert entries.len() == 7
+    assert entries[0].kind == "quote" && entries[0].text == "雨后"
+    assert entries[1].kind == "item" && entries[1].text == "☑ 一"
+    assert entries[2].text == "☐ 二" && entries[3].text == "• 三"
+    assert entries[4].text == "7. 四" && entries[5].text == "8. 五"
+    assert entries[6].kind == "rule"
+}
+
+test "table consumes escaped pipes with inline and code formatting" {
+    let entries = parse("| **甲** | x\\|y |\n|---|---|\n| `a\\|b` | [乙](sub/乙.md) |\n| c |")
+    assert entries.len() == 3
+    assert entries[0].kind == "th" && entries[0].text == "甲\tx|y"
+    assert entries[0].cells[1] == "x|y"
+    assert entries[1].kind == "tr" && entries[1].cells[0] == "a|b"
+    assert entries[1].cells[1] == "乙" && entries[1].link == "sub/乙.md"
+    assert entries[2].cells.len() == 2 && entries[2].cells[1].is_empty()
+}
+
+test "inline and block HTML remain escaped text and images retain only alt text" {
+    let entries = parse("Hi <b>not bold</b> ![小*猫*](https://invalid.example/track)\n\n<script>alert(1)</script>")
+    assert entries[0].text == "Hi <b>not bold</b> 小猫"
+    assert entries[0].markup == "Hi &lt;b&gt;not bold&lt;/b&gt; 小猫"
+    assert entries[0].link.is_empty()
+    assert entries[1].text == "<script>alert(1)</script>"
+    assert entries[1].markup == "&lt;script&gt;alert(1)&lt;/script&gt;"
+}
+
+test "reject schemes and absolute destinations and expose just the first local reference" {
+    let entries = parse("[站](https://invalid.example/a.md) [一][r] [二](two.md)\n\n[r]: ../山野/一.MD#重复-1")
+    assert entries[0].text == "站 一 二"
+    assert entries[0].markup == "站 <u>一</u> 二"
+    assert entries[0].link == "../山野/一.MD#重复-1"
+    for bad in ["javascript:evil.md","/etc/a.md","//host/a.md","file:///a.md","%2Fetc/a.md","a.txt","C:/a.md","%2e%2e/x.md"] {
+        let blocks = parse("[x]($bad)")
+        assert blocks[0].link.is_empty()
+        assert blocks[0].markup == "x"
+    }
+}
+
+test "code preserves indentation and literal symbols" {
+    let entries = parse("~~~blood\n  **bold** <i> & \n~~~")
+    assert entries[0].kind == "code"
+    assert entries[0].text == "  **bold** <i> & "
+    assert entries[0].markup == "  **bold** &lt;i&gt; &amp; "
+}
