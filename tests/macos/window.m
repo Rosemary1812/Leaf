@@ -46,7 +46,24 @@ static void check_media(GtkWidget *w, gpointer data) {
     if (GTK_IS_CONTAINER(w)) gtk_container_foreach(GTK_CONTAINER(w), check_media, data);
 }
 
-static void capture(const char *file) {
+// Search can update its counter before Quartz has allocated the new widgets.
+// Wait for an actual paint instead of drawing a window halfway through layout.
+static const char *pending_capture;
+static int captured_stage = -1;
+
+static gboolean captured(const char *file) {
+    if (captured_stage == (int)stage) return TRUE;
+    if (!pending_capture) {
+        pending_capture = file;
+        gtk_widget_queue_draw(window);
+    }
+    return FALSE;
+}
+
+static void after_paint(GdkFrameClock *clock, gpointer unused) {
+    if (!pending_capture) return;
+    const char *file = pending_capture;
+    pending_capture = NULL;
     int width = gtk_widget_get_allocated_width(window), height = gtk_widget_get_allocated_height(window);
     require(native.isVisible && width >= 350 && height >= 315, "reader not visible");
     cairo_surface_t *image = cairo_image_surface_create(CAIRO_FORMAT_RGB24, width, height);
@@ -55,6 +72,7 @@ static void capture(const char *file) {
     cairo_destroy(cr);
     require(cairo_surface_write_to_png(image, file) == CAIRO_STATUS_SUCCESS, "PNG write");
     cairo_surface_destroy(image);
+    captured_stage = stage;
     fprintf(stderr, "Captured %s (%d x %d) - %s\n", file, width, height, native.title.UTF8String);
 }
 
@@ -119,6 +137,7 @@ static gboolean step(gpointer unused) {
             if (!window) return G_SOURCE_CONTINUE;
             native = gdk_quartz_window_get_nswindow(gtk_widget_get_window(window));
             require(native != nil, "no Quartz window");
+            g_signal_connect_after(gtk_widget_get_frame_clock(window), "after-paint", G_CALLBACK(after_paint), NULL);
             [NSNotificationCenter.defaultCenter addObserverForName:NSMenuDidSendActionNotification
                   object:nil queue:nil usingBlock:^(NSNotification *note) {
                 NSMenuItem *item = note.userInfo[@"MenuItem"];
@@ -130,7 +149,7 @@ static gboolean step(gpointer unused) {
         switch (stage) {
         case DOCUMENT: {
             if (!native.isVisible) return G_SOURCE_CONTINUE;
-            capture("reading.png");
+            if (!captured("reading.png")) return G_SOURCE_CONTINUE;
             require([native.title containsString:@"本地搜索.md"], "wrong file");
             GtkWidget *search = find(window, "search");
             const char *hint = GTK_IS_ENTRY(search) ? gtk_entry_get_placeholder_text(GTK_ENTRY(search)) : NULL;
@@ -158,7 +177,7 @@ static gboolean step(gpointer unused) {
             GtkWidget *label = find(findbar, "counter");
             if (!GTK_IS_LABEL(label) || !strstr(gtk_label_get_text(GTK_LABEL(label)), "1 / "))
                 return G_SOURCE_CONTINUE;
-            capture("search.png");
+            if (!captured("search.png")) return G_SOURCE_CONTINUE;
             GtkEditable *entry = GTK_EDITABLE(find(findbar, "findentry"));
             gtk_editable_select_region(entry, 0, 0);
             press(@"a", 0, NSEventModifierFlagCommand);
@@ -233,8 +252,8 @@ static gboolean step(gpointer unused) {
                 if (attempts == 45) fprintf(stderr, "Unexpected outline entry: %s\n", active_heading());
                 return G_SOURCE_CONTINUE;
             }
+            if (!captured("dark.png")) return G_SOURCE_CONTINUE;
             fprintf(stderr, "PASS outline before and after zoom and theme changes\n");
-            capture("dark.png");
             press(@"k", 40, NSEventModifierFlagCommand);
             break;
         case WHEEL_START:
