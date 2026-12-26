@@ -78,6 +78,12 @@ static gboolean step(gpointer unused) {
             if (!native.isVisible) return G_SOURCE_CONTINUE;
             capture("reading.png");
             require([native.title containsString:@"本地搜索.md"], "wrong file");
+            GtkWidget *search = find(window, "search");
+            const char *hint = GTK_IS_ENTRY(search) ? gtk_entry_get_placeholder_text(GTK_ENTRY(search)) : NULL;
+            require(hint && strstr(hint, "⌘K"), "missing Mac search shortcut");
+            GtkWidget *active = find(find(window, "here"), "buttonText");
+            require(GTK_IS_LABEL(active) && !strcmp(gtk_label_get_text(GTK_LABEL(active)), "在本地搜索 Markdown"),
+                    "wrong initial outline selection");
             int media[] = {0, 0};
             check_media(find(window, "sheet"), media);
             require(media[0] && media[1], "missing local PNG or chart");

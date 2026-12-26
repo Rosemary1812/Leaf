@@ -109,7 +109,7 @@ fn open_selection(mut s: App, path: str, requested: str, live: bool)
     let root = if sample { "" } else { absolute_path(path) }
     let files = if sample { documents(samples()) } else if root.is_empty() { [] } else { imported(root,!requested.is_empty() && basename(root)==requested,if live { requested.clone() } else { "" }) }
     if files.is_empty() {
-        note(s.ui,if live { "文件暂时不可读，已保留上次内容。可按 Ctrl+R 重试。" }
+        note(s.ui,if live { shortcuts("文件暂时不可读，已保留上次内容。可按 Ctrl+R 重试。") }
              else { "未打开文档。请检查路径、权限、文件大小和 UTF-8 编码。" })
         return
     }

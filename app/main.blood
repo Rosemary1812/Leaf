@@ -20,7 +20,10 @@ fn progress(mut s: App) needs { Gtk } {
         else { hi = mid }
     }
     let active = if lo==0 { 0u64 } else { lo-1 }
-    if end > 0.0 && y >= end - 1.0 { active = s.layout.nav.len() - 1 }
+    // A new window can report identical heading positions before allocation.
+    // At the top, select the first heading even while the scroll range settles.
+    if y <= 0.0 { active = 0 }
+    else if end > 0.0 && y >= end - 1.0 { active = s.layout.nav.len() - 1 }
     if active != s.current_heading {
         name(s.layout.nav[s.current_heading],"toc")
         name(s.layout.nav[active],"here")
@@ -264,7 +267,7 @@ fn action(mut s: App, id: u32) needs { Gtk, Library, std.sys.Fs, std.os.Libc } {
 pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Fs, std.os.Libc } {
     let args = std.os.args()
     if args.len() > 1 || (args.len() == 1 && args[0] == "--help") {
-        std.sys.Stdio.eprintln("Bloodslide [FILE.md | DIRECTORY]  ·  Ctrl+O file  ·  Ctrl+Shift+O folder  ·  Ctrl+K search")
+        std.sys.Stdio.eprintln(shortcuts("Bloodslide [FILE.md | DIRECTORY]  ·  Ctrl+O file  ·  Ctrl+Shift+O folder  ·  Ctrl+K search"))
         return if args.len() > 1 { 2 } else { 0 }
     }
     provide { Gtk, Library } {

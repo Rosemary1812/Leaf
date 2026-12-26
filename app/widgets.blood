@@ -101,6 +101,14 @@ struct ButtonText {
     hint: str
 }
 
+// Only for application copy. Never translate document text, titles or paths.
+fn shortcuts(text: str) -> str {
+    if !std.os.macos() { return text.clone() }
+    let keys = text.replace("Ctrl+Shift+","⇧⌘").replace("Ctrl+","⌘").replace("按住 Ctrl ","按住 ⌘ ")
+    let nav = keys.replace("Alt+←","⌘[").replace("Alt+→","⌘]")
+    nav.replace("Shift+F3","⇧⌘G").replace("F3","⌘G").replace("F11","⌃⌘F")
+}
+
 fn button(id: u32, key: str, glyph: str, text: ButtonText) -> W needs { Gtk } {
     let caption = text.caption
     let hint = text.hint
@@ -117,7 +125,11 @@ fn button(id: u32, key: str, glyph: str, text: ButtonText) -> W needs { Gtk } {
         fill(row,t)
     }
     Gtk.add(w,row)
-    if !hint.is_empty() { tooltip(w,hint) }
+    if !hint.is_empty() {
+        // Dynamic rows (SHOW_DOC, SECTION, etc.) use the original title or path.
+        if id < SHOW_DOC && std.os.macos() { tooltip(w,shortcuts(hint)) }
+        else { tooltip(w,hint) }
+    }
     Gtk.watch(w,c"clicked",id)
     w
 }
@@ -201,7 +213,7 @@ fn screen() -> Screen needs { Gtk } {
     let full_icon = icon("view-fullscreen-symbolic")
     Gtk.add(fullscreen,full_icon)
     Gtk.watch(fullscreen,c"clicked",IMMERSIVE)
-    tooltip(fullscreen,"切换全屏阅读  ·  F11")
+    tooltip(fullscreen,shortcuts("切换全屏阅读  ·  F11"))
     Gtk.bar_right(bar,fullscreen)
     let night = Gtk.button()
     name(night,"moon")
@@ -240,7 +252,7 @@ fn screen() -> Screen needs { Gtk } {
     pack(surface,sidebar)
     let search = Gtk.entry()
     name(search,"search")
-    Gtk.placeholder(search,c"搜索文集  ·  Ctrl+K")
+    Gtk.placeholder(search,if std.os.macos() { c"搜索文集  ·  ⌘K" } else { c"搜索文集  ·  Ctrl+K" })
     tooltip(search,"搜索文集内的文件名与正文")
     Gtk.max_length(search,128)
     Gtk.entry_chars(search,12)
