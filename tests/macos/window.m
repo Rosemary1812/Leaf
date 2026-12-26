@@ -11,7 +11,8 @@ static NSWindow *native;
 static int attempts;
 static enum {
     DOCUMENT, ENTER_QUERY, FIRST_MATCH, SELECTED_QUERY,
-    SECOND_MATCH, PREVIOUS_MATCH, RETURN_TO_SECOND_MATCH, BOOKMARK,
+    COPY_QUERY, CUT_QUERY, PASTE_QUERY, SECOND_MATCH,
+    PREVIOUS_MATCH, RETURN_TO_SECOND_MATCH, BOOKMARK,
     ZOOM, TOGGLE_THEME, DARK, WHEEL_START,
     WHEEL_FRACTION, WHEEL_STEP, RESET, AFTER_RESET,
     CHOOSE_FOLDER, FOLDER_PANEL, CHOOSE_FILE, FILE_PANEL,
@@ -165,6 +166,30 @@ static gboolean step(gpointer unused) {
             GtkEditable *entry = GTK_EDITABLE(find(findbar, "findentry"));
             if (!gtk_editable_get_selection_bounds(entry, &from, &to) || from != 0 || to != 2)
                 return G_SOURCE_CONTINUE;
+            // Only exercise the system clipboard on an explicitly disposable VM.
+            if (!g_getenv("BLOODSLIDE_TEST_CLIPBOARD")) {
+                press(@"g", 5, NSEventModifierFlagCommand);
+                stage = SECOND_MATCH;
+                attempts = 0;
+                return G_SOURCE_CONTINUE;
+            }
+            press(@"c", 8, NSEventModifierFlagCommand);
+            break;
+        }
+        case COPY_QUERY:
+            if (![[NSPasteboard.generalPasteboard stringForType:NSPasteboardTypeString] isEqualToString:@"索引"])
+                return G_SOURCE_CONTINUE;
+            press(@"x", 7, NSEventModifierFlagCommand);
+            break;
+        case CUT_QUERY:
+            if (*gtk_entry_get_text(GTK_ENTRY(find(findbar, "findentry")))) return G_SOURCE_CONTINUE;
+            press(@"v", 9, NSEventModifierFlagCommand);
+            break;
+        case PASTE_QUERY: {
+            GtkWidget *label = find(findbar, "counter");
+            if (strcmp(gtk_entry_get_text(GTK_ENTRY(find(findbar, "findentry"))), "索引") ||
+                !strstr(gtk_label_get_text(GTK_LABEL(label)), "1 / ")) return G_SOURCE_CONTINUE;
+            fprintf(stderr, "PASS Command-C/X/V with Chinese search text\n");
             press(@"g", 5, NSEventModifierFlagCommand);
             break;
         }

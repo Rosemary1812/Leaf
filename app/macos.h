@@ -11,3 +11,4 @@ int leaf_mac_confirm_clear(void);
 
 void leaf_emit(uint32_t id);
 int leaf_open_file(const char *path);
+int leaf_edit(char key, int execute);

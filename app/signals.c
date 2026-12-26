@@ -172,6 +172,40 @@ void leaf_watch(Widget w,const char *name,uint32_t id) {
 }
 extern Widget gtk_window_get_focus(Widget);
 extern const char *gtk_widget_get_name(Widget);
+#ifdef __APPLE__
+static Widget edit_window;
+// The Quartz backend does not consistently map Command to GTK's editing
+// bindings. Let AppKit's responder chain fall back to the focused GTK widget.
+int leaf_edit(char key,int execute) {
+    extern int g_type_check_instance_is_a(Widget,uintptr_t);
+    extern uintptr_t gtk_editable_get_type(void),gtk_label_get_type(void);
+    extern int gtk_label_get_selectable(Widget);
+    extern void gtk_label_select_region(Widget,int,int);
+    extern void gtk_editable_select_region(Widget,int,int);
+    extern void gtk_editable_cut_clipboard(Widget);
+    extern void gtk_editable_copy_clipboard(Widget);
+    extern void gtk_editable_paste_clipboard(Widget);
+    extern void g_signal_emit_by_name(Widget,const char*,...);
+    Widget focus=edit_window?gtk_window_get_focus(edit_window):NULL;
+    if (!focus) return 0;
+    if (g_type_check_instance_is_a(focus,gtk_editable_get_type())) {
+        if (execute) {
+            if (key=='a') gtk_editable_select_region(focus,0,-1);
+            if (key=='x') gtk_editable_cut_clipboard(focus);
+            if (key=='c') gtk_editable_copy_clipboard(focus);
+            if (key=='v') gtk_editable_paste_clipboard(focus);
+        }
+        return 1;
+    }
+    if ((key=='a' || key=='c') && g_type_check_instance_is_a(focus,gtk_label_get_type()) &&
+        gtk_label_get_selectable(focus)) {
+        if (execute && key=='a') gtk_label_select_region(focus,0,-1);
+        if (execute && key=='c') g_signal_emit_by_name(focus,"copy-clipboard");
+        return 1;
+    }
+    return 0;
+}
+#endif
 static int key_cb(Widget w,void *ev,void *ctx) {
     unsigned key=0, mods=0; (void)w; (void)ctx;
     if (!gdk_event_get_keyval(ev,&key) || !gdk_event_get_state(ev,&mods)) return 0;
@@ -297,6 +331,11 @@ uint64_t leaf_drop(char *out,size_t cap) {
     memcpy(out,dropped,n); dropped[0]=0; return n;
 }
 void leaf_keys(Widget w) {
+#ifdef __APPLE__
+    extern void g_object_add_weak_pointer(Widget,Widget*);
+    edit_window=w;
+    g_object_add_weak_pointer(w,&edit_window);
+#endif
     gtk_drag_dest_set(w,7,NULL,0,2);
     gtk_drag_dest_add_uri_targets(w);
     g_signal_connect_data(w,"drag-data-received",(void(*)(void))drop_cb,NULL,NULL,0);

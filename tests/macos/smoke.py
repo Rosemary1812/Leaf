@@ -34,6 +34,8 @@ with tempfile.TemporaryDirectory(dir="/private/tmp") as temp:
     print("\n".join(line for line in log.splitlines() if "im-quartz" in line or "pixbufloader_svg" in line))
     result.check_returncode()
     assert "PASS Quartz window" in log
+    if env.get("BLOODSLIDE_TEST_CLIPBOARD"):
+        assert "PASS Command-C/X/V" in log
     for lib in ("libgtk-3", "im-quartz.so", "libpixbufloader_svg.dylib"):
         assert f"/Contents/Frameworks/{lib}" in log, f"Missing bundled {lib}"
     resources = app / "Contents/Resources"

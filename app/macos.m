@@ -43,6 +43,19 @@ void leaf_mac_environment(void) {
     [app replyToOpenOrPrint:accepted ? NSApplicationDelegateReplySuccess : NSApplicationDelegateReplyFailure];
 }
 - (void)readerAction:(NSMenuItem *)item { leaf_emit((uint32_t)item.tag); }
+// No fixed target on Edit items. Native text fields (e.g. in an open panel)
+// receive these commands first, with GTK as the application-level fallback.
+- (void)selectAll:(id)sender { leaf_edit('a', 1); }
+- (void)cut:(id)sender { leaf_edit('x', 1); }
+- (void)copy:(id)sender { leaf_edit('c', 1); }
+- (void)paste:(id)sender { leaf_edit('v', 1); }
+- (BOOL)validateMenuItem:(NSMenuItem *)item {
+    if (item.action == @selector(selectAll:)) return leaf_edit('a', 0);
+    if (item.action == @selector(cut:)) return leaf_edit('x', 0);
+    if (item.action == @selector(copy:)) return leaf_edit('c', 0);
+    if (item.action == @selector(paste:)) return leaf_edit('v', 0);
+    return YES;
+}
 @end
 
 static BloodslideDelegate *delegate;
@@ -80,6 +93,12 @@ void leaf_mac_start(void) {
         action(file, @"重新加载", @"r", 41, 0);
         [file addItem:NSMenuItem.separatorItem];
         action(file, @"关闭窗口", @"w", 1, 0);
+
+        NSMenu *edit = submenu(bar, @"编辑");
+        [edit addItemWithTitle:@"剪切" action:@selector(cut:) keyEquivalent:@"x"];
+        [edit addItemWithTitle:@"复制" action:@selector(copy:) keyEquivalent:@"c"];
+        [edit addItemWithTitle:@"粘贴" action:@selector(paste:) keyEquivalent:@"v"];
+        [edit addItemWithTitle:@"全选" action:@selector(selectAll:) keyEquivalent:@"a"];
 
         NSMenu *read = submenu(bar, @"阅读");
         action(read, @"查找本文", @"f", 35, 0);

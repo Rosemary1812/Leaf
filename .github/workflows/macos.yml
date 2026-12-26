@@ -115,6 +115,8 @@ jobs:
           name: macOS-test-module
           path: ${{ runner.temp }}/harness
       - name: Test the real Quartz window without Homebrew GTK
+        env:
+          BLOODSLIDE_TEST_CLIPBOARD: '1'
         run: |
           python3 tests/macos/smoke.py "$RUNNER_TEMP/移动后的 目录/Bloodslide.app" \
             "$RUNNER_TEMP/harness/window.dylib" dist/window
