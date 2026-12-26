@@ -1,0 +1,56 @@
+name: macOS
+
+on:
+  push:
+    branches: [feat/macos-desktop]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  apple-silicon:
+    runs-on: macos-15
+    timeout-minutes: 25
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: 1
+      HOMEBREW_NO_INSTALL_CLEANUP: 1
+      BLOOD_OFFLINE: 1
+      BLOOD_NO_VERDICT_CACHE: 1
+      MACOSX_DEPLOYMENT_TARGET: '15.0'
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Install Blood 0.0.22 and GTK 3
+        run: |
+          sw_vers
+          test "$(uname -m)" = arm64
+          dest="$RUNNER_TEMP/blood"
+          mkdir "$dest"
+          curl -fsSL --retry 3 -o "$dest.tgz" https://github.com/anomalyco/blood/releases/download/v0.0.22/blood-0.0.22-macos-arm64.tar.gz
+          echo "c25990eff1787df0a1be04a66173f5f46c32d0c9c90766ec3b28a70d6f17d5c4  $dest.tgz" | shasum -a 256 -c -
+          tar -xzf "$dest.tgz" -C "$dest"
+          blood=$(find "$dest" -type f -path '*/bin/blood' -print)
+          "$blood" --version
+          dirname "$blood" >> "$GITHUB_PATH"
+          brew install gtk+3 adwaita-icon-theme librsvg pkgconf
+          pkg-config --modversion gtk+-3.0
+      - name: Compile the reader
+        run: |
+          sh build.sh
+          file dist/Bloodslide
+          otool -L dist/Bloodslide
+          dist/Bloodslide --help
+      - name: Run Blood tests
+        run: |
+          blood check
+          blood lint app reader book
+          blood test --engine native
+          sh tests/reader_check.sh
+      - name: Exercise native file access and storage
+        run: |
+          tmp=$(mktemp -d /private/tmp/bloodslide.XXXXXXXX)
+          trap 'rm -rf "$tmp"' EXIT
+          cc -std=c11 tests/macos/files.c $(pkg-config --libs gtk+-3.0) -lsqlite3 -o "$tmp/files"
+          (cd "$tmp" && ./files)
