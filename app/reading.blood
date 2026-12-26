@@ -88,6 +88,9 @@ fn repaint(mut s: App) needs { Gtk } {
 
 fn resume_scroll(mut s: App) needs { Gtk } {
     if !s.waiting { return }
+    // Quartz may defer the first layout of a rebuilt article past the timer.
+    // Keep the intended progress or jump until its blocks have real coordinates.
+    if std.os.macos() && !s.layout.blocks.is_empty() && Gtk.allocated_or_notify(s.layout.blocks[0],REVEAL)==0 { return }
     s.waiting = false
     if s.restore {
         let a = Gtk.get_scroll(s.ui.page)

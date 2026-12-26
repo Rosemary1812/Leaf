@@ -98,6 +98,11 @@ static double heading_size(void) {
     return size;
 }
 
+static const char *active_heading(void) {
+    GtkWidget *label = find(find(window, "here"), "buttonText");
+    return GTK_IS_LABEL(label) ? gtk_label_get_text(GTK_LABEL(label)) : "";
+}
+
 static gboolean step(gpointer unused) {
     @autoreleasepool {
         if (++attempts == 50 && window)
@@ -130,9 +135,7 @@ static gboolean step(gpointer unused) {
             GtkWidget *search = find(window, "search");
             const char *hint = GTK_IS_ENTRY(search) ? gtk_entry_get_placeholder_text(GTK_ENTRY(search)) : NULL;
             require(hint && strstr(hint, "⌘K"), "missing Mac search shortcut");
-            GtkWidget *active = find(find(window, "here"), "buttonText");
-            require(GTK_IS_LABEL(active) && !strcmp(gtk_label_get_text(GTK_LABEL(active)), "在本地搜索 Markdown"),
-                    "wrong initial outline selection");
+            require(!strcmp(active_heading(), "在本地搜索 Markdown"), "wrong initial outline selection");
             int media[] = {0, 0};
             check_media(find(window, "sheet"), media);
             require(media[0] && media[1], "missing local PNG or chart");
@@ -226,6 +229,11 @@ static gboolean step(gpointer unused) {
         case DARK:
             if (![NSApp.appearance.name isEqualToString:NSAppearanceNameDarkAqua])
                 return G_SOURCE_CONTINUE;
+            if (strcmp(active_heading(), "一次查询的路径")) {
+                if (attempts == 45) fprintf(stderr, "Unexpected outline entry: %s\n", active_heading());
+                return G_SOURCE_CONTINUE;
+            }
+            fprintf(stderr, "PASS outline before and after zoom and theme changes\n");
             capture("dark.png");
             press(@"k", 40, NSEventModifierFlagCommand);
             break;

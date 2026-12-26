@@ -356,6 +356,28 @@ void leaf_later(uint32_t id) {
     unsigned timer=g_timeout_add(id==42?110:35,later_cb,(void*)(uintptr_t)id);
     if (id==42) reshape_timer=timer;
 }
+#ifdef __APPLE__
+// New blocks start at 1x1. The widget's frame clock pauses while the reader
+// is hidden, and GTK drops its callback if the article is replaced again.
+static int allocated_tick(Widget block,void *clock,void *id) {
+    (void)clock;
+    if (gtk_widget_get_allocated_width(block)<=1) return 1;
+    push((uint32_t)(uintptr_t)id);
+    return 0;
+}
+#endif
+int leaf_allocated_or_notify(Widget block,uint32_t id) {
+#ifdef __APPLE__
+    extern unsigned gtk_widget_add_tick_callback(Widget,int(*)(Widget,void*,void*),void*,void(*)(void*));
+    if (gtk_widget_get_allocated_width(block)<=1) {
+        gtk_widget_add_tick_callback(block,allocated_tick,(void*)(uintptr_t)id,NULL);
+        return 0;
+    }
+#else
+    (void)block; (void)id;
+#endif
+    return 1;
+}
 static size_t copy_text(const char *s,uint8_t *out,size_t cap) {
     size_t n=s?strlen(s):0;
     if (n>cap) return 0;
