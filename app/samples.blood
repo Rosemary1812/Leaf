@@ -1,6 +1,6 @@
 namespace leaf
 
-// Embedded, synthetic documents. Starting Leaf never reads an implicit directory.
+// Embedded, synthetic documents. Starting Bloodslide never reads an implicit directory.
 fn samples() -> Vec<reader.File> {
     [
         reader.File { path: "工具箱/排版示例.md", source: "# 用 Markdown 写游记\n\n每次从山里回来，我都先把手机里的零碎记录存进一个 ` .md ` 文件。一张路线图、几个地名，再加上沿途记下的声音，就有了一篇游记的雏形。\n\n## 从一个场景开始\n\n写[溪谷漫步](../溪谷漫步.md)时，我翻到清晨在桥边记下的两句话。原本想按时间写完整条路线，读完却觉得，开头只需要这一小段。\n\n> 雾还没散，站在桥中央看不见溪水。听了几分钟，才分清哪一边是上游。\n\n## 给段落留出层次\n\n用一个 `#` 写下篇名，两个 `##` 标出沿途停留的地方。地名可以**加粗**，想留到下次再看的细节就放在段落末尾。\n\n~~~markdown\n# 溪谷漫步\n## 雾里的石桥\n06:40 · 溪口，薄雾。桥栏上长满了青苔。\n~~~\n\n## 记下沿途的时间\n\n适合放在一起比较的记录，可以用一张小表格收好。\n\n| 地点 | 时间 | 随手记 |\n| :--- | ---: | :--- |\n| 石桥 | 06:40 | 风很轻 |\n| 松林 | 12:10 | 午后放晴 |\n\n## 把笔记连起来\n\n用相对路径引用同一个目录下的文章。下次翻到[山间植物志](../山野笔记/山间植物志.md)，还能顺着链接找到第一次看见凤尾蕨的地方。\n\n### 出发前的清单\n\n- [x] 翻看上次的路线\n- [ ] 带上铅笔和小本子\n- [ ] 核对[行装清单](../山野笔记/行装清单.md)\n\n## 一小段 Blood\n\n在路上写好笔记，回来后也可以试着用 Blood 的 Markdown 包渲染一段文字。\n\n~~~blood\nlet blocks = book.parse(\"# 溪谷漫步\")\n~~~\n" }

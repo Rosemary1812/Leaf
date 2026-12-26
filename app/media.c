@@ -1,4 +1,4 @@
-/* Leaf's native GTK boundaries. No URI handlers or shell invocations.
+/* Bloodslide's native GTK boundaries. No URI handlers or shell invocations.
    The program links runtime libraries directly, as in signals.c. */
 #define _GNU_SOURCE
 #include <stdint.h>

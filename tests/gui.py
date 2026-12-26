@@ -11,7 +11,7 @@ import sys
 from PIL import Image, ImageChops
 
 ROOT = Path(__file__).resolve().parents[1]
-BIN = Path(sys.argv[1] if len(sys.argv) > 1 else ROOT / "dist/Leaf").resolve()
+BIN = Path(sys.argv[1] if len(sys.argv) > 1 else ROOT / "dist/Bloodslide").resolve()
 OUT = Path(os.environ.get("LEAF_GUI_OUT", ROOT / "dist/gui"))
 OUT.mkdir(exist_ok=True, parents=True)
 
@@ -24,7 +24,7 @@ def expect(name):
     deadline = monotonic() + 5
     while True:
         actual = x("getwindowname", window)
-        if actual == "Leaf · " + name:
+        if actual == "Bloodslide · " + name:
             sleep(.15)  # Allow GTK's queued layout and scroll restoration to finish.
             return
         if monotonic() >= deadline:
@@ -54,7 +54,7 @@ def changed(a, b, box, threshold=200):
 def launch(*args):
     with Popen([BIN, *args], cwd=work, stdout=PIPE, stderr=STDOUT) as app:
         try:
-            wid = x("search", "--sync", "--onlyvisible", "--all", "--pid", app.pid, "--name", "^Leaf · ").splitlines()[0]
+            wid = x("search", "--sync", "--onlyvisible", "--all", "--pid", app.pid, "--name", "^Bloodslide · ").splitlines()[0]
             x("windowfocus", "--sync", wid)
             sleep(.6)
             yield wid
@@ -66,7 +66,7 @@ def launch(*args):
             log = app.communicate(timeout=5)[0]
             if log:
                 print(log.decode(errors="replace"), file=sys.stderr)
-            assert not log, "Leaf should not emit GTK or application warnings"
+            assert not log, "Bloodslide should not emit GTK or application warnings"
 
 
 with TemporaryDirectory(prefix="leaf-gui-") as work:

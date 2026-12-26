@@ -1,4 +1,4 @@
-"""Run under a private 1440x960 Xvfb. Exercise Leaf's actual GTK entry point."""
+"""Run under a private 1440x960 Xvfb. Exercise Bloodslide's actual GTK entry point."""
 from contextlib import contextmanager
 from io import BytesIO
 import os
@@ -11,7 +11,7 @@ from time import sleep
 from PIL import Image, ImageChops
 
 ROOT = Path(__file__).resolve().parents[1]
-BIN = Path(sys.argv[1] if len(sys.argv) > 1 else ROOT / "dist/Leaf").resolve()
+BIN = Path(sys.argv[1] if len(sys.argv) > 1 else ROOT / "dist/Bloodslide").resolve()
 RED = (224, 52, 77)
 GREEN = (0, 163, 72)
 CHART = """# 图表
@@ -53,7 +53,7 @@ def changed(a, b, box):
 def launch(selection):
     with Popen([BIN, selection], cwd=work, stdout=PIPE, stderr=STDOUT) as app:
         try:
-            wid = x("search", "--sync", "--onlyvisible", "--all", "--pid", app.pid, "--name", "^Leaf · ").splitlines()[0]
+            wid = x("search", "--sync", "--onlyvisible", "--all", "--pid", app.pid, "--name", "^Bloodslide · ").splitlines()[0]
             x("windowfocus", "--sync", wid)
             yield wid
             x("key", "ctrl+q")
@@ -134,11 +134,11 @@ with TemporaryDirectory(prefix="leaf-media-") as work:
         assert changed(refreshed, added, (15, 168, 245, 370))
         doc.unlink()
         before = snapshot()
-        assert x("getwindowname", win) == "Leaf · B.md"
+        assert x("getwindowname", win) == "Bloodslide · B.md"
         child.write_text("# Changed\n\nNew contents", encoding="utf-8")
         after = snapshot()
         assert changed(before, after, (300, 105, 1030, 350))
         child.rename(child.with_name("C.md"))
         snapshot()
-        assert x("getwindowname", win) == "Leaf · C.md"
+        assert x("getwindowname", win) == "Bloodslide · C.md"
         print("PASS directory refresh, raster update, nested creation, deletion and rename")
