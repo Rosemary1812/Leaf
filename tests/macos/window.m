@@ -58,6 +58,28 @@ static void press(NSString *characters, unsigned short code, NSEventModifierFlag
     }
 }
 
+static void scroll(double points) {
+    GtkWidget *page = find(window, "page");
+    require(GTK_IS_SCROLLED_WINDOW(page), "missing scrolling area");
+    GdkEvent *wheel = gdk_event_new(GDK_SCROLL);
+    wheel->scroll.window = g_object_ref(gtk_widget_get_window(page));
+    wheel->scroll.state = GDK_MOD2_MASK; // Command on Quartz
+    wheel->scroll.direction = GDK_SCROLL_SMOOTH;
+    wheel->scroll.delta_y = points;
+    gboolean handled = FALSE;
+    g_signal_emit_by_name(page, "scroll-event", wheel, &handled);
+    gdk_event_free(wheel);
+    require(handled, "Command-scroll ignored");
+}
+
+static double heading_size(void) {
+    GtkWidget *heading = find(find(window, "sheet"), "h1");
+    require(GTK_IS_LABEL(heading), "missing heading");
+    double size = 0;
+    gtk_style_context_get(gtk_widget_get_style_context(heading), GTK_STATE_FLAG_NORMAL, "font-size", &size, NULL);
+    return size;
+}
+
 static gboolean step(gpointer unused) {
     @autoreleasepool {
         require(++attempts < 50, "timeout waiting for UI state");
@@ -139,6 +161,61 @@ static gboolean step(gpointer unused) {
         case 8:
             if (gtk_window_get_focus(GTK_WINDOW(window)) != find(window, "search"))
                 return G_SOURCE_CONTINUE;
+            press(@"o", 31, NSEventModifierFlagCommand);
+            break;
+        case 9:
+        case 11: {
+            NSOpenPanel *panel = nil;
+            for (NSWindow *win in NSApp.windows)
+                if (win.isVisible && [win isKindOfClass:NSOpenPanel.class]) panel = (NSOpenPanel *)win;
+            if (!panel) return G_SOURCE_CONTINUE;
+            require(panel.canChooseFiles == (stage == 9) && panel.canChooseDirectories == (stage == 11),
+                    "file or directory picker in wrong mode");
+            [panel cancel:nil];
+            break;
+        }
+        case 10:
+            if (native.attachedSheet) return G_SOURCE_CONTINUE;
+            press(@"o", 31, NSEventModifierFlagCommand | NSEventModifierFlagShift);
+            break;
+        case 12:
+            if (native.attachedSheet) return G_SOURCE_CONTINUE;
+            fprintf(stderr, "PASS native file and folder panels, Command-O/Shift-O\n");
+            require(heading_size() == 32, "Command-= should zoom in once");
+            scroll(-12);
+            break;
+        case 13:
+            require(heading_size() == 32, "small trackpad movement zoomed too early");
+            scroll(-28);
+            break;
+        case 14:
+            if (heading_size() != 33) return G_SOURCE_CONTINUE;
+            scroll(-12);
+            press(@"0", 29, NSEventModifierFlagCommand);
+            break;
+        case 15:
+            if (heading_size() != 31) return G_SOURCE_CONTINUE;
+            scroll(-28);
+            break;
+        case 16:
+            require(heading_size() == 31, "reset kept a partial zoom step");
+            scroll(-12);
+            break;
+        case 17:
+            if (heading_size() != 32) return G_SOURCE_CONTINUE;
+            fprintf(stderr, "PASS smooth Command-scroll and Command-0 reset\n");
+            require(gtk_widget_get_mapped(find(window, "shelf")), "no original sidebar");
+            [native toggleFullScreen:nil];
+            break;
+        case 18:
+            if (!(native.styleMask & NSWindowStyleMaskFullScreen) ||
+                gtk_widget_get_mapped(find(window, "shelf")) || attempts < 5) return G_SOURCE_CONTINUE;
+            press(@"f", 3, NSEventModifierFlagCommand | NSEventModifierFlagControl);
+            break;
+        case 19:
+            if ((native.styleMask & NSWindowStyleMaskFullScreen) ||
+                !gtk_widget_get_mapped(find(window, "shelf")) || attempts < 5) return G_SOURCE_CONTINUE;
+            fprintf(stderr, "PASS native fullscreen, Control-Command-F and sidebar restoration\n");
             fprintf(stderr, "PASS Quartz window, PNG, chart, icons, Command-F/G/K, appearance\n");
             press(@"q", 12, NSEventModifierFlagCommand);
             return G_SOURCE_REMOVE;

@@ -13,7 +13,7 @@ if not __debug__:
 app = Path(sys.argv[1]).resolve(strict=True)
 module = Path(sys.argv[2]).resolve(strict=True)
 out = Path(sys.argv[3]).resolve()
-out.mkdir()
+out.mkdir(parents=True)
 source = Path(__file__).resolve().parents[2] / "examples" / "技术手记"
 with tempfile.TemporaryDirectory(dir="/private/tmp") as temp:
     root = Path(temp)
@@ -33,7 +33,8 @@ with tempfile.TemporaryDirectory(dir="/private/tmp") as temp:
     print("\n".join(line for line in log.splitlines() if not line.startswith("dyld[")))
     result.check_returncode()
     assert "PASS Quartz window" in log
-    assert "/Contents/Frameworks/libgtk-3" in log
+    for lib in ("libgtk-3", "im-quartz.so", "libpixbufloader_svg.dylib"):
+        assert f"/Contents/Frameworks/{lib}" in log, f"Missing bundled {lib}"
     assert "/opt/homebrew/" not in log, [line for line in log.splitlines() if "/opt/homebrew/" in line]
     assert "CRITICAL" not in log and "Failed to load module" not in log
     with sqlite3.connect((state / "leaf/library.sqlite3").as_uri() + "?mode=ro", uri=True) as conn:

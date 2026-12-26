@@ -146,6 +146,7 @@ fn step_hit(mut s: App, id: u32) needs { Gtk, Library } {
 fn action(mut s: App, id: u32) needs { Gtk, Library, std.sys.Fs, std.os.Libc } {
     if id == BACK || id == FORWARD { travel(mut s,id==BACK) }
     else if id == IMMERSIVE { toggle_focus(mut s) }
+    else if id == ENTER_FULLSCREEN || id == LEAVE_FULLSCREEN { focus_view(mut s,id == ENTER_FULLSCREEN) }
     else if id == DROP_FILE {
         let buf = Vec.filled<u8>(4097,0)
         let n = Gtk.drop(mut buf.items.slice_mut(0,4097))

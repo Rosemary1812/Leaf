@@ -260,11 +260,13 @@ static int zoom_cb(Widget w,void *ev,void *unused) {
     if (!(mods & 4)) return 0;
 #endif
     if (gdk_event_get_scroll_direction(ev,&dir) && (dir==0 || dir==1)) y=dir==0?-1:1;
-    else if (!gdk_event_get_scroll_deltas(ev,&x,&y)) return 0;
+    else {
+        if (!gdk_event_get_scroll_deltas(ev,&x,&y)) return 0;
 #ifdef __APPLE__
-    // Quartz smooth deltas are in points. Accumulate a short gesture per step.
-    else y /= 40.0;
+        // Quartz smooth deltas are in points. Accumulate a short gesture per step.
+        y /= 40.0;
 #endif
+    }
     wheel(-y*UNITS_PER_NOTCH);
     return 1;
 }
@@ -468,8 +470,21 @@ static void resize_cb(Widget w,void *allocation,void *id) {
     }
     if (width!=last_width) { last_width=width; push((uint32_t)(uintptr_t)id); }
 }
+#ifdef __APPLE__
+// The green traffic light and Mission Control can change fullscreen state
+// without ever sending a reader command. Quartz updates GDK before this signal.
+static int window_state_cb(Widget w,void *event,void *unused) {
+    (void)event; (void)unused;
+    Widget surface=gtk_widget_get_window(w);
+    if (surface) push((gdk_window_get_state(surface)&16)?43:44);
+    return 0;
+}
+#endif
 void leaf_resize(Widget w,uint32_t id) {
     g_signal_connect_data(w,"size-allocate",(void(*)(void))resize_cb,(void*)(uintptr_t)id,NULL,0);
+#ifdef __APPLE__
+    g_signal_connect_data(w,"window-state-event",(void(*)(void))window_state_cb,NULL,NULL,0);
+#endif
 }
 int leaf_position(Widget parent,Widget child) {
     int x=0,y=0;

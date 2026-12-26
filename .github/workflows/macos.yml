@@ -72,19 +72,17 @@ jobs:
           path: dist/Bloodslide-macos-arm64.zip
           compression-level: 0
           if-no-files-found: error
-      - name: Test the real Quartz window
+      - name: Compile the test-only GTK module
         run: |
           clang -dynamiclib -fobjc-arc -framework AppKit -undefined dynamic_lookup \
             $(pkg-config --cflags gtk+-3.0) tests/macos/window.m -o "$RUNNER_TEMP/window.dylib"
-          python3 tests/macos/smoke.py "$RUNNER_TEMP/中文 路径/Bloodslide.app" \
-            "$RUNNER_TEMP/window.dylib" dist/window
-      - name: Upload window captures
-        if: always()
+      - name: Pass the test module to the clean VMs separately from the application
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: macOS-window
-          path: dist/window/*.png
-          if-no-files-found: ignore
+          name: macOS-test-module
+          path: ${{ runner.temp }}/window.dylib
+          retention-days: 1
+          if-no-files-found: error
   clean-launch:
     needs: apple-silicon
     if: ${{ !cancelled() && needs.apple-silicon.outputs.bundle != '' }}
@@ -111,3 +109,18 @@ jobs:
           codesign --verify --deep --strict "$dest/Bloodslide.app"
           swiftc -parse-as-library tests/macos/launch.swift -o "$RUNNER_TEMP/open-test"
           "$RUNNER_TEMP/open-test" "$dest/Bloodslide.app"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: macOS-test-module
+          path: ${{ runner.temp }}/harness
+      - name: Test the real Quartz window without Homebrew GTK
+        run: |
+          python3 tests/macos/smoke.py "$RUNNER_TEMP/移动后的 目录/Bloodslide.app" \
+            "$RUNNER_TEMP/harness/window.dylib" dist/window
+      - name: Upload window captures
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: ${{ matrix.os }}-window
+          path: dist/window/*.png
+          if-no-files-found: ignore
