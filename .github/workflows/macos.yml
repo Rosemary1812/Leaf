@@ -31,9 +31,8 @@ jobs:
           curl -fsSL --retry 3 -o "$dest.tgz" https://github.com/anomalyco/blood/releases/download/v0.0.22/blood-0.0.22-macos-arm64.tar.gz
           echo "c25990eff1787df0a1be04a66173f5f46c32d0c9c90766ec3b28a70d6f17d5c4  $dest.tgz" | shasum -a 256 -c -
           tar -xzf "$dest.tgz" -C "$dest"
-          blood=$(find "$dest" -type f -path '*/bin/blood' -print)
-          "$blood" --version
-          dirname "$blood" >> "$GITHUB_PATH"
+          "$dest/blood" --version
+          echo "$dest" >> "$GITHUB_PATH"
           brew install gtk+3 adwaita-icon-theme librsvg pkgconf
           pkg-config --modversion gtk+-3.0
       - name: Compile the reader
