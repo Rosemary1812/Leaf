@@ -1,26 +1,77 @@
-# Leaf · 本地 Markdown 阅读器
+<div align="center">
 
-Leaf 是一个用 [Blood 0.0.22](https://github.com/anomalyco/blood/tree/v0.0.22) 编写的小型只读桌面应用，名称暂定。面向 **Linux x86-64**，通过 GTK 3 创建窗口、弹出面板和文件选择器。全文检索、公式排版和图表绘制均在本机完成，无需浏览器、WebView、JavaScript、后台服务器或网络服务。
+<img src="docs/bloodslide.svg" width="124" alt="透明载玻片上的一滴暗红色血液">
+
+# Bloodslide
+
+*Every page leaves a trace.*<br>
+每一页，都留下痕迹。
+
+一款用 [Blood](https://github.com/anomalyco/blood/tree/v0.0.22) 和 GTK 3 编写的本地 Markdown 阅读器。
+
+[平台与下载](#download) · [功能](#features) · [路线图](#roadmap) · [名字的由来](#behind-the-name) · [使用指南](#启动)
+
+</div>
+
+## About
+
+打开一篇文章，或者选中存放笔记的整个文件夹。左边是文档，右边是目录，中间留给正文。想安静读完一篇长文时，可以把两边都收起来。
+
+Bloodslide 只读原文。搜索、公式排版和流程图绘制都在本机完成，无需账户或网络服务。
 
 | 黑白灰 | 紫红色 |
 | --- | --- |
 | [![黑白灰 · 浅色](docs/screenshots/mono.png)](docs/screenshots/mono.png) | [![紫红色 · 浅色](docs/screenshots/plum.png)](docs/screenshots/plum.png) |
 | [![黑白灰 · 深色](docs/screenshots/mono-dark.png)](docs/screenshots/mono-dark.png) | [![紫红色 · 深色](docs/screenshots/plum-dark.png)](docs/screenshots/plum-dark.png) |
 
-四张图来自同一篇技术手记，使用相同的窗口尺寸和阅读位置。也可以查看 [书库、公式、表格与本地图片](docs/screenshots/library.png) 或 [排版面板](docs/screenshots/settings.png)。
+以上为更名前的 Leaf 界面。四张图来自同一篇技术手记，使用相同的窗口尺寸和阅读位置。也可以查看 [书库、公式、表格与本地图片](docs/screenshots/library.png) 或 [排版面板](docs/screenshots/settings.png)。
+
+## Download
+
+| 平台 | 当前状态 |
+| --- | --- |
+| Linux x86-64 | 可[从源码构建](#从源码构建)，生成 `dist/Bloodslide` |
+| Windows x64 | 移植中，本分支尚未包含 Windows 安装包 |
+| macOS | 计划适配 |
+
+## Features
+
+- **文集搜索**　按 Ctrl+K 搜索文件名和正文，按回车在匹配段落间跳转。
+- **继续阅读**　从最近记录重新打开文章，回到上次阅读的位置。按 Ctrl+D 收藏。
+- **阅读排版**　按 Ctrl+T 调整字号、行距和栏宽，支持浅色与深色主题。
+- **技术文档**　支持代码高亮与复制、表格、本地图片、部分 TeX 公式和 Mermaid 流程图。详见 [Markdown 范围](#markdown-范围)。
+- **自动刷新**　在编辑器里保存文件，阅读窗口随之更新。
+
+## Roadmap
+
+| 阶段 | 计划 |
+| --- | --- |
+| v0.1 · First Slide | Windows 便携版、高 DPI 适配、系统打开方式 |
+| v0.2 · The Collection | 多标签阅读、大文集加载与滚动优化 |
+| v0.3 · Beyond | macOS 适配、系统快速预览、PDF 导出 |
+
+## Behind the Name
+
+名字来自《Dexter》里的血液玻片，也向编写这款阅读器的编程语言 Blood 致意。
+
+一片玻璃保存一段故事。读完一页，留下的可能是一句话、一个问题，或是许多年后才想起的某个细节。
+
+---
 
 ## 启动
 
-已编译的 Linux 包解压后，在包内运行 `./Leaf` 即可打开六篇内置示例。无需安装 Blood。也可以直接指定文档或目录。
+在 Linux 构建产物所在目录运行 `./Bloodslide` 即可打开六篇内置示例。无需安装 Blood。也可以直接指定文档或目录。
 
 ```sh
-./Leaf "examples/技术手记/本地搜索.md"
-./Leaf "examples/技术手记"
+./Bloodslide "examples/技术手记/本地搜索.md"
+./Bloodslide "examples/技术手记"
 ```
 
-从源代码使用时，先按下文构建，把上述命令中的 `./Leaf` 换成 `./dist/Leaf`。要复现截图，在「技术手记」里点「本地搜索」，按 Ctrl+D 收藏。点右栏的「衡量检索质量」可看到公式和图片。
+从源代码使用时，先按下文构建，把上述命令中的 `./Bloodslide` 换成 `./dist/Bloodslide`。要复现截图，在「技术手记」里点「本地搜索」，按 Ctrl+D 收藏。点右栏的「衡量检索质量」可看到公式和图片。
 
 程序动态链接 GTK 3.24、GLib、GDK、GdkPixbuf、Pango 1.50 以上、PangoCairo、Cairo、SQLite 3 和 glibc。需要 Linux 图形会话、可用的 GTK 符号图标和中文字体。建议使用 Adwaita、Inter 和 Noto Sans CJK SC。云端实测环境为 Debian 13 x86-64、glibc 2.41、GTK 3.24、Pango 1.56.3、Cairo 1.18.4、SQLite 3.46.1。较旧的系统或处理器可能无法运行这个二进制文件。
+
+为兼容旧版 Leaf，书库仍使用原有的 `leaf` 目录，已有收藏、阅读进度和设置可继续使用。
 
 ## 阅读与书库
 
@@ -61,8 +112,8 @@ Leaf 是一个用 [Blood 0.0.22](https://github.com/anomalyco/blood/tree/v0.0.22
 
 - `app/*.blood` 管理原生控件、状态、排版、搜索、SQLite 语句、Mermaid 解析与布局。`app/signals.c`、`storage.c`、`media.c` 桥接 GTK 回调、系统文件与数据库接口、图像解码、Cairo 绘制和文件监测。
 - `book/` 使用官方 [pkg/md](https://github.com/anomalyco/blood/tree/v0.0.22/pkg/md) 的 `md.parse_events` 与行内事件生成文字、表格和转义的 Pango 标记，另有高亮和公式解析。`reader/` 逐级打开目录并禁止跟随符号链接。`examples/` 全部是合成文档，图表数值也为示例。Python 和 Shell 用于构建或测试。
-- Blood 0.0.22 的 [Linux 文件选择器](https://github.com/anomalyco/blood/blob/v0.0.22/pkg/ui/desktop/desktop_stub.c) 仍返回 Unsupported，因此 Leaf 从 Blood 直接调用 GTK 3。系统字体栈包含 SF Pro Text、Inter、PingFang SC、Microsoft YaHei UI 和 Noto Sans CJK SC。包内不分发商业字体。
-- 目前依赖 Linux 和 POSIX 文件接口。尚未移植或实测 macOS、Windows 和 WSLg，也未完整验证 Wayland、高 DPI、中文输入法或多种发行版。应用尚未做完整安全审计。
+- Blood 0.0.22 的 [Linux 文件选择器](https://github.com/anomalyco/blood/blob/v0.0.22/pkg/ui/desktop/desktop_stub.c) 仍返回 Unsupported，因此 Bloodslide 从 Blood 直接调用 GTK 3。系统字体栈包含 SF Pro Text、Inter、PingFang SC、Microsoft YaHei UI 和 Noto Sans CJK SC。包内不分发商业字体。
+- 目前依赖 Linux 和 POSIX 文件接口。本分支尚未包含 macOS 和 Windows 移植，未实测 WSLg，也未完整验证 Wayland、高 DPI、中文输入法或多种发行版。应用尚未做完整安全审计。
 
 ## 从源码构建
 
@@ -76,7 +127,7 @@ blood check
 blood lint app reader book
 blood test --engine native
 sh tests/reader_check.sh
-./dist/Leaf "examples/技术手记"
+./dist/Bloodslide "examples/技术手记"
 ```
 
 开发构建可用 `sh build.sh --dev`。构建脚本只在 dist 下准备本机系统库链接名和编译器包装脚本。依赖包源码已附带。
@@ -97,4 +148,4 @@ python3 tests/contrast.py dist/gui/*.png dist/reading/*.png
 
 ## 第三方许可
 
-`vendor/md` 与 `vendor/ansi` 来自 [Blood v0.0.22](https://github.com/anomalyco/blood/tree/v0.0.22/pkg)。随附 [上游 MIT 许可证](vendor/LICENSE)、[第三方声明](vendor/THIRD-PARTY-NOTICES.md) 和 [Unicode 许可证](vendor/UNICODE-LICENSE.txt)。这些条款适用于相应上游组件。Leaf 自有代码尚未指定开源许可证。
+`vendor/md` 与 `vendor/ansi` 来自 [Blood v0.0.22](https://github.com/anomalyco/blood/tree/v0.0.22/pkg)。随附 [上游 MIT 许可证](vendor/LICENSE)、[第三方声明](vendor/THIRD-PARTY-NOTICES.md) 和 [Unicode 许可证](vendor/UNICODE-LICENSE.txt)。这些条款适用于相应上游组件。Bloodslide 自有代码尚未指定开源许可证。

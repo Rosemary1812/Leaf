@@ -131,7 +131,7 @@ fn adjustment(group: W, title: str, less: u32, more: u32) -> W needs { Gtk } {
 
 fn screen() -> Screen needs { Gtk } {
     let window = Gtk.window(0)
-    Gtk.title(window,c"Leaf")
+    Gtk.title(window,c"Bloodslide")
     Gtk.size(window,1280,840)
     name(window,"leaf")
     Gtk.icon_name(window,c"accessories-text-editor")
@@ -145,7 +145,7 @@ fn screen() -> Screen needs { Gtk } {
     name(bar,"bar")
     Gtk.titlebar(window,bar)
     Gtk.bar_close(bar,1)
-    Gtk.bar_left(bar,label("Leaf","brand"))
+    Gtk.bar_left(bar,label("Bloodslide","brand"))
     Gtk.bar_left(bar,tool(SIDEBAR,"sidebar-show-symbolic","","切换文档栏"))
     Gtk.bar_left(bar,tool(FILE,"document-open-symbolic","打开","打开 Markdown 文件  ·  Ctrl+O"))
     Gtk.bar_left(bar,tool(FOLDER,"folder-symbolic","文件夹","打开文件夹  ·  Ctrl+Shift+O"))

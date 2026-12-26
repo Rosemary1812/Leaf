@@ -138,7 +138,7 @@ fn draw_article(s: App) -> Layout needs { Gtk } {
     let d = docs[doc]
     let file = basename(d.path)
     set_text(ui.title,file)
-    provide { std.mem.Arena } { Gtk.title(ui.window,std.ffi.CStr.from_str("Leaf · $file") ?? c"Leaf") }
+    provide { std.mem.Arena } { Gtk.title(ui.window,std.ffi.CStr.from_str("Bloodslide · $file") ?? c"Bloodslide") }
     for i in 0..d.blocks.len() {
         let b = d.blocks[i]
         let w = if b.kind == "th" || b.kind == "tr" {

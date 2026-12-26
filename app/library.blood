@@ -180,7 +180,7 @@ priv fn index_page(slot: u64, doc: Document) -> bool needs { Library } {
         Library.text(s,3,doc.index) != 0 && Library.step(s) == SQL_DONE
 }
 
-// Replace the old index atomically. A per-load token prevents a second Leaf
+// Replace the old index atomically. A per-load token prevents a second Bloodslide
 // window or a previous launch from supplying stale IDs to the current view.
 fn index_docs(root: str, docs: Vec<Document>) needs { Library } {
     let _ = Library.exec(c"DELETE FROM active")

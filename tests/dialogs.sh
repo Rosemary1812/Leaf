@@ -4,7 +4,7 @@
 set -euo pipefail
 : "${DISPLAY:?Run under an isolated Xvfb display}"
 here=$(cd -- "$(dirname -- "$0")" && pwd -P)
-binary=${1:-"$here/../dist/Leaf"}
+binary=${1:-"$here/../dist/Bloodslide"}
 [[ -x "$binary" ]] || { echo "Missing executable: $binary" >&2; exit 2; }
 umask 077
 tmp=$(mktemp -d /tmp/leaf-dialogs-XXXXXXXX)
@@ -19,7 +19,7 @@ cleanup() {
 }
 trap cleanup EXIT
 trap 'exit 1' HUP INT TERM
-cp -- "$binary" "$tmp/Leaf"
+cp -- "$binary" "$tmp/Bloodslide"
 export HOME="$tmp/home" XDG_STATE_HOME="$tmp/state"
 export XDG_CACHE_HOME="$HOME/.cache" XDG_CONFIG_HOME="$HOME/.config"
 export XDG_DATA_HOME="$HOME/.local/share" XDG_RUNTIME_DIR="$tmp/runtime"
@@ -31,10 +31,10 @@ cd "$HOME"
 printf '# Single document\n\nPrivate fixture.\n' > solo.md
 printf '# Alder\n\n[Browse Birch](notes/Birch.md)\n' > shelf/Alder.md
 printf '# Birch\n\nAn exact specimen.\n' > shelf/notes/Birch.md
-"$tmp/Leaf" >"$tmp/gtk.log" 2>&1 &
+"$tmp/Bloodslide" >"$tmp/gtk.log" 2>&1 &
 pid=$!
 
-# Match only Leaf's own visible windows. No window manager is needed for focus.
+# Match only Bloodslide's own visible windows. No window manager is needed for focus.
 window() {
     timeout 10s xdotool search --sync --onlyvisible --all --pid "$pid" --name "$1" | sed -n '1p'
 }
@@ -42,7 +42,7 @@ expect_title() {
     local title=''
     for ((i=0; i<60; i++)); do
         title=$(xdotool getwindowname "$main")
-        if [[ "$title" == "Leaf · $1" ]]; then
+        if [[ "$title" == "Bloodslide · $1" ]]; then
             echo "OK  $2 → $title"
             sleep .2
             return
@@ -69,7 +69,7 @@ choose() {
     xdotool mousemove --window "$dialog" "$((width-50))" "$((height-22))" click 1
 }
 
-main=$(window '^Leaf · ')
+main=$(window '^Bloodslide · ')
 sleep .3
 choose ctrl+o '^打开 Markdown' End
 expect_title solo.md 'file picker'
@@ -93,4 +93,4 @@ if kill -0 "$pid" 2>/dev/null; then echo 'Ctrl+Q failed' >&2; exit 1; fi
 wait "$pid"
 pid=''
 if grep -Eq 'CRITICAL|ERROR' "$tmp/gtk.log"; then exit 1; fi
-echo 'Leaf native dialog smoke passed'
+echo 'Bloodslide native dialog smoke passed'

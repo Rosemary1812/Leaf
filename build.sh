@@ -20,4 +20,4 @@ exec clang -L"$(dirname "$0")/lib" "$@"
 CC
 chmod +x dist/leaf-cc
 export BLOOD_CC="$(pwd)/dist/leaf-cc"
-blood build leaf.main "$@" -o dist/Leaf
+blood build leaf.main "$@" -o dist/Bloodslide

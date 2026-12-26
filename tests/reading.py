@@ -12,7 +12,7 @@ import sys
 from PIL import Image, ImageChops
 
 ROOT = Path(__file__).resolve().parents[1]
-BIN = Path(sys.argv[1] if len(sys.argv) > 1 else ROOT / "dist/Leaf").resolve()
+BIN = Path(sys.argv[1] if len(sys.argv) > 1 else ROOT / "dist/Bloodslide").resolve()
 OUT = Path(os.environ.get("LEAF_READING_OUT", ROOT / "dist/reading"))
 OUT.mkdir(parents=True, exist_ok=True)
 BODY = (300, 85, 1040, 875)
@@ -33,7 +33,7 @@ def click(a, b):
 
 
 def expect(name):
-    assert x("getwindowname", window) == "Leaf · " + name
+    assert x("getwindowname", window) == "Bloodslide · " + name
 
 
 def shot(tag):
@@ -65,7 +65,7 @@ def prefs():
 def launch(*args):
     with Popen([BIN, *args], cwd=base, stdout=PIPE, stderr=STDOUT) as app:
         try:
-            wid = x("search", "--sync", "--onlyvisible", "--all", "--pid", app.pid, "--name", "^Leaf · ").splitlines()[0]
+            wid = x("search", "--sync", "--onlyvisible", "--all", "--pid", app.pid, "--name", "^Bloodslide · ").splitlines()[0]
             x("windowfocus", "--sync", wid)
             sleep(.65)
             yield wid

@@ -187,12 +187,12 @@ fn action(mut s: App, id: u32) needs { Gtk, Library, std.sys.Fs, std.os.Libc } {
 pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Fs, std.os.Libc } {
     let args = std.os.args()
     if args.len() > 1 || (args.len() == 1 && args[0] == "--help") {
-        std.sys.Stdio.eprintln("Leaf [FILE.md | DIRECTORY]  ·  Ctrl+O file  ·  Ctrl+Shift+O folder  ·  Ctrl+K search")
+        std.sys.Stdio.eprintln("Bloodslide [FILE.md | DIRECTORY]  ·  Ctrl+O file  ·  Ctrl+Shift+O folder  ·  Ctrl+K search")
         return if args.len() > 1 { 2 } else { 0 }
     }
     provide { Gtk, Library } {
         if Gtk.init() == 0 {
-            std.sys.Stdio.eprintln("Leaf needs a graphical Linux session with GTK 3.")
+            std.sys.Stdio.eprintln("Bloodslide needs a graphical Linux session with GTK 3.")
             return 2
         }
         open_library()
