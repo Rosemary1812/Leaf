@@ -125,9 +125,10 @@ priv fn components(arg: str) -> Vec<str> fails { std.sys.IoError } {
     parts
 }
 
-priv fn select(dir: std.os.DirFd, parts: Vec<str>, at: u64, mut docs: Collection)
+priv fn select(dir: std.os.DirFd, parts: Vec<str>, at: u64, file_only: bool, mut docs: Collection)
     needs { std.sys.Fs, std.os.Libc } fails { std.sys.IoError, std.os.Errno } {
     if at == parts.len() {
+        if file_only { fail invalid() }
         scan(dir, "", 0, mut docs)?
         return
     }
@@ -136,7 +137,7 @@ priv fn select(dir: std.os.DirFd, parts: Vec<str>, at: u64, mut docs: Collection
     if st.kind is .Dir {
         let next = dir.open_dir_at_nofollow(name)?
         defer std.os.DirFd.close_quiet(move next)
-        select(next, parts, at + 1, mut docs)?
+        select(next, parts, at + 1, file_only, mut docs)?
     } else if st.kind is .File && at + 1 == parts.len() {
         read_one(dir, name, name, mut docs)?
     } else {
@@ -148,11 +149,17 @@ priv fn select(dir: std.os.DirFd, parts: Vec<str>, at: u64, mut docs: Collection
 /// Fail the selection atomically on I/O errors, global limits or no usable documents.
 pub fn collect(arg: str) -> Vec<File>
     needs { std.sys.Fs, std.os.Libc } fails { std.sys.IoError, std.os.Errno } {
+    collect_as(arg, false)?
+}
+
+/// A previously opened file must never expand into a tree on reload.
+pub fn collect_as(arg: str, file_only: bool) -> Vec<File>
+    needs { std.sys.Fs, std.os.Libc } fails { std.sys.IoError, std.os.Errno } {
     let parts = components(arg)?
     let base = std.os.DirFd.open_dir_nofollow(if arg.starts_with("/") { "/" } else { "." })?
     defer std.os.DirFd.close_quiet(move base)
     let docs = Collection {}
-    select(base, parts, 0, mut docs)?
+    select(base, parts, 0, file_only, mut docs)?
     if docs.files.is_empty() { fail invalid() }
     docs.files
 }

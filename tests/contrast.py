@@ -21,18 +21,35 @@ def luminance(rgb):
 
 def palettes():
     source = THEME.read_text(encoding="utf-8")
+    syntax = (THEME.parents[1] / "book/syntax.blood").read_text(encoding="utf-8")
+    media = (THEME.parent / "media.c").read_text(encoding="utf-8")
+    pens = dict((cond.strip(), dict(re.findall(r'(\w+)\s*:\s*"#([0-9a-fA-F]{6})"', body)))
+                for cond, body in re.findall(r'\b(?:if\s+([^{}]+?)|else)\s*\{\s*Ink\s*\{([^{}]*)\}', syntax))
+    assert pens.keys() == MODES.keys()
+    chart = {k: re.findall(r'0x([0-9a-f]{6})', values)
+             for k, values in re.findall(r'd->(paper|fill|text|line)=plum\?([^;]+);', media)}
+    assert chart.keys() == {"paper", "fill", "line", "text"}
     branches = re.findall(r'\b(?:if\s+([^{}]+?)|else)\s*\{\s*Palette\s*\{([^{}]*)\}', source)
     assert len(branches) == 4 and {k.strip() for k, _ in branches} == MODES.keys(), "Check palette branches"
     for condition, fields in branches:
         mode = MODES[condition.strip()]
         colors = {k: bytes.fromhex(v) for k, v in re.findall(r'(\w+)\s*:\s*"#([0-9a-fA-F]{6})"', fields)}
         assert colors.keys() == set(TEXT + SURFACES + ("hit", "hit_text")), (mode, colors.keys())
+        code = pens[condition.strip()]
+        assert code.keys() == {"keyword", "string", "number", "comment"}
+        colors.update({key: bytes.fromhex(rgb) for key, rgb in code.items()})
+        slot = ["plum dark", "plum light", "mono dark", "mono light"].index(mode)
+        assert all(len(rgb) == 4 for rgb in chart.values())
+        colors.update({"chart_" + k: bytes.fromhex(v[slot]) for k, v in chart.items()})
+        assert colors["chart_paper"] == colors["paper"]
+        pairs = PAIRS + list(product(code, ("band", "selected"))) + [
+            ("chart_text", "chart_fill"), ("chart_text", "chart_paper")]
         for key, (r, g, b) in colors.items():
             assert g <= max(r, b), f"{mode} {key} is green-dominant"
             if mode.startswith("mono"):
                 assert r == g == b, f"{mode} {key} is not gray"
         lum = {k: luminance(v) + 0.05 for k, v in colors.items()}
-        ratios = {(a, b): max(lum[a], lum[b]) / min(lum[a], lum[b]) for a, b in PAIRS}
+        ratios = {(a, b): max(lum[a], lum[b]) / min(lum[a], lum[b]) for a, b in pairs}
         weakest = min(ratios, key=ratios.get)
         print(f"{mode:10}  body {ratios['fg', 'paper']:.2f}:1  "
               f"minimum {ratios[weakest]:.2f}:1 ({'/'.join(weakest)}) across {len(ratios)} pairs")

@@ -1,0 +1,254 @@
+namespace book
+
+// A deliberately small TeX expression grammar. It has no macros, I/O, layout
+// engine or user-defined tags. Unsupported expressions fall back as a unit.
+@derive(Copy)
+priv struct Formula {
+    at: u64 = 0
+    steps: u64 = 0
+    failed: bool = false
+}
+
+priv fn symbol(cmd: str) -> str {
+    match cmd {
+        "alpha" => "α", "beta" => "β", "gamma" => "γ", "delta" => "δ", "epsilon" => "ϵ",
+        "varepsilon" => "ε", "zeta" => "ζ", "eta" => "η", "theta" => "θ", "vartheta" => "ϑ",
+        "iota" => "ι", "kappa" => "κ", "lambda" => "λ", "mu" => "μ", "nu" => "ν",
+        "xi" => "ξ", "omicron" => "ο", "pi" => "π", "varpi" => "ϖ", "rho" => "ρ",
+        "varrho" => "ϱ", "sigma" => "σ", "varsigma" => "ς", "tau" => "τ", "upsilon" => "υ",
+        "phi" => "ϕ", "varphi" => "φ", "chi" => "χ", "psi" => "ψ", "omega" => "ω",
+        "Gamma" => "Γ", "Delta" => "Δ", "Theta" => "Θ", "Lambda" => "Λ", "Xi" => "Ξ",
+        "Pi" => "Π", "Sigma" => "Σ", "Upsilon" => "Υ", "Phi" => "Φ", "Psi" => "Ψ",
+        "Omega" => "Ω", "times" => "×", "cdot" => "⋅", "div" => "÷", "pm" => "±",
+        "mp" => "∓", "le" => "≤", "leq" => "≤", "ge" => "≥", "geq" => "≥",
+        "neq" => "≠", "ne" => "≠", "approx" => "≈", "sim" => "∼", "simeq" => "≃",
+        "equiv" => "≡", "propto" => "∝", "infty" => "∞", "partial" => "∂", "nabla" => "∇",
+        "int" => "∫", "iint" => "∬", "iiint" => "∭", "oint" => "∮", "sum" => "∑",
+        "prod" => "∏", "coproduct" => "∐", "cup" => "∪", "cap" => "∩", "bigcup" => "⋃",
+        "bigcap" => "⋂", "in" => "∈", "notin" => "∉", "subset" => "⊂", "subseteq" => "⊆",
+        "supset" => "⊃", "supseteq" => "⊇", "emptyset" => "∅", "forall" => "∀", "exists" => "∃",
+        "nexists" => "∄", "neg" => "¬", "land" => "∧", "lor" => "∨", "wedge" => "∧",
+        "vee" => "∨", "to" => "→", "gets" => "←", "rightarrow" => "→", "leftarrow" => "←",
+        "leftrightarrow" => "↔", "Rightarrow" => "⇒", "Leftarrow" => "⇐", "Leftrightarrow" => "⇔", "implies" => "⇒",
+        "iff" => "⇔", "mapsto" => "↦", "ldots" => "…", "dots" => "…", "cdots" => "⋯",
+        "vdots" => "⋮", "ddots" => "⋱", "langle" => "⟨", "rangle" => "⟩", "lceil" => "⌈",
+        "rceil" => "⌉", "lfloor" => "⌊", "rfloor" => "⌋", "vert" => "|", "Vert" => "‖",
+        "mid" => "∣", "parallel" => "∥", "perp" => "⊥", "angle" => "∠", "circ" => "∘",
+        "oplus" => "⊕", "otimes" => "⊗", "bullet" => "•", "star" => "⋆", "ell" => "ℓ",
+        "hbar" => "ℏ", "degree" => "°", "sin" => "sin", "cos" => "cos", "tan" => "tan",
+        "arcsin" => "arcsin", "arccos" => "arccos", "arctan" => "arctan", "cot" => "cot", "sec" => "sec",
+        "csc" => "csc", "sinh" => "sinh", "cosh" => "cosh", "log" => "log", "ln" => "ln",
+        "lg" => "lg", "exp" => "exp", "lim" => "lim", "min" => "min", "max" => "max",
+        "det" => "det", "gcd" => "gcd", "mod" => "mod",
+        "quad" => " ", "qquad" => "  ", " " => " ", "," => " ", ";" => " ", ":" => " ", "!" => " ",
+        "{" => "{", "}" => "}", "%" => "%", "#" => "#", "_" => "_", "&" => "&amp;", "|" => "‖",
+        "\\" => "\n", "left" | "right" | "displaystyle" | "limits" => "​",
+        _ => ""
+    }
+}
+
+priv fn spaces(mut p: Formula, data: [u8]) {
+    while p.at < data.len && data[p.at] <= 32 { p.at += 1 }
+}
+
+priv fn command(mut p: Formula, data: [u8], depth: u64) -> str {
+    let at = p.at
+    while p.at < data.len && alpha(data[p.at]) { p.at += 1 }
+    if p.at == at && p.at < data.len { p.at += 1 }
+    let cmd = std.text.from_utf8_slice(data[at..p.at]) ?? ""
+    if cmd == "frac" || cmd == "dfrac" || cmd == "tfrac" {
+        let top = atom(mut p,data,depth+1)
+        let bottom = atom(mut p,data,depth+1)
+        return "<sup>$top</sup>⁄<sub>$bottom</sub>"
+    }
+    if cmd == "sqrt" {
+        spaces(mut p,data)
+        let index = ""
+        if p.at < data.len && data[p.at] == '[' {
+            p.at += 1
+            let start = p.at
+            while p.at < data.len && digit(data[p.at]) { p.at += 1 }
+            if p.at == start || p.at >= data.len || data[p.at] != ']' { p.failed = true; return "" }
+            let degree = std.text.from_utf8_slice(data[start..p.at]) ?? ""
+            index = "<sup>$degree</sup>"
+            p.at += 1
+        }
+        let radicand = atom(mut p,data,depth+1)
+        return "$index√<span overline=\"single\">$radicand</span>"
+    }
+    if cmd == "text" || cmd == "mathrm" || cmd == "operatorname" || cmd == "mathbb" {
+        spaces(mut p,data)
+        if p.at >= data.len || data[p.at] != '{' { p.failed = true; return "" }
+        let start = p.at + 1
+        p.at = std.bytes.find_byte(data,start,data.len,'}')
+        if p.at == data.len { p.failed = true; return "" }
+        let s = unstyled(data[start..p.at])
+        p.at += 1
+        if cmd == "mathbb" {
+            return match s {
+                "R" => "ℝ", "C" => "ℂ", "Q" => "ℚ", "N" => "ℕ", "Z" => "ℤ",
+                _ => { p.failed = true; "" }
+            }
+        }
+        return s
+    }
+    if cmd == "mathbf" || cmd == "mathit" || cmd == "vec" || cmd == "hat" || cmd == "bar" || cmd == "overline" {
+        let inner = atom(mut p,data,depth+1)
+        return match cmd {
+            "mathbf" => "<b>$inner</b>"
+            "mathit" => "<i>$inner</i>"
+            "vec" => "$inner⃗"
+            "hat" => "$inner̂"
+            _ => "<span overline=\"single\">$inner</span>"
+        }
+    }
+    let s = symbol(cmd)
+    if s.is_empty() { p.failed = true }
+    s
+}
+
+priv fn atom(mut p: Formula, data: [u8], depth: u64) -> str {
+    if p.failed { return "" }
+    spaces(mut p,data)
+    if depth > 16 || p.steps >= 1024 || p.at >= data.len { p.failed = true; return "" }
+    p.steps += 1
+    let start = p.at
+    let c = data[start]
+    p.at += 1
+    if c == '{' { return expression(mut p,data,depth+1) }
+    if c == '}' || c == 36 { p.failed = true; return "" }
+    if c == '\\' { return command(mut p,data,depth) }
+    if c == '^' || c == '_' {
+        let value = atom(mut p,data,depth+1)
+        if c == '^' { return "<sup>$value</sup>" }
+        return "<sub>$value</sub>"
+    }
+    if c == '-' { return "−" }
+    if c == '*' { return "×" }
+    while p.at < data.len && (data[p.at] & 0xc0) == 0x80 { p.at += 1 }
+    unstyled(data[start..p.at])
+}
+
+priv fn expression(mut p: Formula, data: [u8], depth: u64) -> str {
+    let out = ""
+    while p.at < data.len && !p.failed {
+        if data[p.at] == '}' {
+            p.at += 1
+            if depth == 0 || out.is_empty() { p.failed = true }
+            return out
+        }
+        if data[p.at] <= 32 {
+            spaces(mut p,data)
+            if !out.is_empty() && p.at < data.len { out.push(" ") }
+        } else {
+            out.push(atom(mut p,data,depth))
+        }
+    }
+    if depth != 0 { p.failed = true }
+    out
+}
+
+priv fn formula(data: [u8]) -> str {
+    if data.len == 0 || data.len > 4096 { return "" }
+    let p = Formula {}
+    let result = expression(mut p,data,0)
+    if p.failed { "" } else { result }
+}
+
+/// Plain inline runs are accumulated across md's delimiter events so TeX
+/// subscripts such as \sum_{i=1} remain intact. Never scan code or raw tags.
+priv fn inline_math(mut b: Block, data: [u8]) {
+    let i: u64 = 0
+    let start: u64 = 0
+    while i + 1 < data.len {
+        if data[i] != 36 || data[i+1] <= 32 || data[i+1] == 36 || (i > 0 && data[i-1] == 36) {
+            i += 1
+            continue
+        }
+        let end = std.bytes.find_byte(data,i+1,data.len,36)
+        if end == data.len { break }
+        if data[end-1] <= 32 || (end+1 < data.len && digit(data[end+1])) { i = end; continue }
+        let inner = data[i+1..end]
+        let rendered = formula(inner)
+        if !rendered.is_empty() {
+            literal(mut b,data[start..i])
+            let plain = std.text.from_utf8_slice(inner) ?? ""
+            b.text.push(plain)
+            b.markup.push(rendered)
+            start = end + 1
+        }
+        i = end + 1
+    }
+    literal(mut b,data[start..data.len])
+}
+
+priv fn flush(mut line: Line) {
+    if line.pending.is_empty() { return }
+    inline_math(mut line.block,line.pending.view_of())
+    line.pending.clear()
+}
+
+priv fn prose(mut line: Line, mut inlines: md.Inlines, data: [u8]) {
+    let first = std.bytes.find_byte(data,0,data.len,36)
+    if first < data.len {
+        line.math = !(std.text.from_utf8_slice(data) ?? "").contains("\\\x24")
+    }
+    inlines.parse(data, |event| { inline_event(mut line, event) })
+    flush(mut line)
+    if line.standalone_image {
+        let alt = line.block.text.trim()
+        if alt.is_empty() {
+            line.block.text = "图片"
+            line.block.markup = "图片"
+        }
+        if line.block.image.is_empty() {
+            let hint = "<i>图片未加载</i>"
+            if line.block.text != "图片" { hint.push("   ·   "); hint.push(line.block.markup) }
+            line.block.markup = move hint
+        }
+    }
+}
+
+priv fn paragraph(mut out: Vec<Block>, mut inlines: md.Inlines, data: [u8]) {
+    if data.len == 0 { return }
+    let line = Line { block: Block { kind: "para" } }
+    prose(mut line,mut inlines,data)
+    out.push(move line.block)
+}
+
+// A display starts and ends on line boundaries. Split ordinary text before
+// and after it even when there are no blank lines around its delimiters.
+priv fn displays(mut out: Vec<Block>, mut inlines: md.Inlines, data: [u8]) -> bool {
+    if data.len < 5 || std.bytes.find_byte(data,0,data.len,36) == data.len { return false }
+    let segment: u64 = 0
+    let at: u64 = 0
+    let opening = data.len
+    let start: u64 = 0
+    while at < data.len {
+        let nl = std.bytes.find_byte(data,at,data.len,'\n')
+        let left = at
+        let right = nl
+        while left < right && data[left] <= 32 { left += 1 }
+        while left < right && data[right-1] <= 32 { right -= 1 }
+        if opening == data.len && left+1 < right && data[left] == 36 && data[left+1] == 36 {
+            opening = at
+            start = left+2
+        }
+        if opening < data.len && right >= start+2 && right >= left+2 && data[right-2] == 36 && data[right-1] == 36 {
+            let raw = (std.text.from_utf8_slice(data[start..right-2]) ?? "").trim()
+            if !raw.is_empty() && !raw.contains("\x24\x24") {
+                if opening > segment { paragraph(mut out,mut inlines,data[segment..opening-1]) }
+                let b = verbatim("math",raw)
+                let rendered = formula(raw)
+                if !rendered.is_empty() { b.markup = rendered }
+                out.push(move b)
+                segment = nl+1
+            }
+            opening = data.len
+        }
+        at = nl+1
+    }
+    if segment == 0 { return false }
+    if segment < data.len { paragraph(mut out,mut inlines,data[segment..data.len]) }
+    true
+}

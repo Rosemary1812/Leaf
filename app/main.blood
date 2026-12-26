@@ -1,10 +1,12 @@
 namespace leaf
 
 fn progress(mut s: App) needs { Gtk } {
+    if s.waiting { return }
     let adj = Gtk.get_scroll(s.ui.page)
     let y = Gtk.value(adj)
     let end = Gtk.max_value(adj) - Gtk.page_size(adj)
     let pct: u64 = if end <= 1.0 { 100 } else { (100.0 * std.num.max(0.0,y) / end + 0.5).to_u64() }
+    if end > 1.0 { s.pct = std.num.min(10000,(10000.0*std.num.max(0.0,y)/end+0.5).to_u64()) }
     set_text(s.ui.reading,"阅读进度    ${std.num.min(100,pct)}%")
     if s.layout.nav.is_empty() { return }
     let active: u64 = 0
@@ -47,22 +49,30 @@ fn refresh_hits(s: App) needs { Gtk } {
     }
 }
 
-fn show(mut s: App, index: u64, at: u64) needs { Gtk } {
-    if index >= s.docs.len() { return }
-    note(s.ui,"")
-    s.doc = index
-    s.current_heading = 0
-    s.layout = draw_article(s.ui,s.docs,index)
-    draw_files(s)
-    s.found = find_blocks(s.docs[index],s.query)
-    s.hit = 0
-    refresh_hits(s)
-    s.pending = if at == 0 && !s.found.is_empty() { s.found[0] } else { at }
-    s.waiting = true
-    Gtk.later(REVEAL)
+fn show(mut s: App, index: u64, at: u64) needs { Gtk, Library } {
+    display(mut s,index,at,false)
 }
 
-fn search(mut s: App) needs { Gtk } {
+fn display(mut s: App, index: u64, at: u64, keep_clear: bool) needs { Gtk, Library } {
+    if index >= s.docs.len() { return }
+    note(s.ui,"")
+    bookmark(s)
+    s.doc = index
+    s.loaded = true
+    s.cleared = keep_clear
+    s.pct = position(shelf_key(s),s.docs[index].path)
+    bookmark(s)
+    s.found = find_blocks(s.docs[index],s.query)
+    s.hit = 0
+    repaint(mut s)
+    draw_files(mut s)
+    if at != 0 || !s.found.is_empty() {
+        s.restore = false
+        s.pending = if at == 0 { s.found[0] } else { at }
+    }
+}
+
+fn search(mut s: App) needs { Gtk, Library } {
     let q = std.text.lower(entry_value(s.ui.search).trim())
     if q == s.query { return }
     for i in s.found {
@@ -71,7 +81,8 @@ fn search(mut s: App) needs { Gtk } {
         Gtk.class_remove(ctx,c"found")
     }
     s.query = move q
-    draw_files(s)
+    s.section = DOCS
+    draw_files(mut s)
     s.found = find_blocks(s.docs[s.doc],s.query)
     s.hit = 0
     refresh_hits(s)
@@ -81,10 +92,10 @@ fn search(mut s: App) needs { Gtk } {
     }
 }
 
-fn step_hit(mut s: App, id: u32) needs { Gtk } {
+fn step_hit(mut s: App, id: u32) needs { Gtk, Library } {
     let count = s.found.len()
     if count == 0 {
-        let ids = find_docs(s.docs,s.query)
+        let ids = search_docs(s.root,s.docs,s.query)
         if !ids.is_empty() { show(mut s,ids[0],0) }
         return
     }
@@ -95,22 +106,16 @@ fn step_hit(mut s: App, id: u32) needs { Gtk } {
     reveal(mut s,k)
 }
 
-fn open_path(mut s: App, path: str) needs { Gtk, std.sys.Fs, std.os.Libc } {
-    if path.is_empty() { return }
-    let docs = imported(path)
-    if docs.is_empty() {
-        note(s.ui,"未打开文档。请检查路径、权限、文件大小和 UTF-8 编码。")
-        return
-    }
-    s.docs = move docs
-    s.folder = if s.docs.len() == 1 { "本地文档" } else { basename(path) }
-    s.query = ""
-    Gtk.set_entry(s.ui.search,c"")
-    show(mut s,0,0)
-}
-
-fn action(mut s: App, id: u32) needs { Gtk, std.sys.Fs, std.os.Libc } {
-    if id >= FOLLOW && id < FOLLOW + 4096 {
+fn action(mut s: App, id: u32) needs { Gtk, Library, std.sys.Fs, std.os.Libc } {
+    if id >= COPY && id < COPY+4096 {
+        copy_code(s,(id-COPY).to_u64())
+    } else if (id >= OPEN_SAVED && id < OPEN_SAVED+4096) || (id >= DOCS && id <= STAR) || id == CLEAR {
+        library_action(mut s,id)
+    } else if id >= 65585 && id <= 65587 { library_action(mut s,DOCS+(id-65585)) }
+    else if id == 65636 || id == 65604 { library_action(mut s,STAR) }
+    else if id == 65650 || id == 65618 || id == RELOAD { current_reload(mut s) }
+    else if id >= 50 && id <= 55 { paging(mut s,id) }
+    else if id >= FOLLOW && id < FOLLOW + 4096 {
         let at = (id-FOLLOW).to_u64()
         if at >= s.layout.blocks.len() { return }
         let link = s.docs[s.doc].blocks[at].link.clone()
@@ -124,8 +129,10 @@ fn action(mut s: App, id: u32) needs { Gtk, std.sys.Fs, std.os.Libc } {
     } else if id >= SHOW_DOC && id < SHOW_DOC + 256 {
         show(mut s,(id-SHOW_DOC).to_u64(),0)
     } else if id == FILE || id == FOLDER || id == 65647 || id == 65615 {
-        let path = choose(s.ui.window,id == FOLDER || id == 65615)
-        open_path(mut s,path)
+        let folder = id == FOLDER || id == 65615
+        let path = choose(s.ui.window,folder)
+        let requested = if folder || path.is_empty() { "" } else { basename(path) }
+        open_selection(mut s,path,requested,false)
     } else if id == TYPING {
         Gtk.visible(s.ui.hint,if entry_value(s.ui.search).is_empty() { 1 } else { 0 })
     } else if id == QUERY { search(mut s) }
@@ -133,15 +140,14 @@ fn action(mut s: App, id: u32) needs { Gtk, std.sys.Fs, std.os.Libc } {
         let orig = s.query.clone()
         search(mut s)
         if orig == s.query || s.found.is_empty() { step_hit(mut s,id) }
-    } else if id == MONO || id == PLUM || id == NIGHT {
-        if id == NIGHT { s.dark = !s.dark } else { s.plum = id == PLUM }
-        theme(s)
-    } else if id == SMALLER || id == 65581 {
-        if s.size > 14 { s.size -= 2; theme(s) }
-    } else if id == LARGER || id == 65579 || id == 65597 {
-        if s.size < 26 { s.size += 2; theme(s) }
-    } else if id == SIDEBAR || id == OUTLINE {
-        if id == SIDEBAR {
+    } else if (id >= MONO && id <= LARGER) || (id >= FORMAT && id <= RESET) {
+        format_action(mut s,id)
+    } else if id == 65581 { format_action(mut s,SMALLER) }
+    else if id == 65579 || id == 65597 { format_action(mut s,LARGER) }
+    else if id == 65584 { format_action(mut s,RESET) }
+    else if id == 65652 || id == 65620 { format_action(mut s,FORMAT) }
+    else if id == SIDEBAR || id == OUTLINE || id == 65634 || id == 65602 {
+        if id != OUTLINE {
             s.shelf = !s.shelf
             if s.shelf && s.width < 970 { s.outline = false }
         } else {
@@ -149,6 +155,7 @@ fn action(mut s: App, id: u32) needs { Gtk, std.sys.Fs, std.os.Libc } {
             if s.outline && s.width < 970 { s.shelf = false }
         }
         resize_view(s)
+        Gtk.later(RESHAPE)
     } else if id == RESIZE {
         let width = Gtk.width(s.ui.window)
         if width < 970 && s.width >= 970 { s.outline = false }
@@ -157,20 +164,23 @@ fn action(mut s: App, id: u32) needs { Gtk, std.sys.Fs, std.os.Libc } {
         if width >= 760 && s.width < 760 { s.shelf = true }
         s.width = width
         resize_view(s)
+        Gtk.later(RESHAPE)
     } else if id == SCROLL { progress(mut s) }
-    else if id == REVEAL && s.waiting {
-        s.waiting = false
-        let n = s.pending
-        reveal(mut s,n)
+    else if id == REVEAL { resume_scroll(mut s) }
+    else if id == RESHAPE {
+        if s.drawing_width != width_for(s) { repaint(mut s) }
     } else if id == 65638 || id == 65643 || id == 65606 || id == 65611 {
         s.shelf = true
         if s.width < 970 { s.outline = false }
         resize_view(s)
+        Gtk.later(RESHAPE)
         Gtk.focus(s.ui.search)
     } else if id == 65563 {
         Gtk.set_entry(s.ui.search,c"")
         search(mut s)
         note(s.ui,"")
+        Gtk.dismiss(s.ui.panel)
+        Gtk.blur(s.ui.window,0)
     }
 }
 
@@ -180,25 +190,31 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Fs, std.os.Libc 
         std.sys.Stdio.eprintln("Leaf [FILE.md | DIRECTORY]  ·  Ctrl+O file  ·  Ctrl+Shift+O folder  ·  Ctrl+K search")
         return if args.len() > 1 { 2 } else { 0 }
     }
-    provide { Gtk } {
+    provide { Gtk, Library } {
         if Gtk.init() == 0 {
             std.sys.Stdio.eprintln("Leaf needs a graphical Linux session with GTK 3.")
             return 2
         }
+        open_library()
         let app = App { ui: screen(), docs: documents(samples()) }
-        show(mut app,0,0)
-        if args.len() == 1 { open_path(mut app,args[0]) }
+        load_settings(mut app)
         theme(app)
         resize_view(app)
+        if args.len() == 1 { open_selection(mut app,args[0],"",false) }
+        let failed = args.len() == 1 && !app.loaded
+        if !app.loaded { show(mut app,0,0) }
         Gtk.show(app.ui.window)
         Gtk.blur(app.ui.window,0)
         Gtk.visible(app.ui.match_bar,0)
-        if args.len() == 0 || app.folder != "示例文集" { note(app.ui,"") }
+        note(app.ui,if failed { "未打开指定路径，当前为内置示例。" } else { "" })
         loop {
             let id = Gtk.next()
             if id == QUIT || id == 65649 || id == 65617 { break }
             action(mut app,id)
         }
+        bookmark(app)
+        watch_collection("",app.docs)
+        close_library()
         0
     }
 }

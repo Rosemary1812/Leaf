@@ -1,0 +1,42 @@
+namespace book
+
+test "display TeX fractions radicals and bounds work on one or multiple lines" {
+    let blocks = parse("\x24\x24\\frac{a}{b}+\\sqrt{x^2}\x24\x24\n\n\x24\x24\n\\sum_{i=1}^{n} \\alpha_i \\leq \\pi\n\x24\x24")
+    assert blocks.len() == 2
+    assert blocks[0].kind == "math"
+    assert blocks[0].markup.contains("<sup>a</sup>⁄<sub>b</sub>")
+    assert blocks[0].markup.contains("√<span overline=\"single\">x<sup>2</sup></span>")
+    assert blocks[1].kind == "math"
+    assert blocks[1].markup == "∑<sub>i=1</sub><sup>n</sup> α<sub>i</sub> ≤ π"
+}
+
+test "inline TeX respects styles and code spans" {
+    let b = parse(r"速度 **$v_i$** 与 $\sum_{j=1}^n j$ 和 `$x^2$`。")
+    assert b[0].markup == r"速度 <b>v<sub>i</sub></b> 与 ∑<sub>j=1</sub><sup>n</sup> j 和 <tt>$x^2$</tt>。"
+}
+
+test "unsupported or malformed TeX falls back, user attributes never enter markup" {
+    let bad = parse(r"$$\input{evil} <b> & $$")
+    assert bad[0].kind == "math"
+    assert bad[0].markup == r"\input{evil} &lt;b&gt; &amp;"
+    let literal = parse(r"$$\text{<span>} & a < b$$")
+    assert literal[0].markup == "&lt;span&gt; &amp; a &lt; b"
+    assert formula(r"\frac{a}{b").is_empty()
+    assert formula(std.text.repeat("{",100)).is_empty()
+    assert formula(std.text.repeat("π",4096)).is_empty()
+}
+
+test "display delimiters split adjacent prose without blank lines" {
+    let b = parse("前言\n\x24\x24\nx^{2}+\\beta\n\x24\x24\n\x24\x24\\int_0^1 f(x) dx\x24\x24\n结语")
+    assert b.len() == 4
+    assert b[0].text == "前言" && b[3].text == "结语"
+    assert b[1].kind == "math" && b[1].markup == "x<sup>2</sup>+β"
+    assert b[2].markup == "∫<sub>0</sub><sup>1</sup> f(x) dx"
+}
+
+test "ordinary currency and escaped dollars stay plain and unsupported inline TeX remains legible" {
+    let p = parse(r"Spend $5 or $10. Use \$x^2\$ as text.")
+    assert p[0].markup == r"Spend $5 or $10. Use $x^2$ as text."
+    let raw = parse(r"Unknown $\foobar{a&b}$ remains.")
+    assert raw[0].markup == r"Unknown $\foobar{a&amp;b}$ remains."
+}

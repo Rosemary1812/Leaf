@@ -1,0 +1,188 @@
+namespace leaf
+
+fn load_settings(mut s: App) needs { Library } {
+    s.plum = setting("plum",0) == 1
+    s.dark = setting("dark",0) == 1
+    s.size = std.num.min(26,std.num.max(14,setting("font-size",17)))
+    s.column = std.num.min(900,std.num.max(500,setting("column-width",700)))
+    s.spacing = std.num.min(5,setting("line-spacing",2))
+}
+
+fn bookmark(s: App) needs { Library } {
+    if s.loaded && !s.cleared {
+        remember(shelf_key(s),s.docs[s.doc].path,s.pct)
+    }
+}
+
+fn format_action(mut s: App,id: u32) needs { Gtk, Library } {
+    if id == FORMAT {
+        Gtk.popup(s.ui.panel)
+        return
+    }
+    if id == NIGHT { s.dark = !s.dark }
+    if id == MONO || id == PLUM { s.plum = id == PLUM }
+    if id == SMALLER && s.size > 14 { s.size -= 1 }
+    if id == LARGER && s.size < 26 { s.size += 1 }
+    if id == TIGHT && s.spacing > 0 { s.spacing -= 1 }
+    if id == LOOSE && s.spacing < 5 { s.spacing += 1 }
+    if id == NARROW && s.column > 500 { s.column = std.num.max(500,s.column - 50) }
+    if id == WIDE && s.column < 900 { s.column = std.num.min(900,s.column + 50) }
+    if id == RESET {
+        s.size = 17
+        s.spacing = 2
+        s.column = 700
+    }
+    set_pref("font-size",s.size)
+    set_pref("column-width",s.column)
+    set_pref("line-spacing",s.spacing)
+    set_pref("plum",if s.plum { 1 } else { 0 })
+    set_pref("dark",if s.dark { 1 } else { 0 })
+    theme(s)
+    resize_view(s)
+    // Rerender code and diagrams as well, since their colours are inlined.
+    repaint(mut s)
+}
+
+fn repaint(mut s: App) needs { Gtk } {
+    s.waiting = true
+    s.restore = true
+    s.current_heading = 0
+    s.drawing_width = width_for(s)
+    s.layout = draw_article(s)
+    refresh_hits(s)
+    Gtk.later(REVEAL)
+}
+
+fn resume_scroll(mut s: App) needs { Gtk } {
+    if !s.waiting { return }
+    s.waiting = false
+    if s.restore {
+        let a = Gtk.get_scroll(s.ui.page)
+        let span = std.num.max(0.0,Gtk.max_value(a)-Gtk.page_size(a))
+        // GTK truncates fractional offsets. Round once so identical layouts stay put.
+        Gtk.change(a,(span*s.pct.to_f64()/10000.0+0.5).to_u64().to_f64())
+        progress(mut s)
+    } else {
+        let i = s.pending
+        reveal(mut s,i)
+    }
+}
+
+// Keep the current view on errors. Editors often replace a document with a rename.
+fn open_selection(mut s: App, path: str, requested: str, live: bool)
+    needs { Gtk, Library, std.sys.Fs, std.os.Libc } {
+    if path.is_empty() { return }
+    let sample = path == "leaf:samples"
+    let root = if sample { "" } else { absolute_path(path) }
+    let files = if sample { documents(samples()) } else if root.is_empty() { [] } else { imported(root,!requested.is_empty() && basename(root)==requested) }
+    if files.is_empty() {
+        note(s.ui,if live { "文件暂时不可读，已保留上次内容。可按 Ctrl+R 重试。" }
+             else { "未打开文档。请检查路径、权限、文件大小和 UTF-8 编码。" })
+        return
+    }
+    let i: u64 = 0
+    if !requested.is_empty() {
+        while i < files.len() && files[i].path != requested { i += 1 }
+        if i == files.len() {
+            if !live {
+                note(s.ui,"此记录对应的文档已移动或不再可读。")
+                return
+            }
+            // The active document was removed but other files still exist.
+            i = 0
+        }
+    }
+    let same = live && files[i].path == requested
+    let prev = s.pct
+    bookmark(s)
+    s.loaded = false
+    s.root = move root
+    s.docs = move files
+    s.folder = if sample { "示例文集" } else if s.docs.len()==1 && basename(s.root)==s.docs[0].path {
+        "本地文档"
+    } else { basename(s.root) }
+    if !live {
+        s.section = DOCS
+        s.query = ""
+        Gtk.set_entry(s.ui.search,c"")
+    }
+    // A background save must not silently rebuild a library the reader just cleared.
+    let keep_clear = live && s.cleared
+    if !keep_clear { index_docs(s.root,s.docs) }
+    watch_collection(s.root,s.docs)
+    display(mut s,i,0,keep_clear)
+    if same {
+        s.pct = prev
+        s.restore = true
+    } else if live {
+        note(s.ui,"原文档已移除，已打开文集中的第一篇。")
+    }
+}
+
+fn current_reload(mut s: App) needs { Gtk, Library, std.sys.Fs, std.os.Libc } {
+    if s.root.is_empty() { return }
+    let root = s.root.clone()
+    let path = s.docs[s.doc].path.clone()
+    open_selection(mut s,root,path,true)
+}
+
+fn library_action(mut s: App, id: u32) needs { Gtk, Library, std.sys.Fs, std.os.Libc } {
+    if id >= OPEN_SAVED {
+        let k = (id-OPEN_SAVED).to_u64()
+        if k < s.saved.len() {
+            let root = s.saved[k].root.clone()
+            let path = s.saved[k].path.clone()
+            open_selection(mut s,root,path,false)
+        }
+        return
+    }
+    if id == STAR {
+        s.cleared = false
+        bookmark(s)
+        toggle_star(shelf_key(s),s.docs[s.doc].path)
+    } else if id == CLEAR {
+        if !clear_history() {
+            note(s.ui,"暂时无法清空阅读记录，请稍后重试。")
+            return
+        }
+        s.cleared = true
+        note(s.ui,"已清空阅读记录和本地索引。收藏仍会保留。")
+    } else {
+        if !s.shelf {
+            s.shelf = true
+            if s.width < 970 { s.outline = false }
+            resize_view(s)
+        }
+        bookmark(s)
+        Gtk.set_entry(s.ui.search,c"")
+        search(mut s)
+        s.section = id
+    }
+    draw_files(mut s)
+}
+
+fn copy_code(s: App, i: u64) needs { Gtk } {
+    if i >= s.docs[s.doc].blocks.len() { return }
+    let b = s.docs[s.doc].blocks[i]
+    if b.kind != "code" { return }
+    provide { std.mem.Arena } {
+        let target = Gtk.clipboard(Gtk.atom(c"CLIPBOARD",0))
+        Gtk.copy_text(target,std.ffi.CStr.from_str(b.text) ?? c"",-1)
+    }
+}
+
+fn paging(mut s: App, id: u32) needs { Gtk, Library } {
+    if id == 54 || id == 55 {
+        if Gtk.cursor(s.ui.search) != 0 { return }
+        let k = s.doc
+        if id == 54 && k > 0 { show(mut s,k-1,0) }
+        if id == 55 && k+1 < s.docs.len() { show(mut s,k+1,0) }
+        return
+    }
+    let a = Gtk.get_scroll(s.ui.page)
+    let step = Gtk.page_size(a)*0.86
+    let dest = if id == 52 { 0.0 } else if id == 53 { Gtk.max_value(a) }
+        else if id == 50 { Gtk.value(a)-step } else { Gtk.value(a)+step }
+    Gtk.change(a,dest)
+    progress(mut s)
+}

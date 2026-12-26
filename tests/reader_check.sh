@@ -57,7 +57,9 @@ test "only readable Markdown inside the chosen directory is returned" {
         assert docs[1].path == "notes/中文.MARKDOWN"
         assert docs[1].source == "# 第二篇"
         assert docs[2].path == "z/z/z/z/z/z/z/z/z/z/z/z/ok.md"
-        let single = collect("$root/notes/中文.MARKDOWN")?
+        let replaced: Option<Vec<File>> = try collect_as(root, true)
+        assert replaced.is_none()
+        let single = collect_as("$root/notes/中文.MARKDOWN", true)?
         assert single.len() == 1
         assert single[0].path == "中文.MARKDOWN"
         for bad in ["../outside/other.md", "link.md", "alias", "alias/other.md", "hard.md", "pipe.md", ".private.md", ".drafts/hidden.md", "ignore.txt", "bad:name.md", "large.md", "broken.md", "binary.md", "blank.md", "empty.md", "missing.md"] {

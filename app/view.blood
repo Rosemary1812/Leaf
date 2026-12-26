@@ -17,16 +17,41 @@ struct App {
     hit: u64 = 0
     plum: bool = false
     dark: bool = false
-    size: u64 = 18
+    size: u64 = 17
     shelf: bool = true
     outline: bool = true
     width: i32 = 1280
     pending: u64 = 0
     waiting: bool = false
     current_heading: u64 = 0
+    root: str = ""
+    section: u32 = DOCS
+    saved: Vec<Saved> = []
+    // Ten-thousandths of the available vertical scroll range.
+    pct: u64 = 0
+    restore: bool = false
+    spacing: u64 = 2
+    column: u64 = 700
+    drawing_width: i32 = 0
+    cleared: bool = false
+    loaded: bool = false
 }
 
-fn text_block(b: book.Block, i: u64, linked: bool) -> W needs { Gtk } {
+fn spacing_text(level: u64) -> str {
+    let heights = ["1.00", "1.10", "1.20", "1.30", "1.40", "1.50"]
+    heights[std.num.min(5,level)].clone()
+}
+
+fn width_for(s: App) -> i32 {
+    let room = s.width - (if s.shelf { 252 } else { 0 }) - (if s.outline { 205 } else { 0 })
+    std.num.max(180,std.num.min(s.column.to_i32(),room-48)-12)
+}
+
+fn shelf_key(s: App) -> str {
+    if s.root.is_empty() { "leaf:samples" } else { s.root.clone() }
+}
+
+fn text_block(s: App, b: book.Block, i: u64, linked: bool) -> W needs { Gtk } {
     let heading = b.kind == "heading"
     let key = if heading {
         if b.level == 1 { "h1" } else if b.level == 2 { "h2" } else { "h3" }
@@ -37,11 +62,14 @@ fn text_block(b: book.Block, i: u64, linked: bool) -> W needs { Gtk } {
     Gtk.wrap_mode(w,2)
     Gtk.max_chars(w,1)
     Gtk.selectable(w,1)
-    let markup = if linked {
+    let markup = if b.kind == "code" {
+        book.highlight(b.text, b.lang, book.Style { plum: s.plum, night: s.dark })
+    } else if linked {
         Gtk.link(w,FOLLOW+i.to_u32())
         b.markup.replace("<u>","<a href=\"leaf\">").replace("</u>","</a>")
     } else { b.markup.replace("<u>","").replace("</u>","") }
-    let height = if heading { "1.12" } else if b.kind == "code" { "1.17" } else { "1.25" }
+    let height = if heading { "1.12" } else if b.kind == "code" { "1.20" } else { spacing_text(s.spacing) }
+    if b.kind == "math" { Gtk.x(w,0.5) }
     let body = if b.kind == "item" { markup.replace("☑","✓") } else { markup.clone() }
     let value = "<span line_height=\"$height\">$body</span>"
     provide { std.mem.Arena } {
@@ -65,7 +93,45 @@ fn table_row(b: book.Block) -> W needs { Gtk } {
     row
 }
 
-fn draw_article(ui: Screen, docs: Vec<Document>, doc: u64) -> Layout needs { Gtk } {
+fn code_view(s: App, b: book.Block, i: u64) -> W needs { Gtk } {
+    let box = Gtk.row(1,0)
+    name(box,"codeBox")
+    let head = Gtk.row(0,6)
+    let lang = if b.lang == "mermaid" { "Mermaid · 源码" } else if b.lang.is_empty() { "纯文本" } else { b.lang.clone() }
+    let t = label(lang,"lang")
+    Gtk.ellipsis(t,3)
+    Gtk.max_chars(t,1)
+    fill(head,t)
+    pack(head,button(COPY+i.to_u32(),"copy","edit-copy-symbolic",ButtonText { caption: "", hint: "复制代码" }))
+    pack(box,head)
+    pack(box,text_block(s,b,i,false))
+    box
+}
+
+fn illustrated(b: book.Block, media: W) -> W needs { Gtk } {
+    let box = Gtk.row(1,0)
+    name(box,"picture")
+    if has_widget(media) { pack(box,media) }
+    if !b.image.is_empty() {
+        let caption = if has_widget(media) { b.text.clone() } else { "图片不可用   ·   ${b.text}" }
+        if !caption.is_empty() {
+            let t = label(caption,"caption")
+            Gtk.x(t,0.5)
+            Gtk.wrap(t,1)
+            Gtk.wrap_mode(t,2)
+            Gtk.max_chars(t,1)
+            pack(box,t)
+        }
+    }
+    box
+}
+
+fn draw_article(s: App) -> Layout needs { Gtk } {
+    let ui = s.ui
+    let docs = s.docs
+    let doc = s.doc
+    let visual_width = width_for(s)
+    let figures: u64 = 0
     Gtk.clear(ui.sheet)
     Gtk.clear(ui.headings)
     let view = Layout {}
@@ -76,8 +142,19 @@ fn draw_article(ui: Screen, docs: Vec<Document>, doc: u64) -> Layout needs { Gtk
     for i in 0..d.blocks.len() {
         let b = d.blocks[i]
         let w = if b.kind == "th" || b.kind == "tr" {
-            if b.cells.len() <= 8 { table_row(b) } else { text_block(b,i,false) }
-        } else { text_block(b,i,linked_document(docs,doc,b.link) < docs.len()) }
+            if b.cells.len() <= 8 { table_row(b) } else { text_block(s,b,i,false) }
+        } else if !b.image.is_empty() {
+            figures += 1
+            let image = if figures <= 12 && !s.root.is_empty() { render_image(s.root,d.path,b.image,visual_width) } else { W {} }
+            illustrated(b,image)
+        } else if b.kind == "code" {
+            let media = W {}
+            if b.lang == "mermaid" && figures < 12 {
+                figures += 1
+                media = render_flow(b.text,visual_width,s.plum,s.dark)
+            }
+            if has_widget(media) { illustrated(b,media) } else { code_view(s,b,i) }
+        } else { text_block(s,b,i,linked_document(docs,doc,b.link) < docs.len()) }
         pack(ui.sheet,w)
         view.blocks.push(w)
         if b.kind == "heading" {
@@ -100,9 +177,23 @@ fn draw_article(ui: Screen, docs: Vec<Document>, doc: u64) -> Layout needs { Gtk
     view
 }
 
-fn draw_files(s: App) needs { Gtk } {
+fn draw_files(mut s: App) needs { Gtk, Library } {
     Gtk.clear(s.ui.files)
-    let ids = find_docs(s.docs,s.query)
+    for i in 0..3 {
+        name(s.ui.tabs[i],if i.to_u32()+DOCS == s.section { "chosen" } else { "choice" })
+    }
+    let star = is_star(shelf_key(s),s.docs[s.doc].path)
+    if star { Gtk.set_icon(s.ui.mark,c"starred-symbolic",1) }
+    else { Gtk.set_icon(s.ui.mark,c"non-starred-symbolic",1) }
+    tooltip(s.ui.star,if star { "取消收藏  ·  Ctrl+D" } else { "加入收藏  ·  Ctrl+D" })
+    let state = if !library_persistent() { "仅本次会话" } else if s.root.is_empty() { "内置示例" } else { "自动刷新" }
+    set_text(s.ui.status,"只读    ·    $state")
+    if s.section != DOCS {
+        s.saved = library_rows(s.section==STARS)
+        draw_saved(s)
+        return
+    }
+    let ids = search_docs(s.root,s.docs,s.query)
     let title = if s.query.is_empty() { s.folder.clone() } else { "搜索结果" }
     set_text(s.ui.folder,"$title    ${ids.len()}")
     let group = ""
@@ -118,15 +209,58 @@ fn draw_files(s: App) needs { Gtk } {
             pack(s.ui.files,cap)
         }
         let key = if i == s.doc { "current" } else { "file" }
-        let btn = button(SHOW_DOC+i.to_u32(),key,"text-x-generic-symbolic",ButtonText { caption: display_name(path), hint: path.clone() })
+        let symbol = if is_star(shelf_key(s),path) { "starred-symbolic" } else { "text-x-generic-symbolic" }
+        let btn = button(SHOW_DOC+i.to_u32(),key,symbol,ButtonText { caption: display_name(path), hint: path.clone() })
         pack(s.ui.files,btn)
     }
     if ids.is_empty() { pack(s.ui.files,label("  没有匹配的文档","info")) }
     Gtk.show(s.ui.files)
 }
 
+fn draw_saved(s: App) needs { Gtk } {
+    let title = if s.section == STARS { "我的收藏" } else { "最近打开" }
+    set_text(s.ui.folder,"$title    ${s.saved.len()}")
+    for i in 0..s.saved.len() {
+        let entry = s.saved[i]
+        let w = Gtk.button()
+        name(w,if entry.path==s.docs[s.doc].path && entry.root==shelf_key(s) { "current" } else { "file" })
+        let outer = Gtk.row(0,9)
+        let pic = icon(if entry.star { "starred-symbolic" } else { "text-x-generic-symbolic" })
+        pack(outer,pic)
+        let row = Gtk.row(1,2)
+        let cap = label(display_name(entry.path),"bookTitle")
+        Gtk.max_chars(cap,1)
+        Gtk.ellipsis(cap,3)
+        pack(row,cap)
+        let context = if entry.root=="leaf:samples" { "示例文集" }
+            else if entry.path.contains("/") { folder_name(entry.path) }
+            else if basename(entry.root)==entry.path { basename(folder_name(entry.root)) }
+            else { basename(entry.root) }
+        let state = if entry.pct==0 { "已打开" } else { "${(entry.pct+50) / 100}%" }
+        let small = label("$context   ·   $state","bookMeta")
+        Gtk.max_chars(small,1)
+        Gtk.ellipsis(small,3)
+        pack(row,small)
+        fill(outer,row)
+        Gtk.add(w,outer)
+        tooltip(w,if entry.root == "leaf:samples" { entry.path.clone() } else { "${entry.root}\n${entry.path}" })
+        Gtk.watch(w,c"clicked",OPEN_SAVED+i.to_u32())
+        pack(s.ui.files,w)
+    }
+    if s.saved.is_empty() {
+        let t = if s.section == STARS { "按 Ctrl+D 收藏当前文章" } else { "还没有阅读记录" }
+        pack(s.ui.files,label(t,"empty"))
+    } else if s.section == RECENT {
+        pack(s.ui.files,button(CLEAR,"clear","",ButtonText {caption: "清空阅读记录", hint: "保留收藏，清除最近记录和索引" }))
+    }
+    Gtk.show(s.ui.files)
+}
+
 fn theme(s: App) needs { Gtk } {
     apply_theme(s.ui.css,palette(s),s.size)
+    set_text(s.ui.size_value,"${s.size} px")
+    set_text(s.ui.space_value,spacing_text(s.spacing))
+    set_text(s.ui.width_value,"${s.column} px")
     name(s.ui.switch_a, if s.plum { "choice" } else { "chosen" })
     name(s.ui.switch_b, if s.plum { "chosen" } else { "choice" })
     if s.dark { Gtk.set_icon(s.ui.moon,c"weather-clear-symbolic",1) }
@@ -136,8 +270,8 @@ fn theme(s: App) needs { Gtk } {
 fn resize_view(s: App) needs { Gtk } {
     Gtk.visible(s.ui.sidebar,if s.shelf { 1 } else { 0 })
     Gtk.visible(s.ui.aside,if s.outline { 1 } else { 0 })
-    let available = s.width - (if s.shelf { 242 } else { 0 }) - (if s.outline { 209 } else { 0 })
-    let pad: i32 = std.num.max(24,(available-690)/2)
+    let available = s.width - (if s.shelf { 252 } else { 0 }) - (if s.outline { 205 } else { 0 })
+    let pad: i32 = std.num.max(24,(available-s.column.to_i32())/2)
     Gtk.left(s.ui.sheet,pad)
     Gtk.right(s.ui.sheet,pad)
 }

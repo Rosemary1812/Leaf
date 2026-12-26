@@ -1,0 +1,95 @@
+namespace leaf
+
+// Force :memory: even if the user's real XDG state directory is available.
+test "reading history, favorites and settings are independent" {
+    provide { Library } {
+        assert init_store(1)
+        defer close_library()
+        assert !library_persistent()
+        assert absolute_path("/tmp/./notes//a.md") == "/tmp/notes/a.md"
+        assert absolute_path("../private").is_empty()
+        assert setting("size",18) == 18
+        set_pref("size",22)
+        assert setting("size",18) == 22
+        let root = "/tmp/O'Brien"
+        let path = "中文/第一篇.md"
+        remember(root,path,1234)
+        toggle_star(root,path)
+        remember(root,path,4321)
+        remember("leaf:samples",path,11000)
+        assert position(root,path) == 4321
+        assert position("leaf:samples",path) == 10000
+        assert is_star(root,path)
+        assert !is_star("leaf:samples",path)
+        let recent = library_rows(false)
+        assert recent.len() == 2
+        assert recent[0].root == "leaf:samples"
+        assert recent[1].pct == 4321 && recent[1].star
+        let stars = library_rows(true)
+        assert stars.len() == 1
+        assert stars[0].root == root && stars[0].path == path
+        assert clear_history()
+        assert library_rows(false).is_empty()
+        assert position(root,path) == 0
+        assert is_star(root,path)
+        toggle_star(root,path)
+        assert library_rows(true).is_empty()
+        assert setting("size",0) == 22
+    }
+}
+
+test "folder search is literal and cannot return stale or unselected documents" {
+    provide { Library } {
+        assert init_store(1)
+        defer close_library()
+        let docs = documents([
+            reader.File { path: "书架/A.md", source: "# 中文笔记\n\n100%_ Done" },
+            reader.File { path: "Tree.MD", source: "# Other\n\n中国" },
+        ])
+        index_docs("/one",docs)
+        assert index_search("/one","中").len() == 2
+        assert index_search("/one","文笔")[0] == 0
+        assert index_search("/one","书架")[0] == 0
+        assert index_search("/one","TREE.MD")[0] == 1
+        assert index_search("/one","%_").len() == 1
+        assert index_search("/one","' OR 1=1").is_empty()
+        assert index_search("/two","中").is_empty()
+        index_docs("/two",docs)
+        assert index_search("/one","中").is_empty()
+        assert index_search("/two","国")[0] == 1
+        assert clear_history()
+        assert index_search("/two","国").is_empty()
+        assert search_docs("/two",docs,"国")[0] == 1
+        index_docs("",docs)
+        assert search_docs("",docs,"DONE")[0] == 0
+    }
+}
+
+test "FTS candidates agree with literal substring search and handle missing FTS" {
+    provide { Library } {
+        assert init_store(1)
+        defer close_library()
+        let docs: Vec<Document> = [
+            Document { path: "A/报告.MD", blocks: [], chars: 0, index: "中文关键词 \"a\" or x%_ [a+b] 😊🐾🐾 ©\n下一行" },
+            Document { path: "中文标签/Other.md", blocks: [], chars: 0, index: "operator near   symbols*" },
+        ]
+        index_docs("/one",docs)
+        let has_fts = Library.exec(c"CREATE VIRTUAL TABLE temp.support USING fts5(x,tokenize='trigram case_sensitive 1')") != 0
+        for q in ["中","中文","文关键","中文关键词","标签/o","报告.md","OTHER","\"a\"","\" or","or ","%_ ","[a+b]","😊🐾🐾","©\n下","NEAR","   ","ls*","' OR 1=1 --"] {
+            let needle = std.text.lower(q)
+            let expected = find_docs(docs,needle)
+            if has_fts && q != "中" && q != "中文" {
+                let fast = query_pages("/one",needle,true)
+                assert fast.count == docs.len()
+                assert fast.ids == expected
+            }
+            assert index_search("/one",q) == expected
+            assert search_docs("/one",docs,q) == expected
+        }
+        let _ = Library.exec(c"DROP TABLE IF EXISTS page_fts")
+        assert index_search("/one","文关键").len() == 1
+        index_docs("/one",[docs[1].clone()])
+        assert index_search("/one","文关键").is_empty()
+        assert index_search("/one","other.md")[0] == 0
+    }
+}

@@ -8,12 +8,19 @@ pub struct Block {
     pub level: u64 = 0
     pub cells: Vec<str> = []
     pub link: str = ""
+    pub lang: str = ""
+    pub image: str = ""
 }
 
 priv struct Line {
     priv block: Block
     priv images: u64 = 0
     priv underline: bool = false
+    priv started: bool = false
+    priv standalone_image: bool = false
+    priv alt_start: u64 = 0
+    priv math: bool = false
+    priv pending: std.bytes.Bytes = std.bytes.Bytes.new()
 }
 
 /// In a text node no attribute or tag can be created by the source. Replace
@@ -53,7 +60,58 @@ priv fn relative(dest: [u8]) -> str {
     name
 }
 
+// Return image metadata only. The host looks up the actual resource, using
+// the same selected directory and no-follow checks as document navigation.
+priv fn image_path(dest: [u8]) -> str {
+    if dest.len == 0 || dest.len > 4096 { return "" }
+    let name = std.text.from_utf8_slice(dest) ?? ""
+    let path = std.text.ascii_lower_str(name)
+    if path.starts_with("/") || path.trim() != path { return "" }
+    for bad in [":", "\\", "?", "#", "//", "%00", "%2f", "%5c", "%3a", "%2e"] {
+        if path.contains(bad) { return "" }
+    }
+    for c in name.chars() {
+        if c < 32 || c == 127 || (c >= 0x202a && c <= 0x202e) || (c >= 0x2066 && c <= 0x2069) { return "" }
+    }
+    for part in path.split("/") {
+        if part != "." && part.starts_with(".") { return "" }
+    }
+    for ext in [".png", ".jpg", ".jpeg"] {
+        if path.ends_with(ext) { return name }
+    }
+    ""
+}
+
+priv fn language(info: [u8]) -> str {
+    let start: u64 = 0
+    while start < info.len && info[start] <= 32 { start += 1 }
+    let at = start
+    while at < info.len && info[at] > 32 {
+        let c = info[at]
+        if at - start >= 32 || !(alpha(c) || digit(c) || c == '+' || c == '-' || c == '_' || c == '#' || c == '.') { return "" }
+        at += 1
+    }
+    std.text.ascii_lower_str(std.text.from_utf8_slice(info[start..at]) ?? "")
+}
+
 priv fn inline_event(mut line: Line, event: md.Inline) {
+    if line.images == 0 {
+        if line.started {
+            line.standalone_image = false
+            line.block.image = ""
+        } else if line.block.kind == "para" && event is .Image { dest, safe, .. } {
+            line.standalone_image = true
+            if safe { line.block.image = image_path(dest) }
+        }
+        line.started = true
+    }
+    if line.math && line.images == 0 {
+        if event is .Text { text } {
+            line.pending.push_bytes(text)
+            return
+        }
+    }
+    flush(mut line)
     match event {
         .Text { text } => literal(mut line.block, text)
         .Html { text } => literal(mut line.block, text)
@@ -70,8 +128,20 @@ priv fn inline_event(mut line: Line, event: md.Inline) {
             line.block.markup.push(match tag { .Em => "</i>", .Strong => "</b>", .Del => "</s>" })
         }
         .Break { kind } => append(mut line.block, if kind is .Hard { "\n" } else { " " })
-        .Image { .. } => { line.images += 1 }
-        .EndImage => { line.images -= 1 }
+        .Image { .. } => {
+            if line.images == 0 { line.alt_start = line.block.text.len() }
+            line.images += 1
+        }
+        .EndImage => {
+            line.images -= 1
+            if line.images == 0 && line.alt_start == line.block.text.len() {
+                if line.block.image.is_empty() { append(mut line.block,"图片") }
+                else {
+                    let parts = line.block.image.split("/")
+                    append(mut line.block,parts[parts.len()-1])
+                }
+            }
+        }
         .Link { dest, safe, .. } => if line.images == 0 && safe && line.block.link.is_empty() {
             line.block.link = relative(dest)
             if !line.block.link.is_empty() {
@@ -145,7 +215,7 @@ priv fn blocks(batch: md.Batch, mut inlines: md.Inlines, mut out: Vec<Block>) {
             .EndQuote { count } => { quotes -= count }
             .Heading { level, text } => {
                 let line = Line { block: Block { kind: "heading", level } }
-                inlines.parse(text.slice(batch.text), |event| { inline_event(mut line, event) })
+                prose(mut line, mut inlines, text.slice(batch.text))
                 out.push(move line.block)
             }
             .Para { text, .. } => {
@@ -155,12 +225,18 @@ priv fn blocks(batch: md.Batch, mut inlines: md.Inlines, mut out: Vec<Block>) {
                     line.block.kind = "item"
                     append(mut line.block, marker(list, task))
                 }
-                inlines.parse(text.slice(batch.text), |event| { inline_event(mut line, event) })
+                let data = text.slice(batch.text)
+                if line.block.kind == "para" && displays(mut out, mut inlines, data) { continue }
+                prose(mut line, mut inlines, data)
                 out.push(move line.block)
             }
             .Rule => out.push(Block { kind: "rule" })
             .Raw { text } => out.push(verbatim(if quotes > 0 { "quote" } else { "para" }, text.slice(batch.text)))
-            .Code { text, .. } => out.push(verbatim("code", text.slice(batch.text)))
+            .Code { text, info } => {
+                let b = verbatim("code", text.slice(batch.text))
+                b.lang = language(info.slice(batch.text))
+                out.push(move b)
+            }
             .Table { text, layout } => table(mut out, mut inlines, text.slice(batch.text), layout, batch.columns)
             _ => ()
         }

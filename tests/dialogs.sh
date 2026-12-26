@@ -20,13 +20,13 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 1' HUP INT TERM
 cp -- "$binary" "$tmp/Leaf"
-export HOME="$tmp/home"
+export HOME="$tmp/home" XDG_STATE_HOME="$tmp/state"
 export XDG_CACHE_HOME="$HOME/.cache" XDG_CONFIG_HOME="$HOME/.config"
 export XDG_DATA_HOME="$HOME/.local/share" XDG_RUNTIME_DIR="$tmp/runtime"
 export GDK_BACKEND=x11 GDK_SCALE=1 GDK_DPI_SCALE=1 GTK_THEME=Adwaita
 export GSETTINGS_BACKEND=memory NO_AT_BRIDGE=1 LC_ALL=C.UTF-8
 unset DBUS_SESSION_BUS_ADDRESS
-mkdir -p "$XDG_RUNTIME_DIR" "$XDG_CACHE_HOME" "$XDG_CONFIG_HOME" "$XDG_DATA_HOME" "$HOME/shelf/notes"
+mkdir -p "$XDG_STATE_HOME" "$XDG_RUNTIME_DIR" "$XDG_CACHE_HOME" "$XDG_CONFIG_HOME" "$XDG_DATA_HOME" "$HOME/shelf/notes"
 cd "$HOME"
 printf '# Single document\n\nPrivate fixture.\n' > solo.md
 printf '# Alder\n\n[Browse Birch](notes/Birch.md)\n' > shelf/Alder.md
@@ -80,7 +80,7 @@ expect_title Alder.md 'folder picker'
 xdotool windowfocus --sync "$main"
 xdotool mousemove --window "$main" 362 218 click 1
 expect_title Birch.md 'relative link'
-xdotool mousemove --window "$main" 82 175 click 1
+xdotool mousemove --window "$main" 82 218 click 1
 expect_title Alder.md 'sidebar'
 xdotool key ctrl+k
 xdotool type --delay 30 specimen

@@ -1,0 +1,29 @@
+namespace leaf
+
+test "local image paths decode UTF-8 once and stay beneath the document directory" {
+    assert image_key("notes/散步.md", "./images/湖%20水.JpEg") == "notes/images/湖 水.JpEg"
+    assert image_key("a.md", "b.png") == "b.png"
+    for bad in ["http://example.org/a.png", "//server/a.jpg", "/a.png", "../a.png", "a/../b.jpg", "x\\y.png",
+                "%2e%2e/a.png", "%2Ftmp/a.png", "%00.png", "%252e%252e/a.png", "data:image/png,foo.png",
+                "a.svg", "a.png?x", ".private/hidden.png", ".hidden.png", "file:///private.png"] {
+        assert image_key("notes/doc.md",bad) == ""
+    }
+    assert image_key("../doc.md","x.png") == ""
+}
+
+test "flowchart parses chains and labels while reusing shared nodes" {
+    let g = flow_graph("flowchart LR; A[输入] --> B{检查}; B -->|通过| C(输出); B -- 重试 --> D((暂停))")?
+    assert g.horizontal && g.nodes.len() == 4 && g.edges.len() == 3
+    assert g.nodes[1].shape == 2 && g.nodes[1].rank == 1
+    assert g.nodes[2].rank == 2 && g.nodes[3].rank == 2
+    assert g.edges[1].label == "通过" && g.edges[2].label == "重试"
+    let chain = flow_graph("graph TD\n%% comment\nA-->B-.->C==>D---E")?
+    assert !chain.horizontal && chain.nodes[4].rank == 4
+}
+
+test "unsupported or cyclic Mermaid falls back to source" {
+    for src in ["", "sequenceDiagram", "flowchart LR\nA -->", "graph TD\nA-->B-->A", "graph LR\nA[<script>] --> B",
+                "graph LR; click B \"https://example.org\"", "flowchart LR\nA[bad --> B"] {
+        assert (try flow_graph(src)).is_err()
+    }
+}

@@ -4,7 +4,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from subprocess import Popen, run, PIPE, STDOUT
 from tempfile import TemporaryDirectory
-from time import sleep
+from time import monotonic, sleep
 from shutil import which
 import sys
 
@@ -12,7 +12,7 @@ from PIL import Image, ImageChops
 
 ROOT = Path(__file__).resolve().parents[1]
 BIN = Path(sys.argv[1] if len(sys.argv) > 1 else ROOT / "dist/Leaf").resolve()
-OUT = ROOT / "dist/gui"
+OUT = Path(os.environ.get("LEAF_GUI_OUT", ROOT / "dist/gui"))
 OUT.mkdir(exist_ok=True, parents=True)
 
 
@@ -21,8 +21,15 @@ def x(*args):
 
 
 def expect(name):
-    sleep(.36)
-    assert x("getwindowname", window) == "Leaf · " + name, (name, x("getwindowname", window))
+    deadline = monotonic() + 5
+    while True:
+        actual = x("getwindowname", window)
+        if actual == "Leaf · " + name:
+            sleep(.15)  # Allow GTK's queued layout and scroll restoration to finish.
+            return
+        if monotonic() >= deadline:
+            raise AssertionError((name, actual))
+        sleep(.06)
 
 
 def click(a, b):
@@ -47,7 +54,7 @@ def changed(a, b, box, threshold=200):
 def launch(*args):
     with Popen([BIN, *args], cwd=work, stdout=PIPE, stderr=STDOUT) as app:
         try:
-            wid = x("search", "--sync", "--onlyvisible", "--pid", app.pid, "--name", "Leaf").splitlines()[0]
+            wid = x("search", "--sync", "--onlyvisible", "--all", "--pid", app.pid, "--name", "^Leaf · ").splitlines()[0]
             x("windowfocus", "--sync", wid)
             sleep(.6)
             yield wid
@@ -63,8 +70,15 @@ def launch(*args):
 
 
 with TemporaryDirectory(prefix="leaf-gui-") as work:
+    base = Path(work)
+    for directory in ("runtime", "config", "cache", "data", "state"):
+        (base / directory).mkdir(mode=0o700)
+    os.environ.pop("DBUS_SESSION_BUS_ADDRESS", None)
     os.environ.update(HOME=work, GSETTINGS_BACKEND="memory", NO_AT_BRIDGE="1", GTK_THEME="Adwaita",
-                      XDG_CONFIG_HOME=work, XDG_DATA_HOME=work)
+                      GDK_BACKEND="x11", GDK_SCALE="1", GDK_DPI_SCALE="1", LC_ALL="C.UTF-8",
+                      XDG_RUNTIME_DIR=str(base / "runtime"), XDG_CACHE_HOME=str(base / "cache"),
+                      XDG_CONFIG_HOME=str(base / "config"), XDG_DATA_HOME=str(base / "data"),
+                      XDG_STATE_HOME=str(base / "state"))
     with launch() as window:
         expect("排版示例.md")
         neutral = shot("mono")
@@ -89,7 +103,7 @@ with TemporaryDirectory(prefix="leaf-gui-") as work:
         x("key", "Return")
         q2 = shot("next-hit")
         changed(q, q2, (320, 575, 1002, 813), 800)
-        click(178, 138)
+        click(190, 135)
         previous = shot("previous-hit")
         changed(q2, previous, (320, 575, 1002, 813), 800)
         x("key", "Escape")
@@ -101,9 +115,9 @@ with TemporaryDirectory(prefix="leaf-gui-") as work:
         assert shot("mono-night").getpixel((275, 84)) == (28, 28, 28)
         click(1101, 30)
         click(1159, 160)
-        click(369, 378)
+        click(369, 365)
         expect("溪谷漫步.md")
-        click(92, 247)
+        click(92, 287)
         expect("阅读指南.md")
         if which("xclip"):
             # Only run this test on a dedicated Xvfb. Do not read any existing clipboard.
@@ -120,7 +134,7 @@ with TemporaryDirectory(prefix="leaf-gui-") as work:
                     expect("排版示例.md")
                     x("key", "Escape")
                     sleep(.35)
-                    click(92, 247)
+                    click(92, 287)
                     expect("阅读指南.md")
                     print("PASS pasted Chinese search across documents")
                 finally:

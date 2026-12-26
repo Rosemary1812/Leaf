@@ -92,8 +92,8 @@ fn anchor(d: Document, link: str) -> u64 {
     0
 }
 
-fn imported(path: str) -> Vec<Document> needs { std.sys.Fs, std.os.Libc } {
-    try { documents(reader.collect(path)?) } catch {
+fn imported(path: str, file_only: bool) -> Vec<Document> needs { std.sys.Fs, std.os.Libc } {
+    try { documents(if file_only { reader.collect_as(path,true)? } else { reader.collect(path)? }) } catch {
         std.sys.IoError { .. } => [],
         std.os.Errno { .. } => [],
     }

@@ -1,0 +1,179 @@
+namespace leaf
+
+// Validate each decoded component separately, so an encoded slash cannot
+// change the asset's directory. Never ask a URL handler to resolve an image.
+priv fn image_key(path: str, dest: str) -> str {
+    if !reader.accepts(path) || dest.is_empty() || dest.ends_with("/.") || dest.len() > 4096 { return "" }
+    let parts = path.split("/")
+    let _ = parts.pop() ?? ""
+    for raw in dest.split("/") {
+        if raw == "." { continue }
+        let bytes = std.enc.percent_decode_bytes(raw) ?? []
+        let part = std.text.from_utf8(bytes) ?? ""
+        if part.is_empty() || part.starts_with(".") || part.len() > 255 || parts.len() >= 13 { return "" }
+        if part.contains("/") || part.contains("\\") || part.contains(":") || part.contains("?") || part.contains("#") || part.contains("%") { return "" }
+        for c in part.chars() {
+            if c < 32 || c == 127 || (c >= 0x202a && c <= 0x202e) || (c >= 0x2066 && c <= 0x2069) { return "" }
+        }
+        parts.push(move part)
+    }
+    let key = std.text.join(parts, "/")
+    let lower = std.text.ascii_lower_str(key)
+    if key.len() > 4096 || (!lower.ends_with(".png") && !lower.ends_with(".jpg") && !lower.ends_with(".jpeg")) { return "" }
+    key
+}
+
+priv fn render_image(root: str, path: str, dest: str, width: i32) -> W needs { Gtk } {
+    let key = image_key(path, dest)
+    if root.is_empty() || key.is_empty() || width < 1 { return W {} }
+    provide { std.mem.Arena } {
+        W { handle: Gtk.media_image(std.ffi.CStr.from_str(root) ?? c"", std.ffi.CStr.from_str(path) ?? c"", std.ffi.CStr.from_str(key) ?? c"", width) }
+    }
+}
+
+// The monitor rescans the selected scope, including new directories and
+// Markdown files absent from the current rendered document list.
+priv fn watch_collection(root: str, _docs: Vec<Document>) needs { Gtk } {
+    provide { std.mem.Arena } { Gtk.media_watch(std.ffi.CStr.from_str(root) ?? c"") }
+}
+
+priv struct FlowNode {
+    id: str
+    label: str
+    shape: u32 = 0
+    rank: u32 = 0
+}
+priv struct FlowEdge {
+    start: u64
+    end: u64
+    kind: u32
+    label: str
+}
+priv struct Flow {
+    horizontal: bool = false
+    nodes: Vec<FlowNode> = []
+    edges: Vec<FlowEdge> = []
+}
+
+// A deliberately small Mermaid grammar. Treat labels as plain UTF-8. Reject
+// directives, HTML, styling and unsupported syntax instead of guessing.
+priv fn flow_label(raw: str) -> str fails { std.Malformed } {
+    let value = raw.trim()
+    if value.len() >= 2 && value.starts_with("\"") && value.ends_with("\"") {
+        value = value[1..value.len()-1].clone()
+    }
+    if value.is_empty() || value.len() > 128 || value.contains("<") || value.contains(">") || value.contains("\"") { fail std.Malformed { at: 0 } }
+    for c in value.chars() { if c < 32 || c == 127 { fail std.Malformed { at: 0 } } }
+    value
+}
+
+priv fn take_node(mut graph: Flow, mut rest: str) -> u64 fails { std.Malformed } {
+    let n: u64 = 0
+    while n < rest.len() {
+        let b = rest.byte(n)
+        if std.text.is_ascii_alnum(b) || b == '_' || b >= 128 { n += 1 }
+        else if b == '-' && n > 0 && n + 1 < rest.len() && std.text.is_ascii_alnum(rest.byte(n+1)) { n += 1 }
+        else { break }
+    }
+    if n == 0 || n > 64 { fail std.Malformed { at: 0 } }
+    let id = rest[0..n].clone()
+    rest = rest[n..rest.len()].trim()
+    let shape: u32 = 0
+    let label = ""
+    let close = ""
+    if rest.starts_with("((") { shape = 3; close = "))" }
+    else if rest.starts_with("([") { shape = 4; close = "])" }
+    else if rest.starts_with("(") { shape = 1; close = ")" }
+    else if rest.starts_with("{") { shape = 2; close = "}" }
+    else if rest.starts_with("[") { close = "]" }
+    if !close.is_empty() {
+        let end = rest.find(close) ?? 0
+        if end <= close.len() { fail std.Malformed { at: 0 } }
+        label = flow_label(rest[close.len()..end])?
+        rest = rest[end+close.len()..rest.len()].trim()
+    }
+    for i in 0..graph.nodes.len() {
+        if graph.nodes[i].id == id {
+            if !label.is_empty() {
+                graph.nodes[i].label = move label
+                graph.nodes[i].shape = shape
+            }
+            return i
+        }
+    }
+    if graph.nodes.len() >= 24 { fail std.Malformed { at: 0 } }
+    if label.is_empty() { label = id.clone() }
+    graph.nodes.push(FlowNode { id: move id, label: move label, shape })
+    graph.nodes.len() - 1
+}
+
+priv fn take_edge(mut graph: Flow, start: u64, mut rest: str) -> u64 fails { std.Malformed } {
+    let kind: u32 = 0
+    let label = ""
+    let n: u64 = 3
+    if rest.starts_with("-.->") { kind = 2; n = 4 }
+    else if rest.starts_with("==>") { kind = 3 }
+    else if rest.starts_with("---") { kind = 1 }
+    else if rest.starts_with("-- ") {
+        let end = rest.find("-->") ?? 0
+        if end <= 3 { fail std.Malformed { at: 0 } }
+        label = flow_label(rest[3..end])?
+        n = end + 3
+    } else if !rest.starts_with("-->") { fail std.Malformed { at: 0 } }
+    rest = rest[n..rest.len()].trim()
+    if rest.starts_with("|") {
+        let end = rest.find_from("|",1) ?? 0
+        if end <= 1 || !label.is_empty() { fail std.Malformed { at: 0 } }
+        label = flow_label(rest[1..end])?
+        rest = rest[end+1..rest.len()].trim()
+    }
+    let end = take_node(mut graph, mut rest)?
+    if end == start || graph.edges.len() >= 40 { fail std.Malformed { at: 0 } }
+    graph.edges.push(FlowEdge { start, end, kind, label: move label })
+    end
+}
+
+// Longest-path ranks put parallel branches side by side. Cycles have no
+// finite rank and fall back to their original, selectable source.
+priv fn flow_graph(source: str) -> Flow fails { std.Malformed } {
+    if source.len() > 8192 { fail std.Malformed { at: 0 } }
+    let graph = Flow {}
+    let started = false
+    for row in source.replace(";", "\n").lines() {
+        let rest = row.trim()
+        if rest.is_empty() || rest.starts_with("%%") { continue }
+        if !started {
+            let words = rest.replace("\t"," ").split(" ").filter { s => !s.is_empty() }
+            if words.len() != 2 || (words[0] != "flowchart" && words[0] != "graph") { fail std.Malformed { at: 0 } }
+            graph.horizontal = words[1] == "LR"
+            if !graph.horizontal && words[1] != "TD" && words[1] != "TB" { fail std.Malformed { at: 0 } }
+            started = true
+            continue
+        }
+        let at = take_node(mut graph, mut rest)?
+        while !rest.is_empty() { at = take_edge(mut graph, at, mut rest)? }
+    }
+    if graph.nodes.is_empty() { fail std.Malformed { at: 0 } }
+    for _ in 0..graph.nodes.len() {
+        let changed = false
+        for edge in graph.edges {
+            let next = graph.nodes[edge.start].rank + 1
+            if graph.nodes[edge.end].rank < next {
+                graph.nodes[edge.end].rank = next
+                changed = true
+            }
+        }
+        if !changed { return graph }
+    }
+    fail std.Malformed { at: 0 }
+}
+
+priv fn render_flow(source: str, width: i32, plum: bool, dark: bool) -> W needs { Gtk } {
+    let graph = flow_graph(source) ?? Flow {}
+    if graph.nodes.is_empty() || width < 80 { return W {} }
+    let g = Gtk.media_chart()
+    if g == 0 { return W {} }
+    for node in graph.nodes { Gtk.media_node(g, node.rank, node.shape, node.label) }
+    for edge in graph.edges { Gtk.media_edge(g, edge.start.to_u32(), edge.end.to_u32(), edge.kind, edge.label) }
+    W { handle: Gtk.media_finish(g, width, if graph.horizontal { 1 } else { 0 }, if plum { 1 } else { 0 }, if dark { 1 } else { 0 }) }
+}

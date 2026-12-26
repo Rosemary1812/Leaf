@@ -1,0 +1,76 @@
+namespace book
+
+test "fence info uses only the lowercased language, including mermaid" {
+    let entries = parse("~~~  PyThOn title=test\nx = 12\n~~~\n\n~~~MERMAID\nflowchart LR\n~~~")
+    assert entries[0].lang == "python" && entries[0].text == "x = 12"
+    assert entries[1].lang == "mermaid"
+    assert parse("    raw")[0].lang.is_empty()
+}
+
+test "image candidates require a standalone relative bitmap and preserve plain alt text" {
+    let b = parse("![小*溪*](images/小溪.PNG)")[0]
+    assert b.text == "小溪"
+    assert b.image == "images/小溪.PNG"
+    for sample in ["x ![a](a.jpg)", "![a](a.png) b", "![a](https://example.org/a.png)", "![a](//host/p.jpg)", "![a](/abc.png)", "![a](evil.svg)", "![a](a%2fb.png)", "![a](a.png)![b](b.png)"] {
+        let entries = parse(sample)
+        assert entries[0].image.is_empty()
+    }
+}
+
+test "lexical coloring preserves text and escapes markup" {
+    let code = "pub fn test() { let n = 42 } // <b>&"
+    let s = highlight(code, "blood", Style {})
+    assert s.contains("<b>pub</b>")
+    assert s.contains("<i>// &lt;b&gt;&amp;</i>")
+    assert s.contains(">42</span>")
+    assert highlight(" <b>&\n", "unknown", Style { plum: true }) == " &lt;b&gt;&amp;\n"
+    assert highlight("def f(): # comment", "py", Style { night: true }).contains("<b>def</b>")
+    assert highlight("echo \"ok\"", "sh", Style { plum: true, night: true }).contains("<b>echo</b>")
+    assert highlight("{\"foo\": true}", "json", Style { plum: true, night: true }).contains("<b>true</b>")
+    assert highlight("fn f() {}", "rust", Style { night: true }).contains("<b>fn</b>")
+    for lang in ["js","ts","typescript"] {
+        assert highlight("const s = \"// safe\";",lang,Style { plum: true }).contains("<b>const</b>")
+    }
+}
+
+test "unavailable images have explicit captions and never include a remote URL" {
+    for sample in ["![湖边](https://example.org/track.jpg)", "![湖边](../x.png)", "![湖边](.hidden.png)", "![湖边](a.svg)", "![湖边](a.gif)", "![湖边](javascript:test)"] {
+        let b = parse(sample)[0]
+        assert b.image.is_empty() && b.text == "湖边"
+        assert b.markup == "<i>图片未加载</i>   ·   湖边"
+    }
+    let empty = parse("![](https://example.org/a.png)")[0]
+    assert empty.markup == "<i>图片未加载</i>"
+    let missing = parse("![](images/missing.jpg)")[0]
+    assert missing.text == "missing.jpg" && missing.image == "images/missing.jpg"
+    let hostile = parse("![<b>&](data:abc)")[0]
+    assert hostile.markup.contains("&lt;b&gt;&amp;")
+}
+
+test "all palettes produce escaped lexical markup and large code falls back to plain text" {
+    let mono = highlight("fn", "blood", Style {})
+    let dark = highlight("fn", "blood", Style { night: true })
+    let plum = highlight("fn", "blood", Style { plum: true })
+    let night = highlight("fn", "blood", Style { plum: true, night: true })
+    assert mono.contains("#222222") && dark.contains("#f8f8f8")
+    assert plum.contains("#762453") && night.contains("#ffb3d2")
+    let mixed = std.text.repeat("pub fn 你好() { /* & */ } \n",3000)
+    let large = highlight(mixed,"blood",Style {})
+    assert large.contains("&amp;") && !large.contains("<span")
+    let dense = highlight(std.text.repeat("42 ",5000),"python",Style {})
+    assert dense.ends_with("42 42 42 ")
+    assert highlight("<tag>",r"python<script>",Style {}) == "&lt;tag&gt;"
+}
+
+test "long mixed Unicode, Markdown, code and math preserve block order and boundaries" {
+    let chunk = "## 一段标题\n\n每段包含 **格式** 与 \x24\\sum_{k=1}^n k\x24。🐦\n\n~~~ts\nconst s = '<&>';\n~~~\n\n\x24\x24\\sqrt[3]{\\gamma}\x24\x24\n\n"
+    let blocks = parse(std.text.repeat(chunk,512))
+    assert blocks.len() == 2048
+    for i in 0..512 {
+        let start = i * 4
+        assert blocks[start].kind == "heading"
+        assert blocks[start+1].markup.contains("∑<sub>k=1</sub><sup>n</sup>")
+        assert blocks[start+2].lang == "ts" && blocks[start+2].text == "const s = '<&>';"
+        assert blocks[start+3].kind == "math" && blocks[start+3].markup.contains("γ")
+    }
+}

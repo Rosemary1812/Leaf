@@ -1,0 +1,170 @@
+namespace book
+
+/// Native code colors track the reader's independent palette and brightness.
+@derive(Copy)
+pub struct Style {
+    pub plum: bool = false
+    pub night: bool = false
+}
+
+// A small lexical display pass. No plugins, theme files or code execution.
+@derive(Copy)
+priv enum Lexer {
+    Plain
+    Blood
+    Python
+    Rust
+    Script
+    Shell
+    Json
+    C
+    Go
+}
+
+priv fn lexer(lang: str) -> Lexer {
+    if lang.len() > 32 { return .Plain }
+    match std.text.ascii_lower_str(lang) {
+        "blood" => .Blood
+        "python" | "python3" | "py" => .Python
+        "rust" | "rs" => .Rust
+        "js" | "ts" | "jsx" | "tsx" | "javascript" | "typescript" | "mjs" => .Script
+        "bash" | "sh" | "shell" | "zsh" => .Shell
+        "json" => .Json
+        "c" | "cpp" | "c++" | "java" | "csharp" | "cs" | "c#" => .C
+        "go" | "golang" => .Go
+        _ => .Plain
+    }
+}
+
+priv fn alpha(c: u8) -> bool {
+    (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+}
+
+priv fn digit(c: u8) -> bool { c >= '0' && c <= '9' }
+
+priv fn ident(c: u8) -> bool { alpha(c) || digit(c) || c == '_' || c >= 128 }
+
+priv fn keyword(lang: Lexer, name: str) -> bool {
+    if name.len() > 24 { return false }
+    let words = match lang {
+        .Blood => " namespace pub priv struct enum type fn move let mut test if else match for in is return loop while break continue assert yield defer true false needs fails provide service layer fail catch try trait impl const str bool u8 u16 u32 u64 i8 i16 i32 i64 f32 f64 "
+        .Python => " def class lambda nonlocal global import as from del with return if elif else for in while break continue async await pass is not and or raise assert yield True False None try except finally match case "
+        .Rust => " pub struct const enum trait fn let mut impl self Self crate extern mod use as match if else for in return while loop move ref break continue async await where dyn type unsafe true false "
+        .Script => " abstract class const let var function import export from as default if else for in of return while break continue new this extends throw try catch finally async await yield true false null undefined switch case typeof instanceof interface type enum implements public private readonly string number boolean void "
+        .Shell => " if then elif else fi for in while until do done case esac function local export readonly echo printf cd set return exit unset source "
+        .Json => " true false null "
+        .C => " include class new this public private protected struct static final const enum auto using namespace extends import int void bool char short long unsigned float double string if else for return while switch case break continue try catch throw true false null NULL "
+        .Go => " package import type func struct interface range go defer var const return if else switch for case break continue map chan select true false nil "
+        .Plain => ""
+    }
+    words.contains(" $name ")
+}
+
+priv struct Ink {
+    keyword: str
+    string: str
+    number: str
+    comment: str
+}
+
+priv fn colors(plum: bool, night: bool) -> Ink {
+    if plum && night {
+        Ink { keyword: "#ffb3d2", string: "#e5c6fb", number: "#f0b6c1", comment: "#d3b8cb" }
+    } else if plum {
+        Ink { keyword: "#762453", string: "#5e3875", number: "#852f44", comment: "#6a4a5e" }
+    } else if night {
+        Ink { keyword: "#f8f8f8", string: "#dedede", number: "#efefef", comment: "#c1c1c1" }
+    } else {
+        Ink { keyword: "#222222", string: "#454545", number: "#343434", comment: "#595959" }
+    }
+}
+
+priv fn quoted(s: [u8], at: u64, lang: Lexer) -> u64 {
+    let q = s[at]
+    let triple = lang is .Python && at + 2 < s.len && s[at+1] == q && s[at+2] == q
+    let i = at + (if triple { 3u64 } else { 1u64 })
+    while i < s.len {
+        if s[i] == '\\' && i+1 < s.len { i += 2; continue }
+        if s[i] == q {
+            if !triple { return i + 1 }
+            if i+2 < s.len && s[i+1] == q && s[i+2] == q { return i + 3 }
+        }
+        if s[i] == '\n' && !triple && q != 96 && !(lang is .Shell) { break }
+        i += 1
+    }
+    i
+}
+
+priv fn number_end(s: [u8], at: u64) -> u64 {
+    let i = at + 1
+    while i < s.len {
+        let c = s[i]
+        if c == '.' && i+1 < s.len && digit(s[i+1]) { i += 1; continue }
+        if (c == '+' || c == '-') && (s[i-1] == 'e' || s[i-1] == 'E') { i += 1; continue }
+        if !(alpha(c) || digit(c) || c == '_') { break }
+        i += 1
+    }
+    i
+}
+
+priv fn unstyled(bytes: [u8]) -> str {
+    let b = Block { kind: "code" }
+    literal(mut b, bytes)
+    b.markup
+}
+
+/// Color known lexical tokens using only fixed Pango attributes. Unrecognized
+/// languages, long listings and excessive token counts stay readable as text.
+pub fn highlight(source: str, lang: str, style: Style) -> str {
+    let mode = lexer(lang)
+    let s: [u8] = source
+    if mode is .Plain || s.len > 65536 { return unstyled(s) }
+    let ink = colors(style.plum, style.night)
+    let hash = mode is .Shell || mode is .Python
+    let slash = !hash && !(mode is .Json)
+    let out = ""
+    let i: u64 = 0
+    let start: u64 = 0
+    let count: u64 = 0
+    while i < s.len && count < 4096 {
+        let at = i
+        let c = s[i]
+        let color = ""
+        let emphasis = ""
+        if (hash && c == '#') || (slash && c == '/' && i+1 < s.len && s[i+1] == '/') {
+            i = std.bytes.find_byte(s, i, s.len, '\n')
+            color = ink.comment.clone()
+            emphasis = "i"
+        } else if slash && c == '/' && i+1 < s.len && s[i+1] == '*' {
+            i += 2
+            while i+1 < s.len && !(s[i] == '*' && s[i+1] == '/') { i += 1 }
+            i = std.num.min(i+2,s.len)
+            color = ink.comment.clone()
+            emphasis = "i"
+        } else if c == '"' || (c == 39 && !(mode is .Json)) || (c == 96 && (mode is .Script || mode is .Shell || mode is .Go)) {
+            i = quoted(s, i, mode)
+            color = ink.string.clone()
+        } else if digit(c) {
+            i = number_end(s, i)
+            color = ink.number.clone()
+        } else if ident(c) {
+            while i < s.len && ident(s[i]) { i += 1 }
+            if !keyword(mode, source[at..i]) { continue }
+            color = ink.keyword.clone()
+            emphasis = "b"
+        } else {
+            i += 1
+            continue
+        }
+        if start < at { out.push(unstyled(s[start..at])) }
+        out.push("<span foreground=\"$color\">")
+        if !emphasis.is_empty() { out.push("<$emphasis>") }
+        out.push(unstyled(s[at..i]))
+        if !emphasis.is_empty() { out.push("</$emphasis>") }
+        out.push("</span>")
+        start = i
+        count += 1
+    }
+    if start < s.len { out.push(unstyled(s[start..s.len])) }
+    out
+}

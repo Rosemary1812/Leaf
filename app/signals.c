@@ -29,6 +29,7 @@ static void push(uint32_t id) {
     if (id == 1) closed = 1;
     if (tail-head < 128) queue[(tail++) % 128] = id;
 }
+void leaf_emit(uint32_t id) { push(id); }
 static void signal_cb(Widget w,void *id) { (void)w; push((uint32_t)(uintptr_t)id); }
 void leaf_watch(Widget w,const char *name,uint32_t id) {
     g_signal_connect_data(w,name,(void(*)(void))signal_cb,(void*)(uintptr_t)id,NULL,0);
@@ -37,7 +38,13 @@ static int key_cb(Widget w,void *ev,void *ctx) {
     unsigned key=0, mods=0; (void)w; (void)ctx;
     if (!gdk_event_get_keyval(ev,&key) || !gdk_event_get_state(ev,&mods)) return 0;
     if (key==0xff1b) { push(0x10000u + 27); return 1; }
-    if (!(mods & 4) || key>127 || !strchr("fFkKoOqQ+-=", (int)key)) return 0;
+    if (!(mods & 4)) {
+        if (key==0xff55 || key==0xff56) { push(key==0xff55?50:51); return 1; }
+        return 0;
+    }
+    if (key==0xff50 || key==0xff57) { push(key==0xff50?52:53); return 1; }
+    if (key==0xff51 || key==0xff53) { push(key==0xff51?54:55); return 1; }
+    if (key>127 || !strchr("fFkKoOqQ+-=0123dDrRtTbB", (int)key)) return 0;
     push(0x10000u + key); return 1;
 }
 void leaf_keys(Widget w) {

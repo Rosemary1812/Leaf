@@ -1,76 +1,72 @@
 # Leaf · 本地 Markdown 阅读器
 
-Leaf 是一个用 Blood 0.0.22 编写的只读桌面实验，名称暂定。这个版本面向 **Linux x86-64**。窗口、文字、滚动和文件对话框使用系统原生控件。没有浏览器、WebView、网页资源、JavaScript 或本地服务器。
+Leaf 是一个用 [Blood 0.0.22](https://github.com/anomalyco/blood/tree/v0.0.22) 编写的小型只读桌面应用，名称暂定。面向 **Linux x86-64**，通过 GTK 3 创建窗口、弹出面板和文件选择器。全文检索、公式排版和图表绘制均在本机完成，无需浏览器、WebView、JavaScript、后台服务器或网络服务。
 
 | 黑白灰 | 紫红色 |
 | --- | --- |
-| [![黑白灰主题下的阅读页](docs/screenshots/mono.png)](docs/screenshots/mono.png) | [![紫红色主题下的阅读页](docs/screenshots/plum.png)](docs/screenshots/plum.png) |
+| [![黑白灰 · 浅色](docs/screenshots/mono.png)](docs/screenshots/mono.png) | [![紫红色 · 浅色](docs/screenshots/plum.png)](docs/screenshots/plum.png) |
+| [![黑白灰 · 深色](docs/screenshots/mono-dark.png)](docs/screenshots/mono-dark.png) | [![紫红色 · 深色](docs/screenshots/plum-dark.png)](docs/screenshots/plum-dark.png) |
 
-两张截图均来自 Linux 桌面版的同一篇内置示例，窗口大小和滚动位置相同。点击可查看原图。
+四张图来自同一篇技术手记，使用相同的窗口尺寸和阅读位置。也可以查看 [书库、公式、表格与本地图片](docs/screenshots/library.png) 或 [排版面板](docs/screenshots/settings.png)。
 
-## 快速启动
+## 启动
 
-请先准备 [构建工具](#从源码构建) 和系统运行库。在仓库根目录执行下列命令即可构建并打开示例文集。
-
-```sh
-sh build.sh
-./dist/Leaf
-```
-
-也可以直接打开一篇 Markdown 或整个示例目录。
+已编译的 Linux 包解压后，在包内运行 `./Leaf` 即可打开六篇内置示例。无需安装 Blood。也可以直接指定文档或目录。
 
 ```sh
-./dist/Leaf "examples/溪谷漫步.md"
-./dist/Leaf examples
+./Leaf "examples/技术手记/本地搜索.md"
+./Leaf "examples/技术手记"
 ```
 
-无参数启动时只打开六篇内置示例。选择一个文件只会载入该文件，选择一个目录才会递归读取其下的 Markdown。新文集成功打开后替换旧文集。按 Ctrl+Q 退出。
+从源代码使用时，先按下文构建，把上述命令中的 `./Leaf` 换成 `./dist/Leaf`。要复现截图，在「技术手记」里点「本地搜索」，按 Ctrl+D 收藏。点右栏的「衡量检索质量」可看到公式和图片。
 
-需要兼容的 64 位 Linux 图形环境、GTK 3.24、Pango 1.50 以上、GLib、glibc 和中文字体。云端实测环境为 Debian 13 x86-64、glibc 2.41、GTK 3.24、Pango 1.56、Inter 与 Noto Sans CJK SC。建议使用较新的发行版与 Haswell / Zen 或更新的处理器。生成的程序动态链接系统库，内置六篇示例。运行已编译的程序无须安装 Blood。
+程序动态链接 GTK 3.24、GLib、GDK、GdkPixbuf、Pango 1.50 以上、PangoCairo、Cairo、SQLite 3 和 glibc。需要 Linux 图形会话、可用的 GTK 符号图标和中文字体。建议使用 Adwaita、Inter 和 Noto Sans CJK SC。云端实测环境为 Debian 13 x86-64、glibc 2.41、GTK 3.24、Pango 1.56.3、Cairo 1.18.4、SQLite 3.46.1。较旧的系统或处理器可能无法运行这个二进制文件。
 
-## 阅读操作
+## 阅读与书库
 
 | 操作 | 使用方法 |
 | --- | --- |
-| 选择文件或文件夹 | 工具栏中的「打开文件」和「文件夹」，也可按 Ctrl+O 和 Ctrl+Shift+O |
-| 按标题跳转 | 点右边「本文目录」。长标题悬停可看全文，重名标题分别定位 |
-| 搜索文集 | Ctrl+K 或 Ctrl+F，输入文件名或正文。按段落匹配，当前篇没有结果时按回车打开首个匹配文件 |
-| 切换命中 | 回车或向下按钮到下一段，向上按钮到上一段。Esc 清除搜索和提示 |
-| 调字号 | A− 和 A+，或 Ctrl+- 与 Ctrl+=。范围为 14 至 26 像素 |
-| 切换外观 | 左下角「黑白灰」「紫红色」两套主题。工具栏月亮或太阳按钮单独切换深浅 |
-| 专心阅读 | 点两边的侧栏图标收起或展开。缩窄窗口会自动折叠目录、文档栏 |
-| 复制文字 | 选中单个段落或表格单元格内的文字并按 Ctrl+C |
+| 打开 | Ctrl+O 选择单篇，Ctrl+Shift+O 选择整个文件夹。新文集加载成功后会替换当前列表 |
+| 找文章 | Ctrl+K 或 Ctrl+F 搜文件名和正文，支持中英文子串。按回车切换匹配段落，当前篇无结果时打开第一篇匹配文档。Esc 清空搜索 |
+| 换页与跳转 | Page Up、Page Down 翻页。Ctrl+Home、Ctrl+End 到首尾。Ctrl+←、Ctrl+→ 切换文档。右栏按标题跳转，长标题悬停可看全文 |
+| 收藏与最近 | Ctrl+D 添加或移除收藏。Ctrl+1、Ctrl+2、Ctrl+3 切换文档、最近、收藏。点击记录重新打开相应文集和文章 |
+| 调整排版 | Aa 或 Ctrl+T 打开面板。字号 14–26 px，行距倍率 1.00–1.50，最大栏宽 500–900 px。Ctrl+-、Ctrl+= 缩放文字，Ctrl+0 恢复 17 px、1.20 和 700 px |
+| 阅读视图 | 左下角选黑白灰或紫红色，月亮与太阳切换深浅。Ctrl+B 收起文档栏，右上角切换目录。缩小窗口时侧栏自动折叠 |
+| 复制 | 在单个段落或表格单元格中选中文字并按 Ctrl+C。代码块右上角的按钮复制原始代码 |
+| 更新与退出 | 保存文档后自动刷新，也可以按 Ctrl+R 重读。Ctrl+Q 正常退出 |
 
-仅在当前进程保留搜索索引、阅读位置和外观。系统文件选择器可能维护操作系统自己的最近文件列表。
+位置按文集路径和相对文件名分别保存。切换文档或正常退出时记录可滚动区域的比例。原文或窗口变化后定位为近似值。单独打开文件和从文集中打开同一篇会有各自的记录。启动时不自动读取历史里的路径。最近列表展示 32 条，收藏展示最多 256 条。
 
-## 实现
+### 本地数据和隐私
 
-- `app/*.blood` 定义窗口、控件布局、状态机、目录与滚动位置、正文排版、搜索、主题、字号和文件切换。通过 Blood 的 `extern service` 调用 GTK 3 和 Pango。字体优先使用可用的系统字体，包含 SF Pro Text、Inter、PingFang SC、Microsoft YaHei UI 与 Noto Sans CJK SC。没有分发商业字体。
-- `book/book.blood` 使用官方 [pkg/md](https://github.com/anomalyco/blood/tree/v0.0.22/pkg/md) 的 `md.parse_events(source, .Gfm, …)` 和行内事件构造文本块、单元格和经过转义的 Pango 标记，直接交给原生标签。没有调用 HTML 渲染器。官方包中未使用的其他后端源码随包保留。
-- `reader/reader.blood` 负责文件描述符、逐级禁止跟随符号链接的目录遍历、编码检查和相对链接解析。链接仅在已选文集的逻辑路径表中查找，不会触发新的文件读取。
-- `app/signals.c` 是 97 行 GTK ABI 桥接代码，用于原生回调队列、键盘事件、可变参数对话框、坐标和字符串传递。文档处理和界面逻辑在 Blood。测试里的 Python、Shell 都不参与程序运行。
-- `vendor/` 包含 v0.0.22 的 md、ansi 所需源码和上游版权、许可声明。`examples/` 为合成文档，内置副本在 `app/samples.blood`。
+- 书库存放在 `$XDG_STATE_HOME/leaf/library.sqlite3`，默认使用 `~/.local/state/leaf/library.sqlite3`。它以**未加密**形式保存路径、收藏、阅读进度、外观设置以及最近一次载入的本地文件或目录的可搜索文字。不会修改 Markdown 或图片。若无法安全打开目录或数据库，会尝试用内存保存，界面显示「仅本次会话」。
+- 新的本地文集会替换上一个全文索引。再次载入时从磁盘重新解析。SQLite 支持 FTS5 trigram 时以它筛选三个及以上字符的查询，再核对原文。短查询和不支持 FTS5 的环境使用字面子串匹配，索引不可用时直接搜索内存中的内容。
+- 在「最近」点「清空阅读记录」会移除历史、进度和检索索引，保留收藏路径和偏好。已经打开的内容仍然可读。再次主动打开文集会创建索引。这项操作不保证清除系统备份或磁盘残留。文件选择器还可能记录系统自己的最近文件。
 
-### 为什么用 GTK
+## Markdown 范围
 
-在同一台 Linux 云机上实测了 Blood 官方 `ui.checklist.main` 和 `ui.smoke.main`。配好 XCB 和 wgpu-native 后窗口、点击、字体和输入可用，中文需要显式选择 CJK 字体。但此版本的 [ui.desktop](https://github.com/anomalyco/blood/tree/v0.0.22/pkg/ui/desktop) 在 Linux 上为文件选择器链接了 [Unsupported 桩实现](https://github.com/anomalyco/blood/blob/v0.0.22/pkg/ui/desktop/desktop_stub.c)，上游测试也验证了这个结果。因此当前程序直接从 Blood 调用 Linux 系统控件，以获得可用的原生文件选择器和文字排版。它没有链接 Blood 的 pkg/ui。
+- 使用官方 `pkg/md` 的 GFM 块级和行内事件。支持标题、强调、删除线、列表、引用、任务项、代码、表格和本地链接。表格最多八列，更多列以文字显示。每个正文块只启用第一个符合条件、且目标已在文集内的相对链接。支持简单标题片段和重复标题后缀。原始 HTML 显示为文字，不加载外部内容。
+- 代码按语言进行词法高亮，覆盖 Blood、Python、Rust、Go、JavaScript、TypeScript、Shell、JSON 和常见 C 系语言。每块最多着色 4096 个标记，超过 64 KiB 或语言未知时按纯文本显示。
+- 独立图片段落可加载文档所在目录及其子目录内的相对 PNG、JPEG。即使只选择单篇，也会读取它引用的合规本地图片。拒绝绝对路径、上级目录、隐藏项、链接、特殊文件与外部 URI。单图最多 8 MiB 和 1600 万像素。视图合计保留不超过 1200 万像素，每篇最多尝试绘制 12 个图片或流程图，超过限制显示说明或源码。
+- Mermaid 支持 `graph` 或 `flowchart` 的 LR、TD、TB 无环流程图，可用分支、带标签的连线与矩形、圆角、菱形节点。上限为 8 KiB、24 个节点、40 条边和 128 字节标签。其他图种、循环或布局无法容纳的图回退到可复制源码。
+- 数学支持行内 `$…$` 和独立 `$$…$$` 的 TeX 子集，包含上下标、希腊字母、分式、根式与常见算符。用原生字形排版，分式采用斜线。公式最多 4096 字节，嵌套深度上限 16，解析步数上限 1024。无法解析时保留转义后的源码。不会运行 TeX、脚本或外部转换器。
 
-Windows 上游有 Win32 和 IFileOpenDialog，macOS 有 AppKit 和 NSOpenPanel。[上游 Windows 指引](https://github.com/anomalyco/blood/blob/v0.0.22/docs/windows-bootstrap.md) 标注了实验状态与 Windows SDK 要求。此应用依赖 Linux GTK 链接配置和 POSIX 文件访问，尚未移植或在 Windows、macOS、WSLg 上运行。目前只提供 Linux x86-64 构建方式。
+### 选择范围与刷新
 
-## 范围与限制
+只读取非空 UTF-8 `.md` 和 `.markdown`。跳过隐藏项、符号链接、多重硬链接、非普通文件、含 NUL 或过大的文件。显式路径不接受隐藏分量、上级目录或文件系统根目录。单篇 1 MiB，扫描合计 16 MiB，最多 256 篇、12 层子目录和 4096 个目录项。每一级先列出目录再检查总数。文本块与表格单元格合计每篇上限 4096 个，文集上限 65536 个。
 
-- 支持标题、强调、删除线、代码、引用、列表、只读任务项、基础 GFM 表格和本地链接。列表缩进简化，表格为等宽列，超过八列回退为文本。没有语法着色、编辑、自动重载或跨会话历史。
-- 正文块内只启用第一个符合条件且目标已在文集内的相对链接。支持简单的标题片段和重名后缀 `-1` 等。没有完整的 GitHub 锚点或 URL 解码规则。表格里的链接显示为文字。
-- 原始 HTML 显示为文本，图片仅显示替代文字，不访问远程网址。看不到的文档不会因点击链接而被载入。
-- 只读取非空的 UTF-8 `.md` 和 `.markdown`。跳过隐藏项、符号链接、多重硬链接、非普通文件、包含 NUL 或超出单文件上限的文件。显式路径不接受隐藏分量、上级目录分量或文件系统根目录。
-- 单篇 1 MiB，扫描合计 16 MiB，最多 256 篇，最多 12 层子目录和 4096 个目录项。先列出每一级目录再检查条目总数。大的目录和文件会占用内存并同步处理。文本块与表格单元格合计每篇最多 4096 个，整个文集最多 65536 个。全局超限、读取失败或没有合适文档时保留原文集。
-- 这是小型实验，尚未做完整的安全审计、中文输入法联调、Wayland、高 DPI 或跨发行版验证。
+每 400 毫秒检查元数据，变化稳定一轮后刷新。单篇模式只监测选中的文档，图片单独变化时按 Ctrl+R。目录模式同时监测子目录、文档与本地位图。无法完整读取文集时保留上次内容。若当前文档已从文件夹移除但其他文件仍可用，会打开第一篇并提示。载入和索引在主线程处理，大文集可能短暂停顿。
+
+## 实现和平台
+
+- `app/*.blood` 管理原生控件、状态、排版、搜索、SQLite 语句、Mermaid 解析与布局。`app/signals.c`、`storage.c`、`media.c` 桥接 GTK 回调、系统文件与数据库接口、图像解码、Cairo 绘制和文件监测。
+- `book/` 使用官方 [pkg/md](https://github.com/anomalyco/blood/tree/v0.0.22/pkg/md) 的 `md.parse_events` 与行内事件生成文字、表格和转义的 Pango 标记，另有高亮和公式解析。`reader/` 逐级打开目录并禁止跟随符号链接。`examples/` 全部是合成文档，图表数值也为示例。Python 和 Shell 用于构建或测试。
+- Blood 0.0.22 的 [Linux 文件选择器](https://github.com/anomalyco/blood/blob/v0.0.22/pkg/ui/desktop/desktop_stub.c) 仍返回 Unsupported，因此 Leaf 从 Blood 直接调用 GTK 3。系统字体栈包含 SF Pro Text、Inter、PingFang SC、Microsoft YaHei UI 和 Noto Sans CJK SC。包内不分发商业字体。
+- 目前依赖 Linux 和 POSIX 文件接口。尚未移植或实测 macOS、Windows 和 WSLg，也未完整验证 Wayland、高 DPI、中文输入法或多种发行版。应用尚未做完整安全审计。
 
 ## 从源码构建
 
-使用 [Blood v0.0.22 Linux x86-64](https://github.com/anomalyco/blood/releases/tag/v0.0.22)，下载文件 `blood-0.0.22-linux-x86_64.tar.gz` 的实测 SHA-256 为 `f2189452575967f00d754e8a9c67dc6a915f9d8e8110b65514dcf52547e20b7b`。将解压后的 blood、Clang 19 与 lld 放入 PATH，系统需要 cc、常规 C 构建环境和上述运行库。实测 blood 0.0.22 (#22a8a91f)，Clang 19.1.7。
-
-在源代码根目录运行以下命令。构建脚本只在 dist 下准备系统库链接名和编译器包装脚本。依赖源代码已附带。
+下载 [Blood v0.0.22 Linux x86-64](https://github.com/anomalyco/blood/releases/tag/v0.0.22) 的 `blood-0.0.22-linux-x86_64.tar.gz`。已核对 SHA-256 为 `f2189452575967f00d754e8a9c67dc6a915f9d8e8110b65514dcf52547e20b7b`。将解压后的 blood、Clang 和 lld 加入 PATH，准备 cc、常规 C 构建环境和前述系统运行库。实测 blood 0.0.22 (#22a8a91f) 和 Clang 19.1.7。
 
 ```sh
 export BLOOD_OFFLINE=1
@@ -80,23 +76,25 @@ blood check
 blood lint app reader book
 blood test --engine native
 sh tests/reader_check.sh
-./dist/Leaf
+./dist/Leaf "examples/技术手记"
 ```
 
-快速开发构建可用 `sh build.sh --dev`。仓库不包含工具链、系统库、编译缓存或编译好的程序。
+开发构建可用 `sh build.sh --dev`。构建脚本只在 dist 下准备本机系统库链接名和编译器包装脚本。依赖包源码已附带。
 
-## 界面回归
+### 原生窗口回归
 
-需要 Xvfb、xauth、xdotool、ImageMagick 的 import、Python 3、Pillow 和 xclip。请在独立的虚拟显示器中运行，脚本会模拟键鼠并用虚拟剪贴板粘贴合成中文。坐标和截图断言针对 Adwaita、96 dpi、1440×960、1 倍缩放、上述字体、无窗口管理器的 X11 环境。两个脚本都接受待测可执行文件的绝对路径作为首个参数。
+需要 Xvfb、xauth、xdotool、xclip、ImageMagick 的 import、Python 3、SQLite 模块和 Pillow。请用独立虚拟显示器运行。脚本在临时数据目录内启动实际可执行文件，发送键鼠操作并使用虚拟显示器的剪贴板。坐标基于 Adwaita、Inter、Noto Sans CJK SC、96 dpi、1440×960、1 倍缩放、无窗口管理器的 X11。四个交互套件均接受待测可执行文件的绝对路径作为首个参数。
 
 ```sh
 xvfb-run -a -s '-screen 0 1440x960x24 -dpi 96' bash tests/dialogs.sh
 xvfb-run -a -s '-screen 0 1440x960x24 -dpi 96' python3 tests/gui.py
-python3 tests/contrast.py dist/gui/*.png
+xvfb-run -a -s '-screen 0 1440x960x24 -dpi 96' python3 tests/media.py
+xvfb-run -a -s '-screen 0 1440x960x24 -dpi 96' python3 tests/reading.py
+python3 tests/contrast.py dist/gui/*.png dist/reading/*.png
 ```
 
-云端使用等效的隔离 Xvfb 启动脚本。原生工作区测试通过 15/15，临时文件系统套件通过 7/7，其中五项是重复执行的 reader 单元测试。实测从系统对话框载入文件和文件夹、打开相对链接、侧栏切换、中文粘贴搜索、段落跳转、长标题和同名目录项、表格、代码、两套主题、深浅切换、键盘焦点、字号和窄窗口收起。调色板 116 个文字与背景组合最低 5.34∶1。该比值按样式颜色计算，未测量每个抗锯齿像素。
+云端使用等效的隔离 Xvfb 启动脚本。工作区含 32 个原生测试。临时文件系统套件另跑 7 项，包含 5 项复用的 reader 单元测试。窗口回归覆盖系统对话框、中文搜索、同名与长标题、窄窗、焦点、主题、排版、实际剪贴板、进度恢复、书库清理、媒体边界与磁盘更新。对比度测试按 156 组样式文字与背景计算，最低为 5.17∶1。截图另行检查有无绿色占优的像素。
 
 ## 第三方许可
 
-`vendor/md` 与 `vendor/ansi` 中的源码来自 [Blood v0.0.22](https://github.com/anomalyco/blood/tree/v0.0.22/pkg)。随附 [上游 MIT 许可证](vendor/LICENSE)、[第三方声明](vendor/THIRD-PARTY-NOTICES.md) 和 [Unicode 许可证](vendor/UNICODE-LICENSE.txt)。这些条款适用于相应上游组件。Leaf 自有代码尚未指定开源许可证。
+`vendor/md` 与 `vendor/ansi` 来自 [Blood v0.0.22](https://github.com/anomalyco/blood/tree/v0.0.22/pkg)。随附 [上游 MIT 许可证](vendor/LICENSE)、[第三方声明](vendor/THIRD-PARTY-NOTICES.md) 和 [Unicode 许可证](vendor/UNICODE-LICENSE.txt)。这些条款适用于相应上游组件。Leaf 自有代码尚未指定开源许可证。

@@ -5,6 +5,12 @@ namespace leaf
 pub struct W { priv handle: u64 = 0 }
 
 pub extern service Gtk {
+    fn media_image(root: std.ffi.CStr, doc: std.ffi.CStr, key: std.ffi.CStr, width: i32) -> u64 = "leaf_media_image"
+    fn media_watch(root: std.ffi.CStr) = "leaf_media_watch"
+    fn media_chart() -> u64 = "leaf_media_chart"
+    fn media_node(chart: u64, rank: u32, shape: u32, label: [u8]) = "leaf_media_node"
+    fn media_edge(chart: u64, start: u32, end: u32, kind: u32, label: [u8]) = "leaf_media_edge"
+    fn media_finish(chart: u64, width: i32, horizontal: i32, plum: i32, night: i32) -> u64 = "leaf_media_finish"
     fn init() -> i32 = "leaf_init"
     fn window(kind: i32) -> W = "gtk_window_new"
     fn title(w: W, s: std.ffi.CStr) = "gtk_window_set_title"
@@ -33,6 +39,10 @@ pub extern service Gtk {
     fn align_y(w: W, pos: i32) = "gtk_widget_set_valign"
     fn left(w: W, n: i32) = "gtk_widget_set_margin_start"
     fn right(w: W, n: i32) = "gtk_widget_set_margin_end"
+    fn pop(anchor: W) -> W = "gtk_popover_new"
+    fn popup(menu: W) = "gtk_popover_popup"
+    fn dismiss(menu: W) = "gtk_popover_popdown"
+    fn cursor(w: W) -> i32 = "gtk_widget_has_focus"
     fn button() -> W = "gtk_button_new"
     fn image(name: std.ffi.CStr, size: i32) -> W = "gtk_image_new_from_icon_name"
     fn image_size(w: W, px: i32) = "gtk_image_set_pixel_size"
@@ -55,6 +65,9 @@ pub extern service Gtk {
     fn provider() -> W = "gtk_css_provider_new"
     fn screen() -> W = "gdk_screen_get_default"
     fn register(screen: W, provider: W, rank: u32) = "gtk_style_context_add_provider_for_screen"
+    fn atom(name: std.ffi.CStr, existing: i32) -> W = "gdk_atom_intern"
+    fn clipboard(atom: W) -> W = "gtk_clipboard_get"
+    fn copy_text(clipboard: W, text: std.ffi.CStr, len: i32) = "gtk_clipboard_set_text"
     fn css(provider: W, style: std.ffi.CStr, len: i64, error: u64) -> i32 = "gtk_css_provider_load_from_data"
     fn watch(w: W, name: std.ffi.CStr, id: u32) = "leaf_watch"
     fn keys(w: W) = "leaf_keys"
@@ -107,7 +120,7 @@ fn fill(parent: W, w: W) needs { Gtk } {
     Gtk.pack(parent, w, 1, 1, 0)
 }
 
-fn empty() -> W { W {} }
+fn has_widget(w: W) -> bool { w.handle != 0 }
 
 fn choose(w: W, folder: bool) -> str needs { Gtk } {
     let buf = Vec.filled<u8>(4096, 0)
