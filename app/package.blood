@@ -6,7 +6,9 @@ Package {
     ffi: Ffi {
         symbols: ["gtk_*","gdk_*","g_*","leaf_*","pango_*"]
         macos: Link {
-            c_sources: ["signals.c", "storage.c", "media.c", "longread.c", "highlight.c"]
+            c_sources: ["signals.c", "storage.c", "media.c", "longread.c", "highlight.c", "macos.m"]
+            c_flags: ["-fobjc-arc"]
+            frameworks: ["AppKit", "Foundation"]
             ld_flags: ["-L/opt/homebrew/lib"]
             libs: ["gtk-3", "gdk-3", "gobject-2.0", "glib-2.0", "pango-1.0", "sqlite3", "gdk_pixbuf-2.0", "cairo", "pangocairo-1.0"]
         }

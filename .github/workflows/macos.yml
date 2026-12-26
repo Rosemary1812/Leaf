@@ -53,3 +53,12 @@ jobs:
           trap 'rm -rf "$tmp"' EXIT
           cc -std=c11 tests/macos/files.c $(pkg-config --libs gtk+-3.0) -lsqlite3 -o "$tmp/files"
           (cd "$tmp" && ./files)
+      - name: Bundle the application and verify relocation
+        run: |
+          python3 -B -m unittest discover -s tests/macos -p 'test_bundle.py' -v
+          python3 macos/bundle.py
+          ditto -c -k --keepParent dist/Bloodslide.app dist/Bloodslide-macos-arm64.zip
+          dest="$RUNNER_TEMP/中文 路径"
+          ditto -x -k dist/Bloodslide-macos-arm64.zip "$dest"
+          codesign --verify --deep --strict --verbose=2 "$dest/Bloodslide.app"
+          "$dest/Bloodslide.app/Contents/MacOS/Bloodslide" --help

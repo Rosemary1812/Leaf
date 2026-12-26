@@ -3,6 +3,9 @@
 #include <stdint.h>
 #include <stddef.h>
 #include <string.h>
+#ifdef __APPLE__
+#include "macos.h"
+#endif
 typedef void *Widget;
 extern int gtk_init_check(int *, char ***);
 extern unsigned long g_signal_connect_data(Widget,const char*,void(*)(void),void*,void(*)(void*,void*),int);
@@ -58,11 +61,17 @@ int leaf_init(void) {
     g_setenv("PANGOCAIRO_BACKEND","fc",0);
     dpi=(int)GetDpiForSystem();
     if (dpi<96 || dpi>480) dpi=96;
+#elif defined(__APPLE__)
+    leaf_mac_environment();
 #endif
-    return gtk_init_check(NULL,NULL);
+    if (!gtk_init_check(NULL,NULL)) return 0;
+#ifdef __APPLE__
+    leaf_mac_start();
+#endif
+    return 1;
 }
 int leaf_native_frame(void) {
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__APPLE__)
     return 1;
 #else
     return 0;
@@ -142,6 +151,16 @@ static void push(uint32_t id) {
     if (tail-head < 128) queue[(tail++) % 128] = id;
 }
 void leaf_emit(uint32_t id) { push(id); }
+#ifdef __APPLE__
+// Finder's Open With uses the same bounded, read-only selection path as a drop.
+int leaf_open_file(const char *path) {
+    if (!path || path[0]!='/' || strlen(path)>=sizeof dropped ||
+        dropped[0] || tail-head>=128 || closed) return 0;
+    memcpy(dropped,path,strlen(path)+1);
+    push(34);
+    return 1;
+}
+#endif
 static void signal_cb(Widget w,void *id) { (void)w; push((uint32_t)(uintptr_t)id); }
 void leaf_watch(Widget w,const char *name,uint32_t id) {
     g_signal_connect_data(w,name,(void(*)(void))signal_cb,(void*)(uintptr_t)id,NULL,0);
@@ -151,6 +170,14 @@ extern const char *gtk_widget_get_name(Widget);
 static int key_cb(Widget w,void *ev,void *ctx) {
     unsigned key=0, mods=0; (void)w; (void)ctx;
     if (!gdk_event_get_keyval(ev,&key) || !gdk_event_get_state(ev,&mods)) return 0;
+#ifdef __APPLE__
+    // Quartz reports Command as GDK_MOD2_MASK, distinct from Control.
+    if (mods & 16) {
+        if (leaf_mac_key(ev)) return 1;
+        if (key=='+' || key==0xffab) { push(0x10000u + '+'); return 1; }
+        return 0; // let GTK handle editing, selection and input methods
+    }
+#endif
     if (key==0xffc8) { push(33); return 1; } // F11
     if (key==0xffc0) { push((mods&1)?14:13); return 1; } // F3 / Shift+F3
     if ((mods&8) && (key==0xff51 || key==0xff53)) { push(key==0xff51?31:32); return 1; }
@@ -219,7 +246,15 @@ static int zoom_cb(Widget w,void *ev,void *unused) {
     unsigned mods=0;
     int dir;
     double x=0,y=0;
-    if (!gdk_event_get_state(ev,&mods) || !(mods & 4)) return 0;
+    if (!gdk_event_get_state(ev,&mods)) return 0;
+#ifdef __APPLE__
+    // Quartz sends a second, emulated event for precise trackpad scrolling.
+    extern int gdk_event_get_pointer_emulated(void*);
+    if (!(mods & (4|16))) return 0;
+    if (gdk_event_get_pointer_emulated(ev)) return 1;
+#else
+    if (!(mods & 4)) return 0;
+#endif
     if (gdk_event_get_scroll_direction(ev,&dir) && (dir==0 || dir==1)) y=dir==0?-1:1;
     else if (!gdk_event_get_scroll_deltas(ev,&x,&y)) return 0;
     wheel(-y*UNITS_PER_NOTCH);
@@ -282,8 +317,8 @@ uint64_t leaf_input(Widget w,uint8_t *out,size_t cap) {
     return copy_text(gtk_entry_get_text(w),out,cap);
 }
 uint64_t leaf_choose(Widget parent,int folder,const char *title,const char *cancel,const char *ok,uint8_t *out,size_t cap) {
-#ifdef _WIN32
-    // GtkFileChooserNative delegates to the Windows shell on this backend.
+#if defined(_WIN32) || defined(__APPLE__)
+    // GTK delegates to the Windows shell or the Quartz NSOpenPanel.
     extern Widget gtk_file_chooser_native_new(const char*,Widget,int,const char*,const char*);
     extern int gtk_native_dialog_run(Widget);
     extern void gtk_native_dialog_destroy(Widget);
@@ -301,7 +336,9 @@ uint64_t leaf_choose(Widget parent,int folder,const char *title,const char *canc
         gtk_file_chooser_add_filter(d,filter);
     }
     char *s=gtk_native_dialog_run(d)==-3?gtk_file_chooser_get_filename(d):NULL;
+#ifdef _WIN32
     if (s) for (char *p=s;*p;p++) if (*p=='\\') *p='/';
+#endif
     size_t n=copy_text(s,out,cap);
     g_free(s); gtk_native_dialog_destroy(d); g_object_unref(d);
     return n;
@@ -353,6 +390,9 @@ void leaf_frame(Widget window,int dark) {
     BOOL mode=!!dark;
     // Older Windows builds can ignore the optional immersive dark caption.
     DwmSetWindowAttribute(hwnd,20,&mode,sizeof(mode));
+#elif defined(__APPLE__)
+    (void)window;
+    leaf_mac_appearance(dark);
 #else
     (void)window; (void)dark;
 #endif
@@ -366,6 +406,9 @@ int leaf_confirm_clear(Widget window) {
     return MessageBoxW(hwnd,L"清空所有最近文档、阅读进度和本地全文索引？\n\n"
         L"收藏、外观设置和原文件都会保留。",L"Bloodslide · 清空阅读记录",
         MB_YESNO|MB_DEFBUTTON2|MB_ICONQUESTION)==IDYES;
+#elif defined(__APPLE__)
+    (void)window;
+    return leaf_mac_confirm_clear();
 #else
     (void)window; return 1;
 #endif
@@ -386,6 +429,11 @@ int leaf_restore(Widget w,int x,int y,int maxim) {
         normal_height=units(height);
         boot_width=normal_width;
     }
+    if (maxim) gtk_window_maximize(w);
+#elif defined(__APPLE__)
+    leaf_mac_size(&x,&y);
+    gtk_window_set_default_size(w,x,y);
+    boot_width=x;
     if (maxim) gtk_window_maximize(w);
 #endif
     return boot_width;
