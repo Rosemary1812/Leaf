@@ -55,6 +55,10 @@ fn find_docs(docs: Vec<Document>, q: str) -> Vec<u64> {
     out
 }
 
+fn valid_hit(preferred: u64, count: u64) -> u64 {
+    if count == 0 { 0u64 } else { std.num.min(preferred,count-1) }
+}
+
 fn find_blocks(d: Document, q: str) -> Vec<u64> {
     let out: Vec<u64> = []
     if !q.is_empty() {
@@ -74,7 +78,7 @@ fn linked_document(docs: Vec<Document>, at: u64, link: str) -> u64 {
 
 fn anchor(d: Document, link: str) -> u64 {
     let mark = link.find("#") ?? link.len()
-    if mark == link.len() { return 0 }
+    if mark == link.len() { return d.blocks.len() }
     let target = std.text.lower(link[mark+1..link.len()].clone())
     let used = Set.new<str>()
     for i in 0..d.blocks.len() {
@@ -89,10 +93,44 @@ fn anchor(d: Document, link: str) -> u64 {
         if key == target { return i }
         let _ = used.insert(move key)
     }
-    0
+    d.blocks.len()
 }
 
-fn imported(path: str, file_only: bool) -> Vec<Document> needs { std.sys.Fs, std.os.Libc } {
+// Platform adapters return UTF-8 keys relative to the selected directory.
+// Keep validation, decoding and collection limits independent of OS spelling.
+priv fn native_files(path: str, file_only: bool, required: str) -> Vec<reader.File> needs { Library } {
+    let count = Library.scan(path,if file_only { 1 } else { 0 })
+    defer Library.release()
+    let files: Vec<reader.File> = []
+    let key = Vec.filled<u8>(4097,0)
+    let buf = Vec.filled<u8>(1048576,0)
+    let total: u64 = 0
+    let i: u64 = 0
+    while i < count {
+        let k = Library.key(i,mut key.items.slice_mut(0,4097))
+        let name = std.text.from_utf8_slice(key.view_of()[0..k]) ?? ""
+        i += 1
+        if !reader.accepts(name) { continue }
+        let n = Library.read(i-1,mut buf.items.slice_mut(0,1048576))
+        if n > 1048576 { return [] }
+        total += n
+        if total > 16777216 { return [] }
+        let source = if std.bytes.find_byte(buf.view_of(),0,n,0) < n { "" }
+            else { std.text.from_utf8_slice(buf.view_of()[0..n]) ?? "" }
+        if source.trim().is_empty() {
+            // Editors may truncate a file before writing its replacement.
+            // Only an absent key means the active document actually moved.
+            if name == required { return [] }
+            continue
+        }
+        if files.len() >= 256 { return [] }
+        files.push(reader.File { path: move name, source: move source })
+    }
+    files
+}
+
+fn imported(path: str, file_only: bool, required: str) -> Vec<Document> needs { Library, std.sys.Fs, std.os.Libc } {
+    if Library.native_paths() != 0 { return documents(native_files(path,file_only,required)) }
     try { documents(if file_only { reader.collect_as(path,true)? } else { reader.collect(path)? }) } catch {
         std.sys.IoError { .. } => [],
         std.os.Errno { .. } => [],

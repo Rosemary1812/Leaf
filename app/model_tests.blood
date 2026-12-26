@@ -19,10 +19,39 @@ test "duplicate headings retain their own scroll destinations" {
     assert anchor(docs[0],ref[0].link) == 2
 }
 
+test "the first heading is a valid anchor even when reading progress is saved" {
+    let docs = documents([reader.File { path: "章.md", source: "# 开头\n\n结尾" }])
+    assert anchor(docs[0], "#开头") == 0
+    assert anchor(docs[0], "章.md") == docs[0].blocks.len()
+    assert anchor(docs[0], "#没有这一节") == docs[0].blocks.len()
+}
+
 test "follow only local links to already selected documents" {
     let docs = documents([reader.File { path: "笔记/1.md", source: "# One" }, reader.File { path: "2.md", source: "# Two" }])
     assert linked_document(docs, 0, "../2.md") == 1
     for link in ["../../2.md", "/tmp/2.md", "other.md", "https://invalid.example/test.md"] {
         assert linked_document(docs, 0, link) == docs.len()
     }
+}
+
+test "current result survives refresh and clamps when matches disappear" {
+    assert valid_hit(1,2) == 1
+    assert valid_hit(3,2) == 1
+    assert valid_hit(1,0) == 0
+}
+
+test "navigate past removed documents without dropping other collections" {
+    let docs = documents([reader.File { path: "a.md", source: "# a" }])
+    let entries: Vec<Place> = [
+        Place { root: "other", path: "d.md" },
+        Place { root: "here", path: "a.md", pct: 7500 },
+        Place { root: "here", path: "b.md" },
+        Place { root: "here", path: "c.md" }
+    ]
+    let last = take_place(mut entries,"here",docs)
+    assert last.path == "a.md"
+    assert last.pct == 7500
+    assert entries.len() == 1
+    assert take_place(mut entries,"here",docs).root == "other"
+    assert take_place(mut entries,"here",docs).path.is_empty()
 }

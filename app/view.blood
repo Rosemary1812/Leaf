@@ -13,6 +13,15 @@ struct App {
     doc: u64 = 0
     layout: Layout = Layout {}
     query: str = ""
+    within: bool = false
+    find_text: str = ""
+    find_hit: u64 = 0
+    trail: Vec<Place> = []
+    ahead: Vec<Place> = []
+    moving: bool = false
+    full: bool = false
+    want_shelf: bool = true
+    want_outline: bool = true
     found: Vec<u64> = []
     hit: u64 = 0
     plum: bool = false
@@ -27,6 +36,7 @@ struct App {
     root: str = ""
     section: u32 = DOCS
     saved: Vec<Saved> = []
+    file_rows: Vec<W> = []
     // Ten-thousandths of the available vertical scroll range.
     pct: u64 = 0
     restore: bool = false
@@ -43,7 +53,7 @@ fn spacing_text(level: u64) -> str {
 }
 
 fn width_for(s: App) -> i32 {
-    let room = s.width - (if s.shelf { 252 } else { 0 }) - (if s.outline { 205 } else { 0 })
+    let room = if s.width < 620 { s.width } else { s.width - (if s.shelf { 252 } else { 0 }) - (if s.outline { 205 } else { 0 }) }
     std.num.max(180,std.num.min(s.column.to_i32(),room-48)-12)
 }
 
@@ -70,10 +80,13 @@ fn text_block(s: App, b: book.Block, i: u64, linked: bool) -> W needs { Gtk } {
     } else { b.markup.replace("<u>","").replace("</u>","") }
     let height = if heading { "1.12" } else if b.kind == "code" { "1.20" } else { spacing_text(s.spacing) }
     if b.kind == "math" { Gtk.x(w,0.5) }
-    let body = if b.kind == "item" { markup.replace("☑","✓") } else { markup.clone() }
-    let value = "<span line_height=\"$height\">$body</span>"
+    let value = "<span line_height=\"$height\">$markup</span>"
     provide { std.mem.Arena } {
-        Gtk.markup(w,std.ffi.CStr.from_str(value) ?? c"")
+        if heading || linked || b.kind == "code" || b.kind == "math" {
+            Gtk.markup(w,std.ffi.CStr.from_str(value) ?? c"")
+        } else {
+            Gtk.text_run(w,std.ffi.CStr.from_str(value) ?? c"")
+        }
     }
     w
 }
@@ -132,6 +145,7 @@ fn draw_article(s: App) -> Layout needs { Gtk } {
     let doc = s.doc
     let visual_width = width_for(s)
     let figures: u64 = 0
+    Gtk.text_plan(ui.page,ui.sheet,if docs[doc].blocks.len() > 80 { visual_width } else { 0 },s.size.to_i32())
     Gtk.clear(ui.sheet)
     Gtk.clear(ui.headings)
     let view = Layout {}
@@ -177,15 +191,43 @@ fn draw_article(s: App) -> Layout needs { Gtk } {
     view
 }
 
-fn draw_files(mut s: App) needs { Gtk, Library } {
-    Gtk.clear(s.ui.files)
-    for i in 0..3 {
-        name(s.ui.tabs[i],if i.to_u32()+DOCS == s.section { "chosen" } else { "choice" })
+// Wrapped labels reflow automatically. Keep them (and any selection) when
+// rewrapping a long article, unless width-dependent media needs a new render.
+fn resize_article(mut s: App) needs { Gtk } {
+    let width = width_for(s)
+    if s.drawing_width == width { return }
+    if Gtk.native_frame() == 0 || s.layout.blocks.len() <= 80 || s.waiting {
+        repaint(mut s)
+        return
     }
+    for b in s.docs[s.doc].blocks {
+        if !b.image.is_empty() || (b.kind == "code" && b.lang == "mermaid") {
+            repaint(mut s)
+            return
+        }
+    }
+    s.drawing_width = width
+    s.waiting = true
+    s.restore = true
+    Gtk.text_resize(width)
+    Gtk.later(REVEAL)
+}
+
+fn update_star(s: App) needs { Gtk, Library } {
     let star = is_star(shelf_key(s),s.docs[s.doc].path)
     if star { Gtk.set_icon(s.ui.mark,c"starred-symbolic",1) }
     else { Gtk.set_icon(s.ui.mark,c"non-starred-symbolic",1) }
     tooltip(s.ui.star,if star { "取消收藏  ·  Ctrl+D" } else { "加入收藏  ·  Ctrl+D" })
+}
+
+fn draw_files(mut s: App) needs { Gtk, Library } {
+    s.file_rows = []
+    Gtk.clear(s.ui.files)
+    for i in 0..3 {
+        name(s.ui.tabs[i],if i.to_u32()+DOCS == s.section { "chosen" } else { "choice" })
+    }
+    navigation_buttons(s)
+    update_star(s)
     let state = if !library_persistent() { "仅本次会话" } else if s.root.is_empty() { "内置示例" } else { "自动刷新" }
     set_text(s.ui.status,"只读    ·    $state")
     if s.section != DOCS {
@@ -196,6 +238,7 @@ fn draw_files(mut s: App) needs { Gtk, Library } {
     let ids = search_docs(s.root,s.docs,s.query)
     let title = if s.query.is_empty() { s.folder.clone() } else { "搜索结果" }
     set_text(s.ui.folder,"$title    ${ids.len()}")
+    let stars = starred_paths(shelf_key(s))
     let group = ""
     for i in ids {
         let path = s.docs[i].path
@@ -209,9 +252,10 @@ fn draw_files(mut s: App) needs { Gtk, Library } {
             pack(s.ui.files,cap)
         }
         let key = if i == s.doc { "current" } else { "file" }
-        let symbol = if is_star(shelf_key(s),path) { "starred-symbolic" } else { "text-x-generic-symbolic" }
+        let symbol = if stars.contains(path) { "starred-symbolic" } else { "text-x-generic-symbolic" }
         let btn = button(SHOW_DOC+i.to_u32(),key,symbol,ButtonText { caption: display_name(path), hint: path.clone() })
         pack(s.ui.files,btn)
+        if s.query.is_empty() { s.file_rows.push(btn) }
     }
     if ids.is_empty() { pack(s.ui.files,label("  没有匹配的文档","info")) }
     Gtk.show(s.ui.files)
@@ -267,7 +311,27 @@ fn theme(s: App) needs { Gtk } {
     else { Gtk.set_icon(s.ui.moon,c"weather-clear-night-symbolic",1) }
 }
 
+// At phone-sized widths a navigation pane temporarily replaces the article.
+fn read_page(mut s: App) needs { Gtk } {
+    if s.width>=620 || (!s.shelf && !s.outline) { return }
+    s.shelf = false
+    s.outline = false
+    resize_view(s)
+    Gtk.blur(s.ui.window,0)
+}
+
 fn resize_view(s: App) needs { Gtk } {
+    // Reduce the toolbar before it can force a minimum window width.
+    Gtk.visible(s.ui.brand,if s.width>=860 { 1 } else { 0 })
+    Gtk.visible(s.ui.title,if s.width>=685 { 1 } else { 0 })
+    Gtk.visible(s.ui.folder_button,if s.width>=610 { 1 } else { 0 })
+    Gtk.visible(s.ui.back,if s.width>=545 { 1 } else { 0 })
+    Gtk.visible(s.ui.forward,if s.width>=545 { 1 } else { 0 })
+    Gtk.visible(s.ui.find_button,if s.width>=490 { 1 } else { 0 })
+    let compact = s.width < 620 && (s.shelf || s.outline)
+    Gtk.visible(s.ui.center,if compact { 0 } else { 1 })
+    Gtk.expand_width(s.ui.sidebar,if compact { 1 } else { 0 })
+    Gtk.expand_width(s.ui.aside,if compact { 1 } else { 0 })
     Gtk.visible(s.ui.sidebar,if s.shelf { 1 } else { 0 })
     Gtk.visible(s.ui.aside,if s.outline { 1 } else { 0 })
     let available = s.width - (if s.shelf { 252 } else { 0 }) - (if s.outline { 205 } else { 0 })

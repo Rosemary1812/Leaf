@@ -9,7 +9,12 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#ifndef _WIN32
 #include <unistd.h>
+#else
+#define PATH_MAX 4097
+extern int leaf_state_path(char *,size_t);
+#endif
 
 typedef struct sqlite3 sqlite3;
 typedef struct sqlite3_stmt sqlite3_stmt;
@@ -29,6 +34,15 @@ enum { OPEN_RW = 2, OPEN_CREATE = 4, OPEN_NOFOLLOW = 0x01000000 };
 static sqlite3 *db;
 static int on_disk;
 
+#ifdef _WIN32
+#define state_path leaf_state_path
+#else
+int leaf_native_paths(void) { return 0; }
+uint64_t leaf_absolute(const char *s,size_t n,char *o,size_t c) { return 0; }
+uint64_t leaf_scan(const char *s,size_t n,int single) { return 0; }
+uint64_t leaf_key(uint64_t i,char *o,size_t c) { return 0; }
+uint64_t leaf_read(uint64_t i,char *o,size_t c) { return 0; }
+void leaf_release(void) {}
 static int safe_file(const struct stat *st) {
     return S_ISREG(st->st_mode) && st->st_uid == geteuid() &&
            st->st_nlink == 1 && !(st->st_mode & 0077);
@@ -78,6 +92,7 @@ done:
     return ok;
 }
 
+#endif
 void leaf_store_close(void) {
     if (db) sqlite3_close_v2(db);
     db = NULL;
@@ -125,5 +140,9 @@ uint64_t leaf_store_column(sqlite3_stmt *s, int i, unsigned char *buf, size_t ca
     return (uint64_t)n;
 }
 uint64_t leaf_store_cwd(char *buf, size_t cap) {
+#ifdef _WIN32
+    return 0;
+#else
     return getcwd(buf,cap) ? strlen(buf) : 0;
+#endif
 }

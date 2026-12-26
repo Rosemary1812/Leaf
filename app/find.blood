@@ -1,0 +1,71 @@
+namespace leaf
+
+fn mark_active(s: App, active: bool) needs { Gtk } {
+    if s.hit >= s.found.len() { return }
+    let block = s.layout.blocks[s.found[s.hit]]
+    if !active {
+        Gtk.class_remove(Gtk.context(block),c"match")
+        Gtk.mark(block,c"",c"",c"")
+        return
+    }
+    Gtk.class_add(Gtk.context(block),c"match")
+    let colors = palette(s)
+    let query = if s.within { s.find_text.clone() } else { s.query.clone() }
+    provide { std.mem.Arena } {
+        Gtk.mark(block,std.ffi.CStr.from_str(query) ?? c"",
+            std.ffi.CStr.from_str(colors.hit_text) ?? c"#ffffff",
+            std.ffi.CStr.from_str(colors.hit) ?? c"#303030")
+    }
+}
+
+fn clear_hits(s: App) needs { Gtk } {
+    mark_active(s,false)
+    for i in s.found { Gtk.class_remove(Gtk.context(s.layout.blocks[i]),c"found") }
+}
+
+fn reset_matches(mut s: App, term: str) needs { Gtk } {
+    clear_hits(s)
+    s.found = find_blocks(s.docs[s.doc],term)
+    s.hit = if s.within { valid_hit(s.find_hit,s.found.len()) } else { 0u64 }
+    refresh_hits(s)
+}
+
+fn begin_find(mut s: App) needs { Gtk } {
+    read_page(mut s)
+    if !s.within {
+        s.within = true
+        Gtk.visible(s.ui.find_bar,1)
+        reset_matches(mut s,s.find_text)
+        if !s.found.is_empty() {
+            // Inserting the find bar reduces the viewport height. In particular,
+            // the previous maximum scroll value is too small for the last hit.
+            s.pending = s.found[s.hit]
+            s.restore = false
+            s.waiting = true
+            Gtk.later(REVEAL)
+        }
+    }
+    Gtk.focus(s.ui.find_entry)
+    Gtk.select_all(s.ui.find_entry,0,-1)
+}
+
+fn end_find(mut s: App) needs { Gtk } {
+    s.find_hit = s.hit
+    s.within = false
+    Gtk.visible(s.ui.find_bar,0)
+    reset_matches(mut s,s.query)
+    if Gtk.cursor(s.ui.search)==0 { Gtk.blur(s.ui.window,0) }
+}
+
+fn local_find(mut s: App, enter: bool) needs { Gtk, Library } {
+    let term = std.text.lower(entry_value(s.ui.find_entry).trim())
+    if term != s.find_text {
+        s.find_text = term.clone()
+        s.find_hit = 0
+        reset_matches(mut s,term)
+        if !s.found.is_empty() {
+            let first = s.found[0]
+            reveal(mut s,first)
+        }
+    } else if enter { step_hit(mut s,NEXT) }
+}
