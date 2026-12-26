@@ -25,6 +25,12 @@ def mach_info(path):
     commands = run("otool", "-arch", "arm64", "-l", path)
     if "LC_SEGMENT_64" not in commands:
         raise ValueError(f"Not an arm64 Mach-O image: {path}")
+    # The linked SDK may be newer than the minimum deployment target.
+    version = re.search(
+        r"(?:\bplatform\s+(?:1|macosx?)\s+minos|\bLC_VERSION_MIN_MACOSX\s+cmdsize \d+\s+version)"
+        r"\s+(\d+\.\d+(?:\.\d+)?)\b", commands, re.IGNORECASE)
+    if not version:
+        raise ValueError(f"Missing macOS deployment target: {path}")
     imports, rpaths, library_id = [], [], None
     for cmd, name in re.findall(
             r"\bcmd (LC_\w+)\s+cmdsize \d+\s+(?:name|path) (.+?) \(offset \d+\)", commands):
@@ -34,7 +40,7 @@ def mach_info(path):
             rpaths.append(name)
         elif cmd.endswith("_DYLIB") and not name.startswith(SYSTEM):
             imports.append(name)
-    return imports, rpaths, library_id
+    return imports, rpaths, library_id, tuple(map(int, version[1].split(".")))
 
 
 def resolve(name, source, rpaths):
@@ -71,7 +77,7 @@ def copy_images(contents, modules):
                 raise ValueError(f"Conflicting libraries: {sources[target]} and {source}")
             return
         sources[target] = source
-        deps, rpaths, library_id = mach_info(source)
+        deps, rpaths, library_id, _ = mach_info(source)
         if main and not any("libgtk-3." in dep for dep in deps):
             raise ValueError("Missing GTK 3 load command in the reader")
         shutil.copyfile(source, target)
@@ -92,8 +98,11 @@ def copy_images(contents, modules):
     copy(EXE)
     for module in modules:
         copy(module)
+    # Even a dlopen-only module can require a newer OS than Blood itself.
+    minimum = (15, 0)
     for path in sources:
-        deps, rpaths, library_id = mach_info(path)
+        deps, rpaths, library_id, target = mach_info(path)
+        minimum = max(minimum, target)
         if rpaths or library_id not in (None, "@rpath/" + path.name):
             raise ValueError(f"Unexpected search path or install name in {path}")
         prefix = FRAMEWORKS if path.parent.name == "MacOS" else "@loader_path"
@@ -103,7 +112,9 @@ def copy_images(contents, modules):
                 raise ValueError(f"Unbundled dependency in {path}: {dep}")
         if path.parent == frameworks:
             run("codesign", "--force", "--sign", "-", "--timestamp=none", path)
-    return {p for p in sources.values() if p != EXE}
+    if len(minimum) == 3 and minimum[2] == 0:
+        minimum = minimum[:2]
+    return set(sources.values()) - {EXE}, ".".join(map(str, minimum))
 
 
 def gtk_modules(resources):
@@ -181,7 +192,7 @@ def notices(resources, paths):
     (dest / "Sources.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
-def metadata(contents, temp):
+def metadata(contents, temp, minimum):
     iconset = temp / "Bloodslide.iconset"
     iconset.mkdir()
     for size in (16, 32, 128, 256, 512):
@@ -202,7 +213,7 @@ def metadata(contents, temp):
         "CFBundleInfoDictionaryVersion": "6.0",
         "CFBundleShortVersionString": "0.1.0",
         "CFBundleVersion": "1",
-        "LSMinimumSystemVersion": "15.0",
+        "LSMinimumSystemVersion": minimum,
         "NSHighResolutionCapable": True,
         "NSPrincipalClass": "NSApplication",
         "CFBundleDocumentTypes": [{
@@ -237,14 +248,14 @@ def main():
         contents = app / "Contents"
         resources = contents / "Resources"
         resources.mkdir(parents=True)
-        metadata(contents, temp)
         kegs = set(gtk_data(resources))
-        paths = copy_images(contents, list(gtk_modules(resources)))
+        paths, minimum = copy_images(contents, list(gtk_modules(resources)))
+        metadata(contents, temp, minimum)
         notices(resources, paths | kegs)
         run("codesign", "--force", "--sign", "-", "--timestamp=none", app)
         run("codesign", "--verify", "--deep", "--strict", app)
         app.rename(APP)
-    print(f"Built {APP} with {len(paths)} private libraries and modules")
+    print(f"Built {APP} with {len(paths)} private libraries and modules (macOS {minimum}+)")
 
 
 if __name__ == "__main__":
