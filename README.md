@@ -26,6 +26,8 @@ Bloodslide 只读原文。搜索、公式排版和流程图绘制都在本机完
 
 Windows 实机截图，系统缩放 150% · [浅色](docs/screenshots/windows.png) · [深色](docs/screenshots/windows-dark.png)
 
+[同屏对照旧版与新版的缩放](docs/screenshots/windows-before-after.png) · [查看文档切换、目录跳转和深浅模式动图](docs/screenshots/windows-reading.gif)
+
 <details>
 <summary>查看旧版 Linux 界面和配色</summary>
 
