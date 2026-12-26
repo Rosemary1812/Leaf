@@ -8,7 +8,16 @@
 
 static GtkWidget *window;
 static NSWindow *native;
-static int stage, attempts;
+static int attempts;
+static enum {
+    DOCUMENT, ENTER_QUERY, FIRST_MATCH, SELECTED_QUERY,
+    SECOND_MATCH, PREVIOUS_MATCH, RETURN_TO_SECOND_MATCH, BOOKMARK,
+    ZOOM, TOGGLE_THEME, DARK, WHEEL_START,
+    WHEEL_FRACTION, WHEEL_STEP, RESET, AFTER_RESET,
+    CHOOSE_FOLDER, FOLDER_PANEL, CHOOSE_FILE, FILE_PANEL,
+    CHOOSE_FOLDER_AGAIN, FOLDER_PANEL_AGAIN, FULLSCREEN, LEAVE_FULLSCREEN,
+    QUIT,
+} stage;
 
 static void require(gboolean ok, const char *message) {
     if (!ok) {
@@ -113,7 +122,7 @@ static gboolean step(gpointer unused) {
         }
         GtkWidget *findbar = find(window, "findbar");
         switch (stage) {
-        case 0: {
+        case DOCUMENT: {
             if (!native.isVisible) return G_SOURCE_CONTINUE;
             capture("reading.png");
             require([native.title containsString:@"本地搜索.md"], "wrong file");
@@ -134,102 +143,127 @@ static gboolean step(gpointer unused) {
             press(@"f", 3, NSEventModifierFlagCommand);
             break;
         }
-        case 1: {
+        case ENTER_QUERY: {
             if (!findbar || !gtk_widget_get_mapped(findbar)) return G_SOURCE_CONTINUE;
             GtkWidget *entry = find(findbar, "findentry");
             require(GTK_IS_ENTRY(entry), "no search input");
             gtk_entry_set_text(GTK_ENTRY(entry), "索引");
             break;
         }
-        case 2: {
+        case FIRST_MATCH: {
             GtkWidget *label = find(findbar, "counter");
             if (!GTK_IS_LABEL(label) || !strstr(gtk_label_get_text(GTK_LABEL(label)), "1 / "))
                 return G_SOURCE_CONTINUE;
             capture("search.png");
+            GtkEditable *entry = GTK_EDITABLE(find(findbar, "findentry"));
+            gtk_editable_select_region(entry, 0, 0);
+            press(@"a", 0, NSEventModifierFlagCommand);
+            break;
+        }
+        case SELECTED_QUERY: {
+            int from, to;
+            GtkEditable *entry = GTK_EDITABLE(find(findbar, "findentry"));
+            if (!gtk_editable_get_selection_bounds(entry, &from, &to) || from != 0 || to != 2)
+                return G_SOURCE_CONTINUE;
             press(@"g", 5, NSEventModifierFlagCommand);
             break;
         }
-        case 3: {
+        case SECOND_MATCH:
+        case RETURN_TO_SECOND_MATCH: {
             GtkWidget *label = find(findbar, "counter");
             if (!GTK_IS_LABEL(label) || !strstr(gtk_label_get_text(GTK_LABEL(label)), "2 / "))
                 return G_SOURCE_CONTINUE;
-            press(@"\033", 53, 0);
+            if (stage == SECOND_MATCH) press(@"g", 5, NSEventModifierFlagCommand | NSEventModifierFlagShift);
+            else press(@"\033", 53, 0);
             break;
         }
-        case 4:
+        case PREVIOUS_MATCH: {
+            GtkWidget *label = find(findbar, "counter");
+            if (!GTK_IS_LABEL(label) || !strstr(gtk_label_get_text(GTK_LABEL(label)), "1 / "))
+                return G_SOURCE_CONTINUE;
+            fprintf(stderr, "PASS Command-A and forward/backward search using Command-G/Shift-Command-G\n");
+            press(@"g", 5, NSEventModifierFlagCommand);
+            break;
+        }
+        case BOOKMARK:
             if (gtk_widget_get_mapped(findbar)) return G_SOURCE_CONTINUE;
             press(@"d", 2, NSEventModifierFlagCommand);
             break;
-        case 5:
+        case ZOOM:
             press(@"=", 24, NSEventModifierFlagCommand);
             break;
-        case 6: {
+        case TOGGLE_THEME: {
             GtkWidget *button = find(window, "moon");
             require(GTK_IS_BUTTON(button), "no dark-mode switch");
             gtk_button_clicked(GTK_BUTTON(button));
             break;
         }
-        case 7:
+        case DARK:
             if (![NSApp.appearance.name isEqualToString:NSAppearanceNameDarkAqua])
                 return G_SOURCE_CONTINUE;
             capture("dark.png");
             press(@"k", 40, NSEventModifierFlagCommand);
             break;
-        case 8:
+        case WHEEL_START:
             if (gtk_window_get_focus(GTK_WINDOW(window)) != find(window, "search"))
                 return G_SOURCE_CONTINUE;
             require(heading_size() == 32, "Command-= should zoom in once");
             scroll(-12);
             break;
-        case 9:
+        case WHEEL_FRACTION:
             require(heading_size() == 32, "small trackpad movement zoomed too early");
             scroll(-28);
             break;
-        case 10:
+        case WHEEL_STEP:
             if (heading_size() != 33) return G_SOURCE_CONTINUE;
             scroll(-12);
             press(@"0", 29, NSEventModifierFlagCommand);
             break;
-        case 11:
+        case RESET:
             if (heading_size() != 31) return G_SOURCE_CONTINUE;
             scroll(-28);
             break;
-        case 12:
+        case AFTER_RESET:
             require(heading_size() == 31, "reset kept a partial zoom step");
             scroll(-12);
             break;
-        case 13:
+        case CHOOSE_FOLDER:
             if (heading_size() != 32) return G_SOURCE_CONTINUE;
             fprintf(stderr, "PASS smooth Command-scroll and Command-0 reset\n");
             press(@"o", 31, NSEventModifierFlagCommand | NSEventModifierFlagShift);
             break;
-        case 14:
-        case 16: {
+        case FOLDER_PANEL:
+        case FOLDER_PANEL_AGAIN:
+        case FILE_PANEL: {
             NSOpenPanel *panel = open_panel();
             if (!panel) return G_SOURCE_CONTINUE;
             fprintf(stderr, "Panel %s: files %d, folders %d\n", panel.prompt.UTF8String,
                     panel.canChooseFiles, panel.canChooseDirectories);
-            require(panel.canChooseFiles == (stage == 16) && panel.canChooseDirectories == (stage == 14),
+            require(panel.canChooseFiles == (stage == FILE_PANEL) && panel.canChooseDirectories == (stage != FILE_PANEL),
                     "file or directory picker in wrong mode");
             [panel cancel:nil];
             break;
         }
-        case 15:
+        case CHOOSE_FILE:
             if (native.attachedSheet || open_panel()) return G_SOURCE_CONTINUE;
             press(@"o", 31, NSEventModifierFlagCommand);
             break;
-        case 17:
+        case CHOOSE_FOLDER_AGAIN:
+            if (native.attachedSheet || open_panel()) return G_SOURCE_CONTINUE;
+            press(@"o", 31, NSEventModifierFlagCommand | NSEventModifierFlagShift);
+            break;
+        case FULLSCREEN:
             if (native.attachedSheet || open_panel()) return G_SOURCE_CONTINUE;
             fprintf(stderr, "PASS native folder and file panels, Shift-Command-O/Command-O\n");
             require(gtk_widget_get_mapped(find(window, "shelf")), "no original sidebar");
             [native toggleFullScreen:nil];
             break;
-        case 18:
+        case LEAVE_FULLSCREEN:
             if (!(native.styleMask & NSWindowStyleMaskFullScreen) ||
                 gtk_widget_get_mapped(find(window, "shelf")) || attempts < 5) return G_SOURCE_CONTINUE;
             press(@"f", 3, NSEventModifierFlagCommand | NSEventModifierFlagControl);
             break;
-        case 19:
+        case QUIT:
             if ((native.styleMask & NSWindowStyleMaskFullScreen) ||
                 !gtk_widget_get_mapped(find(window, "shelf")) || attempts < 5) return G_SOURCE_CONTINUE;
             fprintf(stderr, "PASS native fullscreen, Control-Command-F and sidebar restoration\n");

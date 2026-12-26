@@ -44,11 +44,26 @@ func hasRow(_ db: URL, _ sql: String) -> Bool {
         try await wait("read changes after atomic replacement") {
             hasRow(db, "SELECT 1 FROM pages WHERE body LIKE '%updatedtoken%'")
         }
+        // Finder should target the existing window on the second Open With.
+        let second = root.appendingPathComponent("下一篇 🍃.md")
+        let next = "# 下一篇\n\nsecondtoken"
+        try next.write(to: second, atomically: true, encoding: .utf8)
+        config.createsNewApplicationInstance = false
+        let reopened = try await NSWorkspace.shared.open([second], withApplicationAt: bundle, configuration: config)
+        guard reopened.processIdentifier == app.processIdentifier else {
+            throw NSError(domain: "Bloodslide", code: 2,
+                          userInfo: [NSLocalizedDescriptionKey: "Open With started an unexpected process"])
+        }
+        try await wait("Open With delivered another document to the running app") {
+            hasRow(db, "SELECT 1 FROM pages WHERE body LIKE '%secondtoken%'")
+        }
         app.terminate()
         try await wait("normal application termination") { app.isTerminated }
         precondition(hasRow(db, "SELECT 1 FROM history WHERE path='中文 笔记.markdown' AND seen>0"))
+        precondition(hasRow(db, "SELECT 1 FROM history WHERE path='下一篇 🍃.md' AND seen>0"))
         let content = try String(contentsOf: doc, encoding: .utf8)
-        precondition(content == changed)
-        print("PASS saved reading history and preserved the original")
+        let other = try String(contentsOf: second, encoding: .utf8)
+        precondition(content == changed && other == next)
+        print("PASS saved both reading histories and preserved both originals")
     }
 }
