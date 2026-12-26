@@ -19,6 +19,7 @@ void leaf_mac_environment(void) {
             @"GSETTINGS_SCHEMA_DIR": [r stringByAppendingPathComponent:@"share/glib-2.0/schemas"],
             @"GDK_PIXBUF_MODULE_FILE": [r stringByAppendingPathComponent:@"loaders.cache"],
             @"GTK_IM_MODULE_FILE": [r stringByAppendingPathComponent:@"immodules.cache"],
+            @"LIBTHAI_DICTDIR": [r stringByAppendingPathComponent:@"share/libthai"],
         };
         for (NSString *key in paths)
             setenv(key.UTF8String, [paths[key] fileSystemRepresentation], 1);

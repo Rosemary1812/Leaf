@@ -164,6 +164,13 @@ def gtk_data(resources):
             raise ValueError(f"Missing icon theme: {src}")
         shutil.copytree(src, dest, ignore=shutil.ignore_patterns("icon-theme.cache"))
         yield keg
+    # Pango's optional Thai line breaker otherwise looks inside the build Mac's Cellar.
+    thai = (BREW / "opt/libthai").resolve()
+    dictionary = thai / "share/libthai/thbrk.tri"
+    if dictionary.is_file():
+        (share / "libthai").mkdir()
+        shutil.copyfile(dictionary, share / "libthai/thbrk.tri")
+        yield thai
 
 
 def notices(resources, paths):
@@ -175,6 +182,11 @@ def notices(resources, paths):
             shutil.copyfile(item, dest / item.name)
     packages = {p.relative_to(BREW / "Cellar").parts[:2] for p in paths}
     lines = ["Blood 0.0.22   https://github.com/anomalyco/blood/tree/v0.0.22", "",
+             "Portions of this software are copyright © 2026 The FreeType Project "
+             "(https://freetype.org). All rights reserved. See freetype/FTL.TXT.",
+             "This software is based in part on the work of the Independent JPEG Group. "
+             "See jpeg-turbo/IJG.txt.",
+             "GLib uses LGPL-2.1-or-later. The LGPL 2.1 text is in cairo/COPYING-LGPL-2.1.", "",
              "Dynamic libraries, modules and data from Homebrew", ""]
     for name, version in sorted(packages):
         keg = BREW / "Cellar" / name / version
@@ -184,6 +196,10 @@ def notices(resources, paths):
             if path.is_file() and path.name.upper().startswith(
                     ("LICENSE", "LICENCE", "NOTICE", "COPYING", "COPYRIGHT", "AUTHORS")):
                 shutil.copyfile(path, target / path.name)
+        # Homebrew's license indexes refer to files it may not install.
+        extra = {"freetype": "FTL.TXT", "jpeg-turbo": "IJG.txt"}.get(name)
+        if extra and not (target / extra).exists():
+            shutil.copyfile(ROOT / "macos/licenses" / extra, target / extra)
         # The installed formula records the source URL, hash, license and patches.
         formula = keg / ".brew" / (name + ".rb")
         if formula.is_file():

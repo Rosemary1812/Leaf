@@ -36,6 +36,11 @@ with tempfile.TemporaryDirectory(dir="/private/tmp") as temp:
     assert "PASS Quartz window" in log
     for lib in ("libgtk-3", "im-quartz.so", "libpixbufloader_svg.dylib"):
         assert f"/Contents/Frameworks/{lib}" in log, f"Missing bundled {lib}"
+    resources = app / "Contents/Resources"
+    if "/Contents/Frameworks/libthai" in log:
+        assert (resources / "share/libthai/thbrk.tri").stat().st_size > 0
+    for notice in ("freetype/FTL.TXT", "jpeg-turbo/IJG.txt", "cairo/COPYING-LGPL-2.1"):
+        assert (resources / "Licenses" / notice).stat().st_size > 0, notice
     assert "/opt/homebrew/" not in log, [line for line in log.splitlines() if "/opt/homebrew/" in line]
     assert "CRITICAL" not in log and "Failed to load module" not in log
     with sqlite3.connect((state / "leaf/library.sqlite3").as_uri() + "?mode=ro", uri=True) as conn:
