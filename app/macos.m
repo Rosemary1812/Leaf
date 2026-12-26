@@ -75,7 +75,7 @@ void leaf_mac_start(void) {
 
         NSMenu *file = submenu(bar, @"文件");
         action(file, @"打开 Markdown…", @"o", 2, 0);
-        action(file, @"打开文件夹…", @"o", 3, NSEventModifierFlagShift);
+        action(file, @"打开文件夹…", @"O", 3, 0);
         action(file, @"重新加载", @"r", 41, 0);
         [file addItem:NSMenuItem.separatorItem];
         action(file, @"关闭窗口", @"w", 1, 0);
@@ -83,7 +83,7 @@ void leaf_mac_start(void) {
         NSMenu *read = submenu(bar, @"阅读");
         action(read, @"查找本文", @"f", 35, 0);
         action(read, @"查找下一处", @"g", 13, 0);
-        action(read, @"查找上一处", @"g", 14, NSEventModifierFlagShift);
+        action(read, @"查找上一处", @"G", 14, 0);
         action(read, @"搜索文集", @"k", 0x10000 + 'k', 0);
         [read addItem:NSMenuItem.separatorItem];
         action(read, @"后退", @"[", 31, 0);

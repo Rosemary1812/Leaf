@@ -90,7 +90,11 @@ static double heading_size(void) {
 
 static gboolean step(gpointer unused) {
     @autoreleasepool {
-        require(++attempts < 50, "timeout waiting for UI state");
+        if (++attempts == 50 && window)
+            fprintf(stderr, "State: key %d, sheet %d, fullscreen %d, shelf %d, heading %.2f\n",
+                    native.isKeyWindow, native.attachedSheet != nil, !!(native.styleMask & NSWindowStyleMaskFullScreen),
+                    gtk_widget_get_mapped(find(window, "shelf")), heading_size());
+        require(attempts < 50, "timeout waiting for UI state");
         if (!window) {
             GList *windows = gtk_window_list_toplevels();
             for (GList *i = windows; i; i = i->next)
@@ -100,6 +104,11 @@ static gboolean step(gpointer unused) {
             if (!window) return G_SOURCE_CONTINUE;
             native = gdk_quartz_window_get_nswindow(gtk_widget_get_window(window));
             require(native != nil, "no Quartz window");
+            [NSNotificationCenter.defaultCenter addObserverForName:NSMenuDidSendActionNotification
+                  object:nil queue:nil usingBlock:^(NSNotification *note) {
+                NSMenuItem *item = note.userInfo[@"MenuItem"];
+                if (item) fprintf(stderr, "Menu action: %s (%ld)\n", item.title.UTF8String, (long)item.tag);
+            }];
             return G_SOURCE_CONTINUE;
         }
         GtkWidget *findbar = find(window, "findbar");
@@ -169,49 +178,49 @@ static gboolean step(gpointer unused) {
         case 8:
             if (gtk_window_get_focus(GTK_WINDOW(window)) != find(window, "search"))
                 return G_SOURCE_CONTINUE;
-            press(@"o", 31, NSEventModifierFlagCommand);
-            break;
-        case 9:
-        case 11: {
-            NSOpenPanel *panel = open_panel();
-            if (!panel) return G_SOURCE_CONTINUE;
-            fprintf(stderr, "Panel %s: files %d, folders %d\n", panel.prompt.UTF8String,
-                    panel.canChooseFiles, panel.canChooseDirectories);
-            require(panel.canChooseFiles == (stage == 9) && panel.canChooseDirectories == (stage == 11),
-                    "file or directory picker in wrong mode");
-            [panel cancel:nil];
-            break;
-        }
-        case 10:
-            if (native.attachedSheet || open_panel()) return G_SOURCE_CONTINUE;
-            press(@"o", 31, NSEventModifierFlagCommand | NSEventModifierFlagShift);
-            break;
-        case 12:
-            if (native.attachedSheet || open_panel()) return G_SOURCE_CONTINUE;
-            fprintf(stderr, "PASS native file and folder panels, Command-O/Shift-O\n");
             require(heading_size() == 32, "Command-= should zoom in once");
             scroll(-12);
             break;
-        case 13:
+        case 9:
             require(heading_size() == 32, "small trackpad movement zoomed too early");
             scroll(-28);
             break;
-        case 14:
+        case 10:
             if (heading_size() != 33) return G_SOURCE_CONTINUE;
             scroll(-12);
             press(@"0", 29, NSEventModifierFlagCommand);
             break;
-        case 15:
+        case 11:
             if (heading_size() != 31) return G_SOURCE_CONTINUE;
             scroll(-28);
             break;
-        case 16:
+        case 12:
             require(heading_size() == 31, "reset kept a partial zoom step");
             scroll(-12);
             break;
-        case 17:
+        case 13:
             if (heading_size() != 32) return G_SOURCE_CONTINUE;
             fprintf(stderr, "PASS smooth Command-scroll and Command-0 reset\n");
+            press(@"o", 31, NSEventModifierFlagCommand | NSEventModifierFlagShift);
+            break;
+        case 14:
+        case 16: {
+            NSOpenPanel *panel = open_panel();
+            if (!panel) return G_SOURCE_CONTINUE;
+            fprintf(stderr, "Panel %s: files %d, folders %d\n", panel.prompt.UTF8String,
+                    panel.canChooseFiles, panel.canChooseDirectories);
+            require(panel.canChooseFiles == (stage == 16) && panel.canChooseDirectories == (stage == 14),
+                    "file or directory picker in wrong mode");
+            [panel cancel:nil];
+            break;
+        }
+        case 15:
+            if (native.attachedSheet || open_panel()) return G_SOURCE_CONTINUE;
+            press(@"o", 31, NSEventModifierFlagCommand);
+            break;
+        case 17:
+            if (native.attachedSheet || open_panel()) return G_SOURCE_CONTINUE;
+            fprintf(stderr, "PASS native folder and file panels, Shift-Command-O/Command-O\n");
             require(gtk_widget_get_mapped(find(window, "shelf")), "no original sidebar");
             [native toggleFullScreen:nil];
             break;
