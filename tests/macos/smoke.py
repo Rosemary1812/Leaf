@@ -31,6 +31,7 @@ with tempfile.TemporaryDirectory(dir="/private/tmp") as temp:
         raise
     log = result.stderr.decode(errors="replace")
     print("\n".join(line for line in log.splitlines() if not line.startswith("dyld[")))
+    print("\n".join(line for line in log.splitlines() if "im-quartz" in line or "pixbufloader_svg" in line))
     result.check_returncode()
     assert "PASS Quartz window" in log
     for lib in ("libgtk-3", "im-quartz.so", "libpixbufloader_svg.dylib"):

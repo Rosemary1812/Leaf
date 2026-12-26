@@ -49,6 +49,8 @@ static void capture(const char *file) {
 }
 
 static void press(NSString *characters, unsigned short code, NSEventModifierFlags modifiers) {
+    // AppKit's charactersIgnoringModifiers still applies Shift to letter keys.
+    if (modifiers & NSEventModifierFlagShift) characters = characters.uppercaseString;
     for (NSEventType type = NSEventTypeKeyDown; type <= NSEventTypeKeyUp; ++type) {
         NSEvent *event = [NSEvent keyEventWithType:type location:NSZeroPoint
                 modifierFlags:modifiers timestamp:NSProcessInfo.processInfo.systemUptime
@@ -56,6 +58,12 @@ static void press(NSString *characters, unsigned short code, NSEventModifierFlag
                 charactersIgnoringModifiers:characters isARepeat:NO keyCode:code];
         [NSApp postEvent:event atStart:NO];
     }
+}
+
+static NSOpenPanel *open_panel(void) {
+    for (NSWindow *win in NSApp.windows)
+        if (win.isVisible && [win isKindOfClass:NSOpenPanel.class]) return (NSOpenPanel *)win;
+    return nil;
 }
 
 static void scroll(double points) {
@@ -165,21 +173,21 @@ static gboolean step(gpointer unused) {
             break;
         case 9:
         case 11: {
-            NSOpenPanel *panel = nil;
-            for (NSWindow *win in NSApp.windows)
-                if (win.isVisible && [win isKindOfClass:NSOpenPanel.class]) panel = (NSOpenPanel *)win;
+            NSOpenPanel *panel = open_panel();
             if (!panel) return G_SOURCE_CONTINUE;
+            fprintf(stderr, "Panel %s: files %d, folders %d\n", panel.prompt.UTF8String,
+                    panel.canChooseFiles, panel.canChooseDirectories);
             require(panel.canChooseFiles == (stage == 9) && panel.canChooseDirectories == (stage == 11),
                     "file or directory picker in wrong mode");
             [panel cancel:nil];
             break;
         }
         case 10:
-            if (native.attachedSheet) return G_SOURCE_CONTINUE;
+            if (native.attachedSheet || open_panel()) return G_SOURCE_CONTINUE;
             press(@"o", 31, NSEventModifierFlagCommand | NSEventModifierFlagShift);
             break;
         case 12:
-            if (native.attachedSheet) return G_SOURCE_CONTINUE;
+            if (native.attachedSheet || open_panel()) return G_SOURCE_CONTINUE;
             fprintf(stderr, "PASS native file and folder panels, Command-O/Shift-O\n");
             require(heading_size() == 32, "Command-= should zoom in once");
             scroll(-12);
