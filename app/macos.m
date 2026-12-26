@@ -113,7 +113,7 @@ int leaf_mac_key(void *event) {
         // GTK consumes keyDown before NSApp sees it. Forward only Command
         // equivalents, once, and leave all unmatched events with the widget.
         NSEvent *native = gdk_quartz_event_get_nsevent(event);
-        return native && [NSApp.mainMenu performKeyEquivalent:native];
+        return native.type == NSEventTypeKeyDown && [NSApp.mainMenu performKeyEquivalent:native];
     }
 }
 

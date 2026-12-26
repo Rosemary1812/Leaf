@@ -146,6 +146,8 @@ static int wheel_steps;
 static unsigned wheel_timer;
 static void push(uint32_t id) {
     if (id == 1) closed = 1;
+    // A reset must cancel pending trackpad deltas, including menu and button resets.
+    if (id==28 || id==0x10000u+'0') { wheel_steps=0; wheel_fraction=0; }
     // GTK emits many scroll and resize signals before the reader can redraw.
     if ((id==15 || id==16 || id==18) && tail!=head && queue[(tail-1)%128]==id) return;
     if (tail-head < 128) queue[(tail++) % 128] = id;
@@ -189,7 +191,6 @@ static int key_cb(Widget w,void *ev,void *ctx) {
     if (key==0xffab) key='+';
     if (key==0xffad) key='-';
     if (key==0xffb0) key='0';
-    if (key=='0') { wheel_steps=0; wheel_fraction=0; }
     if (key=='o' || key=='O') key=(mods&1)?'O':'o';
     // Keep text editing shortcuts inside the focused search box.
     if (key>=0xff50 && key<=0xff57) {
@@ -257,6 +258,10 @@ static int zoom_cb(Widget w,void *ev,void *unused) {
 #endif
     if (gdk_event_get_scroll_direction(ev,&dir) && (dir==0 || dir==1)) y=dir==0?-1:1;
     else if (!gdk_event_get_scroll_deltas(ev,&x,&y)) return 0;
+#ifdef __APPLE__
+    // Quartz smooth deltas are in points. Accumulate a short gesture per step.
+    else y /= 40.0;
+#endif
     wheel(-y*UNITS_PER_NOTCH);
     return 1;
 }
