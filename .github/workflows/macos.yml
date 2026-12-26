@@ -12,6 +12,8 @@ jobs:
   apple-silicon:
     runs-on: macos-15
     timeout-minutes: 25
+    outputs:
+      bundle: ${{ steps.bundle.outputs.artifact-id }}
     env:
       HOMEBREW_NO_AUTO_UPDATE: 1
       HOMEBREW_NO_INSTALL_CLEANUP: 1
@@ -62,6 +64,14 @@ jobs:
           ditto -x -k dist/Bloodslide-macos-arm64.zip "$dest"
           codesign --verify --deep --strict --verbose=2 "$dest/Bloodslide.app"
           "$dest/Bloodslide.app/Contents/MacOS/Bloodslide" --help
+      - name: Upload the signed test build
+        id: bundle
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: Bloodslide-macos-arm64
+          path: dist/Bloodslide-macos-arm64.zip
+          compression-level: 0
+          if-no-files-found: error
       - name: Test the real Quartz window
         run: |
           clang -dynamiclib -fobjc-arc -framework AppKit -undefined dynamic_lookup \
@@ -75,17 +85,14 @@ jobs:
           name: macOS-window
           path: dist/window/*.png
           if-no-files-found: ignore
-      - name: Upload the signed test build
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with:
-          name: Bloodslide-macos-arm64
-          path: dist/Bloodslide-macos-arm64.zip
-          compression-level: 0
-          if-no-files-found: error
-
   clean-launch:
     needs: apple-silicon
-    runs-on: macos-15
+    if: ${{ !cancelled() && needs.apple-silicon.outputs.bundle != '' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-26]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6

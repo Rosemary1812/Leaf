@@ -3,6 +3,7 @@
 #import <AppKit/AppKit.h>
 #include <gtk/gtk.h>
 #include <gdk/gdkquartz.h>
+#include <gdk/quartz/gdkquartz-cocoa-access.h>
 #include <unistd.h>
 
 static GtkWidget *window;

@@ -51,6 +51,9 @@ extern int gtk_css_provider_load_from_data(Widget,const char*,intptr_t,void*);
 extern double g_ascii_strtod(const char*,char**);
 static int dpi=96;
 static int boot_width=1280;
+#ifdef __APPLE__
+static int restore_zoom;
+#endif
 int leaf_init(void) {
 #ifdef _WIN32
     SetProcessDPIAware();
@@ -396,8 +399,13 @@ void leaf_frame(Widget window,int dark) {
     // Older Windows builds can ignore the optional immersive dark caption.
     DwmSetWindowAttribute(hwnd,20,&mode,sizeof(mode));
 #elif defined(__APPLE__)
-    (void)window;
     leaf_mac_appearance(dark);
+    // Quartz only applies zoom to a mapped window. This is the first call
+    // after the reader has shown it. Later calls only update the appearance.
+    if (restore_zoom) {
+        restore_zoom=0;
+        gtk_window_maximize(window);
+    }
 #else
     (void)window; (void)dark;
 #endif
@@ -438,8 +446,9 @@ int leaf_restore(Widget w,int x,int y,int maxim) {
 #elif defined(__APPLE__)
     leaf_mac_size(&x,&y);
     gtk_window_set_default_size(w,x,y);
-    boot_width=x;
-    if (maxim) gtk_window_maximize(w);
+    normal_width=boot_width=x;
+    normal_height=y;
+    restore_zoom=maxim;
 #endif
     return boot_width;
 }
