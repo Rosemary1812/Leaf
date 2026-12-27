@@ -19,6 +19,8 @@ pub struct EntryStamp {
 pub struct Snapshot {
     pub single: Option<std.sys.Stat> = .None
     pub contents: Vec<EntryStamp> = []
+    // The input budget also includes skipped blank, binary and invalid UTF-8 files.
+    pub bytes: u64 = 0
 }
 
 priv struct Collection {
@@ -225,7 +227,7 @@ pub fn collect_snapshot(arg: str, scope: Option<bool>, required: str, mut snapsh
     collect_selection(arg,scope is .Some(true),mut docs)?
     if docs.files.is_empty() { fail invalid() }
     if std.os.windows() { docs.files.sort_by(|a,b| std.text.cmp(a.path,b.path)) }
-    snapshot = Snapshot { single: docs.single, contents: move docs.stamps }
+    snapshot = Snapshot { single: docs.single, contents: move docs.stamps, bytes: docs.bytes }
     docs.files
 }
 

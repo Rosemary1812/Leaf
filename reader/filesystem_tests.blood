@@ -109,3 +109,24 @@ test "a real scan accepts each exact budget and rejects the next entry atomicall
         }
     }
 }
+
+test "A selection snapshot counts all bytes charged to the input budget" {
+    provide { std.sys.Host, std.os.Libc } {
+        let root = fixture_dir()?
+        defer { std.os.remove_all(root) ?? () }
+        let source = "# 内容\r\n"
+        fixture_file("$root/read.md",source)?
+        fixture_file("$root/blank.md"," \r\n")?
+        fixture_file("$root/binary.md",[97u8,0,98])?
+        fixture_file("$root/broken.md",[255u8])?
+        fixture_file("$root/photo.png","not Markdown")?
+        fixture_file("$root/.private.md","not in scope")?
+        let snapshot = Snapshot {}
+        assert snapshot.bytes==0
+        let files = collect_snapshot(root,.Some(false),"",mut snapshot)?
+        assert files.len()==1 && files[0].source==source
+        assert snapshot.bytes==source.len()+7
+        let file = collect_snapshot("$root/read.md",.Some(true),"",mut snapshot)?
+        assert file.len()==1 && snapshot.bytes==source.len()
+    }
+}
