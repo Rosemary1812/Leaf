@@ -128,10 +128,7 @@ fn perform(mut s: App, mut win: ui.Window, move msg: Msg)
             let y = s.page.offset() + ui.engine.units(delta)
             scroll(mut s, y)
         }
-        .Scrollbar(ev) => {
-            let y = (ev.ratio_y().to_f64() * extent(s).to_f64()).to_i64()
-            scroll(mut s, y)
-        }
+        .Scrollbar(ev) => drag_scrollbar(mut s,ev)
         .ArticleDrag(i, ev) => {
             if article_drag(mut s.article, i, ev) {
                 let target = s.article.focus.block

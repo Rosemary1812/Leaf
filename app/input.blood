@@ -230,7 +230,12 @@ fn route(mut s: App, mut win: ui.Window, mut scene: ui.Scene<Msg>, ev: ui.engine
     if ev.kind == ui.engine.EV_KEY {
         let key = ui.engine.mac_key(ev.a)
         let searching = scene.focused() == search_id()
-        if key is .Enter && searching && s.query.trim().is_empty() { return }
+        if key is .Enter && searching {
+            if s.query.trim().is_empty() { return }
+            // Clicking the collection field without editing sends no Input.
+            // Use its results even when the article search bar is still open.
+            end_find(mut s,mut win)
+        }
         let editing = searching || scene.focused() == find_id()
         if shortcut(key,ui.engine.mac_mods(ev.mods),editing) is .Some(msg) {
             send(mut s, mut win, mut scene, move msg)

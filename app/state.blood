@@ -99,6 +99,7 @@ struct App {
     notice: str = ""
     article: Article = Article {}
     page: ui.VList
+    thumb_origin: Option<i64> = .None
     tops: Vec<i64> = []
     headings: Vec<u64> = []
     active: u64 = 0

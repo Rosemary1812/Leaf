@@ -177,8 +177,7 @@ fn article_view(mut v: ui.View<Msg>, s: App, p: Palette, g: Geometry) {
             }
             if extent(s) > 0 {
                 v.space()
-                let size = std.num.max(24.0,g.body*g.body/(g.body+ui.engine.points(extent(s))))
-                let y = (g.body-size)*s.pct.to_f32()/10000.0
+                let (y,size) = reader_thumb(g.body,extent(s),offset)
                 v.col("rail",ui.Box { w: .Fixed(12.0), h: .Fill }) { mut v =>
                     let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(4.0,y,4.0,size), radius: 2.0, fill: p.selected })
                 }

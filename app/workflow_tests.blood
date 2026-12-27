@@ -453,3 +453,84 @@ test "Batched input in the search field keeps every character" {
         assert w.app.found==[1u64] && w.app.query=="specimen"
     }
 }
+
+test "Reader thumb keeps the grabbed point while dragging and releases without a jump" {
+    provide { std.sys.Host, std.os.Libc, ui.WindowHost, ui.desktop.Host.Memory, Sqlite, Files } {
+        let root = visible_fixture()?
+        defer { std.os.remove_all(root) ?? () }
+        let path = "$root/手记.md"
+        std.sys.Fs.write(path,std.bytes.of_str(workflow_article()))?
+        let store = init_store(":memory:")
+        defer close_library(store)
+        let w = workflow(store,path)
+        let id = panes_id().child("center").child("body").child("rail")
+        let rail = w.scene.rect_of(id) ?? ui.Rect.zero()
+        let span = extent(w.app)
+        assert rail.h>300.0 && span>ui.engine.units(rail.h)
+        let h = std.num.max(24.0,rail.h*rail.h/(rail.h+ui.engine.points(span)))
+        let x = ((rail.x+rail.w*0.5)*16.0).to_i32()
+        let top = (rail.y*16.0).to_i32()
+        let y = top+(h*8.0).to_i32()
+        w.event(ui.engine.EV_MOVE,x,y)
+        w.event(ui.engine.EV_DOWN,x,y)
+        assert w.app.page.offset()==0
+        w.event(ui.engine.EV_UP,x,y)
+        assert w.app.page.offset()==0 && w.app.pct==0
+        // Grab off-centre. Half of the available travel means half a book.
+        let from = top+(h*3.0).to_i32()
+        let mid = from+((rail.h-h)*8.0).to_i32()
+        w.event(ui.engine.EV_DOWN,x,from)
+        w.event(ui.engine.EV_MOVE,x,mid)
+        assert w.app.pct>=4997 && w.app.pct<=5003
+        let held = w.app.page.offset()
+        w.event(ui.engine.EV_UP,x,mid)
+        assert w.app.page.offset()==held
+        w.event(ui.engine.EV_DOWN,x,mid)
+        w.event(ui.engine.EV_UP,x,mid)
+        assert w.app.page.offset()==held
+        w.event(ui.engine.EV_DOWN,x,mid)
+        w.event(ui.engine.EV_MOVE,x,mid+160)
+        assert w.app.page.offset()>held
+        w.event(ui.engine.EV_UP,x,mid)
+        assert w.app.page.offset()==held
+        let bottom = ((rail.y+rail.h)*16.0).to_i32()
+        w.event(ui.engine.EV_DOWN,x,mid)
+        w.event(ui.engine.EV_UP,x,bottom+128)
+        assert w.app.page.offset()==span && w.app.pct==10000
+        // A click in the empty track still seeks.
+        w.event(ui.engine.EV_DOWN,x,top+1)
+        w.event(ui.engine.EV_UP,x,top+1)
+        assert w.app.page.offset()==0
+    }
+}
+
+test "Enter follows the focused collection field without editing its query" {
+    provide { std.sys.Host, std.os.Libc, ui.WindowHost, ui.desktop.Host.Memory, Sqlite, Files } {
+        let root = visible_fixture()?
+        defer { std.os.remove_all(root) ?? () }
+        let path = "$root/手记.md"
+        std.sys.Fs.write(path,std.bytes.of_str(workflow_article()))?
+        let store = init_store(":memory:")
+        defer close_library(store)
+        let w = workflow(store,path)
+        w.key(107)
+        w.type_text("山路")
+        let docs = w.app.found.clone()
+        assert docs.len()==72
+        w.key(102)
+        w.type_text("凤尾蕨")
+        let local = w.app.found.clone()
+        assert local.len()==2
+        w.click(search_id())
+        assert w.scene.focused()==search_id()
+        w.key(13,0)
+        assert !w.app.within && w.app.query=="山路" && w.app.found==docs
+        assert w.app.hit==1 && w.app.pinned==.Some(docs[1])
+        w.key(13,2)
+        assert w.app.hit==0 && w.app.pinned==.Some(docs[0])
+        w.key(102)
+        assert w.app.within && w.app.find_text=="凤尾蕨" && w.app.found==local
+        w.key(13,0)
+        assert w.app.hit==1 && w.app.pinned==.Some(local[1])
+    }
+}
