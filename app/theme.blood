@@ -36,14 +36,14 @@ fn stylesheet(p: Palette, size: u64) -> str {
     """
     #leaf, #bar, #surface, #canvas, #sheet, #page, #aside { background-color: ${p.paper}; color: ${p.fg}; }
     #leaf *, #panel * {
-        font-family: -apple-system, "SF Pro Text", Inter, "PingFang SC", "Microsoft YaHei UI", "Noto Sans CJK SC", sans-serif;
+        font-family: "Segoe UI", "Microsoft YaHei UI", "PingFang SC", Inter, "Noto Sans CJK SC", sans-serif;
         font-size: 14px; color: inherit; text-shadow: none; -gtk-icon-shadow: none;
         outline-color: ${p.emphasis}; -gtk-icon-style: symbolic;
     }
     #leaf decoration { box-shadow: none; border-radius: 12px; background-color: ${p.toolbar}; border: 1px solid ${p.rule}; }
     #bar {
         background-image: none; background-color: ${p.toolbar}; border: none;
-        border-bottom: 1px solid ${p.rule}; box-shadow: none; padding: 0 13px; min-height: 56px;
+        border-bottom: 1px solid ${p.rule}; box-shadow: none; padding: 0 13px; min-height: 49px;
     }
     #leaf button, #leaf entry {
         background-image: none; background-color: transparent; box-shadow: none;
@@ -57,12 +57,19 @@ fn stylesheet(p: Palette, size: u64) -> str {
     #leaf #brand { font-size: 20px; font-weight: 700; letter-spacing: -0.55px; color: ${p.ink}; padding: 0 9px 0 7px; }
     #leaf #title { font-weight: 600; color: ${p.ink}; font-size: 14px; }
     #leaf #tool label { font-weight: 500; font-size: 13px; }
-    #bar #appearance, #bar #tool, #bar #moon { margin: 10px 0; color: ${p.emphasis}; padding: 6px 9px; min-width: 16px; }
+    #bar #appearance, #bar #tool, #bar #moon { margin: 7px 0; color: ${p.emphasis}; padding: 6px 8px; min-width: 18px; }
     #leaf #shelf { background-color: ${p.side}; border-right: 1px solid ${p.rule}; padding: 16px 14px 16px; }
     #leaf #search { background-color: ${p.paper}; border: 1px solid ${p.rule}; padding: 5px 10px; min-height: 23px; color: ${p.fg}; font-size: 13px; }
     #leaf #search image { color: ${p.detail}; }
     #leaf #search:focus { border: 1px solid ${p.emphasis}; box-shadow: inset 0 0 0 1px ${p.emphasis}; }
-    #leaf #hint { padding: 0 0 0 35px; font-size: 13px; color: ${p.detail}; }
+    #leaf #findbar { background-color: ${p.toolbar}; padding: 7px 14px; border-bottom: 1px solid ${p.rule}; }
+    #leaf #findentry { padding: 4px 9px; background: ${p.paper}; color: ${p.fg}; border: 1px solid ${p.rule}; min-height: 23px; }
+    #leaf #findentry:focus { border-color: ${p.emphasis}; box-shadow: none; }
+    #leaf #findbar #counter { padding: 0 6px; }
+    #leaf #search image, #leaf #findentry image { -gtk-icon-transform: scale(1.12); }
+    #leaf #search, #leaf #findentry { caret-color: ${p.ink}; }
+    #leaf #bar button:disabled { color: ${p.detail}; opacity: .40; }
+    #leaf #bar button:focus { box-shadow: none; outline: 1px solid ${p.detail}; outline-offset: -2px; }
     #leaf #summary, #leaf #folder, #leaf #counter, #leaf #private, #leaf #info, #leaf #reading {
         font-size: 12px; color: ${p.detail};
     }
@@ -72,29 +79,35 @@ fn stylesheet(p: Palette, size: u64) -> str {
     #leaf #file image { color: ${p.detail}; }
     #leaf #current, #leaf #current:hover { background-color: ${p.selected}; color: ${p.emphasis}; }
     #leaf #current label { font-weight: 600; }
-    #leaf #modes, #leaf #switches { padding: 3px; background-color: ${p.rule}; border-radius: 11px; margin: 14px 0; }
+    #leaf #file:hover { background-color: ${p.hover}; }
+    #leaf #current { box-shadow: inset 3px 0 ${p.emphasis}; border-radius: 4px 7px 7px 4px; }
+    #leaf #current:focus { outline: 1px solid ${p.detail}; outline-offset: -2px; }
+    #leaf #file label, #leaf #current label { font-size: 14px; }
+    #leaf #search { border-radius: 7px; }
+    #leaf #folder, #leaf #summary { letter-spacing: 0.2px; }
+    #leaf #modes, #leaf #switches { padding: 3px; background-color: ${p.hover}; border-radius: 8px; margin: 12px 0; }
     #leaf #modes { margin: 14px 0 0; }
     #leaf #modes button { padding: 4px 2px; min-height: 18px; }
     #leaf #appearance label { font-weight: 500; font-size: 16px; letter-spacing: -0.5px; }
     #leaf #bookMeta, #leaf #empty, #leaf #clear label { font-size: 12px; color: ${p.detail}; font-weight: 400; }
     #leaf #empty { padding: 12px 9px; }
     #leaf #clear { margin-top: 20px; }
-    #leaf #chosen { background-color: ${p.paper}; color: ${p.emphasis}; }
+    #leaf #chosen { background-color: ${p.paper}; color: ${p.emphasis}; border-radius: 6px; box-shadow: 0 1px 2px alpha(${p.ink},.08); }
     #leaf #chosen label, #leaf #choice label { font-size: 13px; }
     #leaf #chosen label { font-weight: 600; }
     #leaf #notice { color: ${p.emphasis}; padding: 6px 10px; font-size: 13px; background-color: ${p.band}; }
     #leaf #private { padding: 1px 7px; }
     #leaf #focusrow { margin: 8px 0 0; }
-    #leaf #aside { padding: 46px 22px 25px 8px; }
+    #leaf #aside { padding: 36px 17px 22px 13px; border-left: 1px solid ${p.rule}; }
     #leaf #contents { font-size: 13px; font-weight: 600; color: ${p.ink}; padding: 0 0 15px; }
     #leaf #toc, #leaf #here { padding: 6px 5px 6px 14px; min-height: 22px; border-radius: 0; border-left: 2px solid ${p.rule}; color: ${p.detail}; }
     #leaf #toc label, #leaf #here label { font-size: 13px; }
     #leaf #here { color: ${p.emphasis}; border-left-color: ${p.emphasis}; }
     #leaf #here label { font-weight: 600; }
-    #leaf #reading { padding-top: 22px; }
-    #leaf #sheet { padding: 35px 0 86px; }
+    #leaf #reading { padding: 15px 0 0; margin-top: 12px; border-top: 1px solid ${p.rule}; }
+    #leaf #sheet { padding: 34px 0 74px; }
     #leaf #sheet label { font-size: ${size}px; color: ${p.fg}; padding: 8px 0; }
-    #leaf #sheet #h1 { color: ${p.ink}; font-size: ${size + 16}px; font-weight: 700; letter-spacing: -0.7px; padding: 0 0 8px; }
+    #leaf #sheet #h1 { color: ${p.ink}; font-size: ${size + 14}px; font-weight: 700; letter-spacing: -0.7px; padding: 0 0 8px; }
     #leaf #sheet #h2 { color: ${p.ink}; font-size: ${size + 6}px; font-weight: 700; letter-spacing: -0.35px; padding: 22px 0 6px; }
     #leaf #sheet #h3 { color: ${p.ink}; font-size: ${size + 2}px; font-weight: 600; padding: 18px 0 5px; }
     #leaf #sheet #info { font-size: 13px; color: ${p.detail}; padding: 1px 0 18px; }
@@ -106,14 +119,14 @@ fn stylesheet(p: Palette, size: u64) -> str {
     #leaf #sheet #codeBox { background-color: ${p.band}; padding: 5px 8px 14px; margin: 9px 0; border-radius: 10px; }
     #leaf #sheet #codeBox #lang { font-size: 12px; font-weight: 500; color: ${p.detail}; padding: 3px 10px; }
     #leaf #sheet #codeBox #copy { padding: 5px 8px; min-height: 16px; color: ${p.detail}; }
-    #leaf #sheet #code { font-family: "SF Mono", Menlo, Consolas, "Liberation Mono", "Noto Sans Mono CJK SC", monospace; font-size: ${size - 2}px; background-color: ${p.band}; color: ${p.ink}; padding: 5px 10px 0; margin: 0; }
+    #leaf #sheet #code { font-family: Consolas, "SF Mono", Menlo, "Liberation Mono", "Noto Sans Mono CJK SC", monospace; font-size: ${size - 2}px; background-color: ${p.band}; color: ${p.ink}; padding: 5px 10px 0; margin: 0; }
     #leaf #sheet #th { background-color: ${p.band}; margin-top: 9px; }
     #leaf #sheet #th label, #leaf #sheet #tr label { font-size: ${size - 2}px; border-bottom: 1px solid ${p.rule}; padding: 10px 12px; }
     #leaf #sheet #th label { font-weight: 600; color: ${p.ink}; }
     #leaf #sheet #rule { background-color: ${p.rule}; min-height: 1px; padding: 0; margin: 20px 0; }
     #leaf #sheet link, #leaf #sheet link:visited { color: ${p.emphasis}; }
-    #leaf #sheet .found { background-color: ${p.selected}; }
-    #leaf #sheet .match { background-color: ${p.selected}; box-shadow: inset 0 -2px ${p.emphasis}; }
+    #leaf #sheet .found { background-color: alpha(${p.selected},0.5); }
+    #leaf #sheet .match { background-color: ${p.selected}; box-shadow: inset 0 -1px alpha(${p.emphasis},0.5); }
     #panel { background-color: ${p.toolbar}; border: 1px solid ${p.rule}; border-radius: 13px; color: ${p.fg}; box-shadow: 0 4px 18px alpha(#000000,0.10); }
     #panel #preferences { padding: 12px; }
     #panel button { background: ${p.band}; border: 1px solid ${p.rule}; padding: 4px; min-width: 24px; min-height: 22px; border-radius: 8px; color: ${p.emphasis}; box-shadow: none; }

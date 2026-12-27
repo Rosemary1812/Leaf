@@ -1,11 +1,33 @@
 namespace leaf
 
-fn load_settings(mut s: App) needs { Library } {
+fn load_settings(mut s: App) needs { Gtk, Library } {
+    if Gtk.native_frame()!=0 {
+        let w = std.num.min(16384,setting("window-width",0)).to_i32()
+        let h = std.num.min(16384,setting("window-height",0)).to_i32()
+        s.width = Gtk.restore(s.ui.window,w,h,if setting("maximized",0)==1 { 1 } else { 0 })
+        s.want_shelf = setting("sidebar",1)!=0
+        s.want_outline = setting("outline",1)!=0
+        s.shelf = s.want_shelf && s.width>=760
+        s.outline = s.want_outline && s.width>=970
+    }
     s.plum = setting("plum",0) == 1
     s.dark = setting("dark",0) == 1
     s.size = std.num.min(26,std.num.max(14,setting("font-size",17)))
     s.column = std.num.min(900,std.num.max(500,setting("column-width",700)))
     s.spacing = std.num.min(5,setting("line-spacing",2))
+}
+
+fn save_window(s: App) needs { Gtk, Library } {
+    if Gtk.native_frame()==0 { return }
+    let w = Gtk.geometry(0)
+    let h = Gtk.geometry(1)
+    if w>0 && h>0 {
+        set_pref("window-width",w.to_u64())
+        set_pref("window-height",h.to_u64())
+    }
+    set_pref("maximized",if Gtk.geometry(2)!=0 { 1 } else { 0 })
+    set_pref("sidebar",if s.want_shelf { 1 } else { 0 })
+    set_pref("outline",if s.want_outline { 1 } else { 0 })
 }
 
 fn bookmark(s: App) needs { Library } {
@@ -19,7 +41,17 @@ fn format_action(mut s: App,id: u32) needs { Gtk, Library } {
         Gtk.popup(s.ui.panel)
         return
     }
-    if id == NIGHT { s.dark = !s.dark }
+    let old_size = s.size
+    let old_column = s.column
+    let old_spacing = s.spacing
+    if id == WHEEL {
+        let size = s.size.to_i32() + Gtk.wheel_steps()
+        s.size = std.num.min(26,std.num.max(14,size)).to_u64()
+    }
+    if id == NIGHT {
+        s.dark = !s.dark
+        Gtk.frame(s.ui.window,if s.dark { 1 } else { 0 })
+    }
     if id == MONO || id == PLUM { s.plum = id == PLUM }
     if id == SMALLER && s.size > 14 { s.size -= 1 }
     if id == LARGER && s.size < 26 { s.size += 1 }
@@ -32,11 +64,12 @@ fn format_action(mut s: App,id: u32) needs { Gtk, Library } {
         s.spacing = 2
         s.column = 700
     }
-    set_pref("font-size",s.size)
-    set_pref("column-width",s.column)
-    set_pref("line-spacing",s.spacing)
-    set_pref("plum",if s.plum { 1 } else { 0 })
-    set_pref("dark",if s.dark { 1 } else { 0 })
+    if id == MONO || id == PLUM { set_pref("plum",if s.plum { 1 } else { 0 }) }
+    else if id == NIGHT { set_pref("dark",if s.dark { 1 } else { 0 }) }
+    else if old_size==s.size && old_column==s.column && old_spacing==s.spacing { return }
+    if old_size!=s.size || id==RESET { set_pref("font-size",s.size) }
+    if old_column!=s.column || id==RESET { set_pref("column-width",s.column) }
+    if old_spacing!=s.spacing || id==RESET { set_pref("line-spacing",s.spacing) }
     theme(s)
     resize_view(s)
     // Rerender code and diagrams as well, since their colours are inlined.
@@ -60,7 +93,7 @@ fn resume_scroll(mut s: App) needs { Gtk } {
         let a = Gtk.get_scroll(s.ui.page)
         let span = std.num.max(0.0,Gtk.max_value(a)-Gtk.page_size(a))
         // GTK truncates fractional offsets. Round once so identical layouts stay put.
-        Gtk.change(a,(span*s.pct.to_f64()/10000.0+0.5).to_u64().to_f64())
+        Gtk.restore_scroll(a,(span*s.pct.to_f64()/10000.0+0.5).to_u64().to_f64())
         progress(mut s)
     } else {
         let i = s.pending
@@ -74,7 +107,7 @@ fn open_selection(mut s: App, path: str, requested: str, live: bool)
     if path.is_empty() { return }
     let sample = path == "leaf:samples"
     let root = if sample { "" } else { absolute_path(path) }
-    let files = if sample { documents(samples()) } else if root.is_empty() { [] } else { imported(root,!requested.is_empty() && basename(root)==requested) }
+    let files = if sample { documents(samples()) } else if root.is_empty() { [] } else { imported(root,!requested.is_empty() && basename(root)==requested,if live { requested.clone() } else { "" }) }
     if files.is_empty() {
         note(s.ui,if live { "文件暂时不可读，已保留上次内容。可按 Ctrl+R 重试。" }
              else { "未打开文档。请检查路径、权限、文件大小和 UTF-8 编码。" })
@@ -92,8 +125,15 @@ fn open_selection(mut s: App, path: str, requested: str, live: bool)
             i = 0
         }
     }
+    if !live {
+        read_page(mut s)
+        remember_jump(mut s)
+        s.within = false
+        s.find_text = ""
+        Gtk.set_entry(s.ui.find_entry,c"")
+        Gtk.visible(s.ui.find_bar,0)
+    }
     let same = live && files[i].path == requested
-    let prev = s.pct
     bookmark(s)
     s.loaded = false
     s.root = move root
@@ -110,11 +150,8 @@ fn open_selection(mut s: App, path: str, requested: str, live: bool)
     let keep_clear = live && s.cleared
     if !keep_clear { index_docs(s.root,s.docs) }
     watch_collection(s.root,s.docs)
-    display(mut s,i,0,keep_clear)
-    if same {
-        s.pct = prev
-        s.restore = true
-    } else if live {
+    display(mut s,i,0,Display { keep_clear: keep_clear, reloading: same })
+    if live && !same {
         note(s.ui,"原文档已移除，已打开文集中的第一篇。")
     }
 }
@@ -141,11 +178,15 @@ fn library_action(mut s: App, id: u32) needs { Gtk, Library, std.sys.Fs, std.os.
         bookmark(s)
         toggle_star(shelf_key(s),s.docs[s.doc].path)
     } else if id == CLEAR {
+        if Gtk.confirm_clear(s.ui.window)==0 { return }
         if !clear_history() {
             note(s.ui,"暂时无法清空阅读记录，请稍后重试。")
             return
         }
         s.cleared = true
+        s.trail = []
+        s.ahead = []
+        navigation_buttons(s)
         note(s.ui,"已清空阅读记录和本地索引。收藏仍会保留。")
     } else {
         if !s.shelf {
@@ -154,6 +195,7 @@ fn library_action(mut s: App, id: u32) needs { Gtk, Library, std.sys.Fs, std.os.
             resize_view(s)
         }
         bookmark(s)
+        if s.within { end_find(mut s) }
         Gtk.set_entry(s.ui.search,c"")
         search(mut s)
         s.section = id
@@ -173,7 +215,7 @@ fn copy_code(s: App, i: u64) needs { Gtk } {
 
 fn paging(mut s: App, id: u32) needs { Gtk, Library } {
     if id == 54 || id == 55 {
-        if Gtk.cursor(s.ui.search) != 0 { return }
+        if Gtk.cursor(s.ui.search) != 0 || Gtk.cursor(s.ui.find_entry) != 0 { return }
         let k = s.doc
         if id == 54 && k > 0 { show(mut s,k-1,0) }
         if id == 55 && k+1 < s.docs.len() { show(mut s,k+1,0) }

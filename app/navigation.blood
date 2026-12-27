@@ -1,0 +1,92 @@
+namespace leaf
+
+// Session-only history remembers the source position of a link or outline jump.
+struct Place {
+    root: str = ""
+    path: str = ""
+    pct: u64 = 0
+}
+
+fn here(s: App) -> Place {
+    Place { root: shelf_key(s), path: s.docs[s.doc].path.clone(), pct: s.pct }
+}
+
+fn navigation_buttons(s: App) needs { Gtk } {
+    Gtk.sensitive(s.ui.back,if s.trail.is_empty() { 0 } else { 1 })
+    Gtk.sensitive(s.ui.forward,if s.ahead.is_empty() { 0 } else { 1 })
+}
+
+fn remember_jump(mut s: App) needs { Gtk } {
+    if !s.loaded || s.moving { return }
+    let loc = here(s)
+    if s.trail.len() >= 64 {
+        let remain: Vec<Place> = []
+        for i in 1..s.trail.len() { remain.push(s.trail[i].clone()) }
+        s.trail = move remain
+    }
+    s.trail.push(move loc)
+    s.ahead = []
+    navigation_buttons(s)
+}
+
+// Only skip stale entries when the user navigates. A briefly missing
+// file may already have returned by the time they press Back or Forward.
+fn take_place(mut entries: Vec<Place>, root: str, docs: Vec<Document>) -> Place {
+    while !entries.is_empty() {
+        let dest = entries.pop() ?? Place {}
+        if dest.root != root { return dest }
+        for i in 0..docs.len() {
+            if docs[i].path == dest.path { return dest }
+        }
+    }
+    Place {}
+}
+
+fn travel(mut s: App, back: bool) needs { Gtk, Library, std.sys.Fs, std.os.Libc } {
+    if (back && s.trail.is_empty()) || (!back && s.ahead.is_empty()) { return }
+    let root = shelf_key(s)
+    let dest = if back { take_place(mut s.trail,root,s.docs) } else { take_place(mut s.ahead,root,s.docs) }
+    if dest.path.is_empty() {
+        navigation_buttons(s)
+        note(s.ui,"文档已移出当前文集。")
+        return
+    }
+    read_page(mut s)
+    let previous = here(s)
+    s.moving = true
+    if previous.root == dest.root {
+        let i: u64 = 0
+        while i < s.docs.len() && s.docs[i].path != dest.path { i += 1 }
+        if i < s.docs.len() && s.doc != i { show(mut s,i,0) }
+    } else {
+        open_selection(mut s,dest.root,dest.path,false)
+    }
+    s.moving = false
+    if shelf_key(s)==dest.root && s.docs[s.doc].path==dest.path {
+        if back { s.ahead.push(move previous) } else { s.trail.push(move previous) }
+        s.pct = dest.pct
+        s.waiting = true
+        s.restore = true
+        Gtk.later(REVEAL)
+    }
+    // Do not reinsert an unreachable external path. It would block older
+    // entries on every retry. This does not change the saved library.
+    navigation_buttons(s)
+}
+
+fn toggle_focus(mut s: App) needs { Gtk } {
+    s.full = !s.full
+    if s.full {
+        s.shelf = false
+        s.outline = false
+        Gtk.set_icon(s.ui.full_icon,c"view-restore-symbolic",1)
+        Gtk.fullscreen(s.ui.window)
+    } else {
+        Gtk.unfullscreen(s.ui.window)
+        Gtk.set_icon(s.ui.full_icon,c"view-fullscreen-symbolic",1)
+        s.shelf = s.want_shelf && s.width >= 760
+        s.outline = s.want_outline && s.width >= 970
+    }
+    resize_view(s)
+    Gtk.later(RESHAPE)
+}

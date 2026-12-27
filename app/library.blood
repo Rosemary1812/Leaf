@@ -1,12 +1,18 @@
 namespace leaf
 
 // SQLite holds metadata and the most recently selected folder's lowercased
-// search text in $XDG_STATE_HOME/leaf/library.sqlite3. No source files are
+// search text in the platform's user-state directory. No source files are
 // reopened here. Only a session that just indexed this selection may search it.
 @derive(Copy) @repr(transparent)
 struct Statement { priv handle: u64 }
 
 extern service Library {
+    fn native_paths() -> i32 = "leaf_native_paths"
+    fn absolute(path: [u8], mut out: [u8]) -> u64 = "leaf_absolute"
+    fn scan(path: [u8], single: i32) -> u64 = "leaf_scan"
+    fn key(i: u64, mut out: [u8]) -> u64 = "leaf_key"
+    fn read(i: u64, mut out: [u8]) -> u64 = "leaf_read"
+    fn release() = "leaf_release"
     fn open(memory: i32) -> i32 = "leaf_store_open"
     fn close() = "leaf_store_close"
     fn persistent() -> i32 = "leaf_store_persistent"
@@ -57,6 +63,11 @@ fn library_persistent() -> bool needs { Library } {
 
 // Never use realpath() on an input selection. The reader checks each component.
 fn absolute_path(path: str) -> str needs { Library } {
+    if Library.native_paths() != 0 && !path.starts_with("/") {
+        let buf = Vec.filled<u8>(4097,0)
+        let n = Library.absolute(path,mut buf.items.slice_mut(0,4097))
+        return std.text.from_utf8_slice(buf.view_of()[0..n]) ?? ""
+    }
     if path.is_empty() || path.len() > 4096 || path.contains("\\") { return "" }
     let parts: Vec<str> = []
     if !path.starts_with("/") {
@@ -116,6 +127,19 @@ priv fn read_column(s: Statement, col: i32) -> str needs { Library } {
     let buf = Vec.filled<u8>(4096,0)
     let n = Library.column(s,col,mut buf.items.slice_mut(0,4096))
     std.text.from_utf8_slice(buf.view_of()[0..n]) ?? ""
+}
+
+// Fetch the current collection in one query, even when it contains 256 files.
+fn starred_paths(root: str) -> Set<str> needs { Library } {
+    let paths = Set.new<str>()
+    let s = prepare_sql(c"SELECT path FROM history WHERE root=?1 AND star=1")
+    if s.handle == 0 { return paths }
+    defer Library.finish(s)
+    if Library.text(s,1,root) == 0 { return paths }
+    while Library.step(s) == SQL_ROW {
+        let _ = paths.insert(read_column(s,0))
+    }
+    paths
 }
 
 fn library_rows(stars: bool) -> Vec<Saved> needs { Library } {

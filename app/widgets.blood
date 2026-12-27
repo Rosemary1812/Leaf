@@ -30,6 +30,15 @@ const NARROW: u32 = 26
 const WIDE: u32 = 27
 const RESET: u32 = 28
 const CLEAR: u32 = 29
+const BACK: u32 = 31
+const FORWARD: u32 = 32
+const IMMERSIVE: u32 = 33
+const DROP_FILE: u32 = 34
+const FIND: u32 = 35
+const FIND_CHANGED: u32 = 36
+const FIND_CLOSE: u32 = 37
+const FIND_ENTER: u32 = 38
+const WHEEL: u32 = 39
 const RELOAD: u32 = 41
 const RESHAPE: u32 = 42
 const COPY: u32 = 20000
@@ -40,13 +49,24 @@ const FOLLOW: u32 = 10000
 
 struct Screen {
     window: W
+    shell: W
+    center: W
     css: W
     title: W
     sidebar: W
     folder: W
     files: W
     search: W
-    hint: W
+    back: W
+    forward: W
+    find_bar: W
+    find_entry: W
+    find_count: W
+    full_icon: W
+    open_button: W
+    folder_button: W
+    brand: W
+    find_button: W
     match_bar: W
     counter: W
     switch_a: W
@@ -143,17 +163,46 @@ fn screen() -> Screen needs { Gtk } {
 
     let bar = Gtk.bar()
     name(bar,"bar")
-    Gtk.titlebar(window,bar)
-    Gtk.bar_close(bar,1)
-    Gtk.bar_left(bar,label("Bloodslide","brand"))
+    // Windows owns the frame, resize borders, caption buttons and snap behavior.
+    let body = Gtk.row(1,0)
+    let shell = if Gtk.native_frame() != 0 {
+        // Win32 negotiates the restore size before the first resize notification.
+        // Do not let the wide toolbar or sidebars raise the window minimum then.
+        let viewport = Gtk.scroll(0,0)
+        Gtk.policy(viewport,3,2)
+        Gtk.request(viewport,350,315)
+        Gtk.add(viewport,body)
+        pack(body,bar)
+        viewport
+    } else {
+        Gtk.titlebar(window,bar)
+        Gtk.bar_close(bar,1)
+        body
+    }
+    Gtk.add(window,shell)
+    let brand = label("Bloodslide","brand")
+    Gtk.bar_left(bar,brand)
     Gtk.bar_left(bar,tool(SIDEBAR,"sidebar-show-symbolic","","切换文档栏"))
-    Gtk.bar_left(bar,tool(FILE,"document-open-symbolic","打开","打开 Markdown 文件  ·  Ctrl+O"))
-    Gtk.bar_left(bar,tool(FOLDER,"folder-symbolic","文件夹","打开文件夹  ·  Ctrl+Shift+O"))
+    let back = tool(BACK,"go-previous-symbolic","","后退  ·  Alt+←")
+    let forward = tool(FORWARD,"go-next-symbolic","","前进  ·  Alt+→")
+    Gtk.bar_left(bar,back)
+    Gtk.bar_left(bar,forward)
+    let open_button = tool(FILE,"document-open-symbolic","打开","打开 Markdown 文件  ·  Ctrl+O")
+    let folder_button = tool(FOLDER,"folder-open-symbolic","文件夹","打开文件夹  ·  Ctrl+Shift+O")
+    Gtk.bar_left(bar,open_button)
+    Gtk.bar_left(bar,folder_button)
     let title = label("","title")
     Gtk.max_chars(title,26)
     Gtk.ellipsis(title,2)
     Gtk.bar_center(bar,title)
     Gtk.bar_right(bar,tool(OUTLINE,"sidebar-show-right-symbolic","","切换目录"))
+    let fullscreen = Gtk.button()
+    name(fullscreen,"tool")
+    let full_icon = icon("view-fullscreen-symbolic")
+    Gtk.add(fullscreen,full_icon)
+    Gtk.watch(fullscreen,c"clicked",IMMERSIVE)
+    tooltip(fullscreen,"切换全屏阅读  ·  F11")
+    Gtk.bar_right(bar,fullscreen)
     let night = Gtk.button()
     name(night,"moon")
     let moon = icon("weather-clear-night-symbolic")
@@ -169,6 +218,8 @@ fn screen() -> Screen needs { Gtk } {
     Gtk.add(star,mark)
     Gtk.watch(star,c"clicked",STAR)
     Gtk.bar_right(bar,star)
+    let find_button = tool(FIND,"edit-find-symbolic","","查找本文  ·  Ctrl+F")
+    Gtk.bar_right(bar,find_button)
     let panel = Gtk.pop(appearance)
     name(panel,"panel")
     let settings = Gtk.row(1,7)
@@ -182,24 +233,20 @@ fn screen() -> Screen needs { Gtk } {
 
     let surface = Gtk.row(0,0)
     name(surface,"surface")
-    Gtk.add(window,surface)
+    fill(body,surface)
     let sidebar = Gtk.row(1,0)
     name(sidebar,"shelf")
     Gtk.request(sidebar,252,-1)
     pack(surface,sidebar)
     let search = Gtk.entry()
     name(search,"search")
-    let overlay = Gtk.overlay()
-    Gtk.add(overlay,search)
-    let hint = label("搜索文集               Ctrl K","hint")
-    Gtk.over(overlay,hint)
-    Gtk.passthrough(overlay,hint,1)
-    Gtk.watch(search,c"changed",TYPING)
+    Gtk.placeholder(search,c"搜索文集  ·  Ctrl+K")
+    tooltip(search,"搜索文集内的文件名与正文")
     Gtk.max_length(search,128)
     Gtk.entry_chars(search,12)
     Gtk.watch(search,c"search-changed",QUERY)
     Gtk.watch(search,c"activate",ENTER)
-    pack(sidebar,overlay)
+    pack(sidebar,search)
     let match_bar = Gtk.row(0,1)
     name(match_bar,"focusrow")
     let counter = label("","counter")
@@ -240,6 +287,26 @@ fn screen() -> Screen needs { Gtk } {
 
     let center = Gtk.row(1,0)
     fill(surface,center)
+    // Local find preserves the user's folder filter.
+    let find_bar = Gtk.row(0,6)
+    name(find_bar,"findbar")
+    let find_entry = Gtk.entry()
+    name(find_entry,"findentry")
+    Gtk.entry_chars(find_entry,6)
+    Gtk.max_length(find_entry,128)
+    Gtk.placeholder(find_entry,c"查找本文")
+    Gtk.watch(find_entry,c"search-changed",FIND_CHANGED)
+    Gtk.watch(find_entry,c"activate",FIND_ENTER)
+    let find_count = label("","counter")
+    fill(find_bar,find_entry)
+    pack(find_bar,find_count)
+    pack(find_bar,tool(PREV,"go-up-symbolic","","上一处  ·  Shift+F3"))
+    pack(find_bar,tool(NEXT,"go-down-symbolic","","下一处  ·  F3"))
+    pack(find_bar,tool(FIND_CLOSE,"window-close-symbolic","","关闭查找  ·  Esc"))
+    pack(center,find_bar)
+    Gtk.show(find_bar)
+    Gtk.visible(find_bar,0)
+    Gtk.hidden(find_bar,1)
     let notice = label("","notice")
     Gtk.wrap(notice,1)
     Gtk.max_chars(notice,1)
@@ -251,6 +318,9 @@ fn screen() -> Screen needs { Gtk } {
     name(canvas,"canvas")
     fill(canvas,sheet)
     let page = scroll_area(center,canvas)
+    // Prevent the sheet's dynamic margins and wide media from growing the window.
+    Gtk.policy(page,1,1)
+    Gtk.zoom(page)
     name(page,"page")
     Gtk.watch(Gtk.get_scroll(page),c"value-changed",SCROLL)
 
@@ -264,5 +334,5 @@ fn screen() -> Screen needs { Gtk } {
     let reading = label("","reading")
     pack(aside,reading)
 
-    Screen { window, css, title, sidebar, folder, files, search, hint, match_bar, counter, switch_a, switch_b, moon, star, mark, tabs, panel, size_value, space_value, width_value, status, page, sheet, aside, headings, reading, notice }
+    Screen { window, shell, center, css, title, sidebar, folder, files, search, back, forward, find_bar, find_entry, find_count, full_icon, open_button, folder_button, brand, find_button, match_bar, counter, switch_a, switch_b, moon, star, mark, tabs, panel, size_value, space_value, width_value, status, page, sheet, aside, headings, reading, notice }
 }
