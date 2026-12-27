@@ -1,0 +1,134 @@
+namespace book
+
+/// Half-open UTF-8 byte range and absolute insertion point in the original file.
+@derive(Copy)
+pub struct SourceRange {
+    pub start: u64
+    pub end: u64
+    pub caret: u64
+}
+
+priv fn newline(c: u8) -> bool { c == '\n' || c == '\r' }
+
+// In the parser a paragraph may start AFTER its task marker / quote prefix.
+// The source editor replaces complete physical lines, including those prefixes.
+// Table and display-math rows stage their normalized offsets relative to the
+// parser event until this point. Never search for a block by its visible text.
+priv fn locate_block(mut b: Block, src: [u8], batch: md.Batch, i: u64) {
+    let raw = batch.sources[i]
+    if b.source_end > b.source_start {
+        let base = match batch.events[i] {
+            .Table { text, .. } | .Para { text, .. } => text.start
+            _ => 0u64
+        }
+        raw = batch.source_span(md.Span { start:base+b.source_start, end:base+b.source_end })
+    }
+    let start = raw.start
+    let end = raw.end
+    while start > 0 && !newline(src[start-1]) { start -= 1 }
+    if start == 0 && src.len >= 3 && src[0]==0xef && src[1]==0xbb && src[2]==0xbf { start = 3 }
+    while end < src.len && !newline(src[end]) { end += 1 }
+    b.source_start = start
+    b.source_end = end
+}
+
+priv fn boundary(bytes: [u8], at: u64) -> bool {
+    at == bytes.len || (at < bytes.len && bytes[at] & 0xc0 != 0x80)
+}
+
+// A single parser event may have produced several independent editor rows.
+// Restrict the normalized data to the exact physical lines of the clicked row.
+priv fn normalized_bound(batch: md.Batch, span: md.Span, pos: u64) -> u64 {
+    let lo = span.start
+    let hi = span.end
+    while lo < hi {
+        let mid = lo+(hi-lo)/2
+        let p = batch.source_span(md.Span { start:mid, end:mid+1 })
+        if p.start < pos { lo = mid+1 } else { hi = mid }
+    }
+    lo
+}
+
+priv fn table_caret(mut inlines: md.Inlines, b: Block, data: [u8], offset: u64) -> u64 {
+    let nl = std.bytes.find_byte(data,0,data.len,'\n')
+    let cells: Vec<md.Span> = []
+    md.split_table_row(data[0..nl],mut cells)
+    let cursor = offset
+    for i in 0..std.num.min(b.cells.len(),cells.len()) {
+        let n = b.cells[i].len()
+        if cursor <= n {
+            let cell = cells[i]
+            return cell.start+(inlines.display_offset(cell.slice(data),b.cells[i],cursor,true) ?? 0)
+        }
+        cursor -= n+1
+    }
+    nl
+}
+
+priv fn block_caret(b: Block, batch: md.Batch, i: u64, mut inlines: md.Inlines, offset: u64) -> u64 {
+    let span = match batch.events[i] {
+        .Table { text, .. } | .Para { text, .. } | .Heading { text, .. } |
+        .Code { text, .. } | .Raw { text } => text
+        _ => return b.source_start
+    }
+    let start = normalized_bound(batch,span,b.source_start)
+    let end = normalized_bound(batch,span,b.source_end)
+    if start >= end { return b.source_end }
+    let data = batch.text[start..end]
+    let at: u64 = 0
+    if batch.events[i] is .Raw { .. } | .Code { .. } {
+        at = std.num.min(offset,data.len)
+    } else if b.kind == "math" {
+        // Typeset glyphs can be reordered or synthesized. Enter the formula
+        // at its first source token rather than splitting a TeX command.
+        at = 2
+        while at < data.len && data[at] <= 32 { at += 1 }
+    } else if batch.events[i] is .Table { .. } {
+        at = table_caret(mut inlines,b,data,offset)
+    } else {
+        let prefix: u64 = 0
+        if i>0 && b.kind=="item" && batch.events[i-1] is .Item { kind, task, .. } {
+            prefix = marker(kind,task).len()
+            if offset < prefix { return b.source_start }
+        }
+        if prefix <= b.text.len() {
+            at = inlines.display_offset(data,b.text[prefix..b.text.len()],offset-prefix,false) ?? 0
+        }
+    }
+    if at >= data.len {
+        return batch.source_span(md.Span { start:end-1, end }).end
+    }
+    batch.source_span(md.Span { start:start+at, end:start+at+1 }).start
+}
+
+/// Resolve a caret in the rendered UTF-8 text of a block returned by parse(source).
+/// Only requests for formatted content need the parser's transient token positions.
+/// No per-character source maps are retained by the reader.
+pub fn source_range(source: str, blocks: Vec<Block>, index: u64, offset: u64) -> Option<SourceRange> {
+    if index >= blocks.len() { return .None }
+    let b = blocks[index]
+    let start = b.source_start
+    let end = b.source_end
+    if start >= end || end>source.len() || !boundary(b.text,offset) ||
+        !boundary(source,start) || !boundary(source,end) { return .None }
+    if source[start..end] == b.text {
+        return .Some(SourceRange { start,end,caret:start+offset })
+    }
+    let found: Option<SourceRange> = .None
+    md.parse_events(source,.Gfm,|batch, mut inlines| {
+        if found is .None {
+            for i in 0..batch.events.len {
+                let src = batch.sources[i]
+                if src.start >= end || src.end <= start { continue }
+                if batch.events[i] is .Quote { .. } | .Item { .. } | .EndQuote { .. } |
+                    .EndItem | .EndList { .. } { continue }
+                let caret = block_caret(b,batch,i,mut inlines,offset)
+                if caret >= start && caret <= end && boundary(source,caret) {
+                    found = .Some(SourceRange { start,end,caret })
+                }
+                break
+            }
+        }
+    })
+    found
+}

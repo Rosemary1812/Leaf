@@ -1,0 +1,56 @@
+namespace md
+
+// Bloodslide extension to the vendored Blood Markdown parser (MIT, see ../LICENSE).
+// Keep the upstream parser's handling of delimiters and resolved references.
+// Only the editor asks for inline offsets. Normal event parsing is unaffected.
+priv fn visible_offset(mut sc: InlScratch, data: [u8], visible: [u8], offset: u64) -> Option<u64> {
+    if offset > visible.len { return .None }
+    if data.eq(visible) { return .Some(offset) }
+    if !inl_parse_into(data,mut sc) { return .None }
+    let pos: u64 = 0
+    let result: Option<u64> = .None
+    for tok in sc.toks {
+        let origin = INL_NONE
+        let n: u64 = 0
+        match tok {
+            .TextSrc { st,en } | .Html { st,en } | .AutoUri { st,en } |
+            .AutoEmail { st,en } | .AutoAddr { st,en } | .AutoWww { st,en } => {
+                origin = st
+                n = en-st
+            }
+            .Code { st,en } => {
+                let (a,b) = code_span_bounds(data[st..en])
+                origin = st+a
+                n = b-a
+            }
+            .TextPool { st,en } => n = en-st
+            .Delim { slot } => n = sc.delims[slot].literal
+            .Break { .. } => n = 1
+            .Open { .. } | .Close { .. } => ()
+        }
+        if n>0 && origin!=INL_NONE && offset>=pos && offset<=pos+n {
+            result = .Some(origin+(offset-pos))
+        }
+        pos += n
+    }
+    if pos != visible.len { return .None }
+    result
+}
+
+/// Map a byte boundary of visible Markdown text into the normalized source.
+/// Synthetic or transformed text can have no direct byte correspondence.
+pub fn Inlines.display_offset(mut sc: Inlines, data: [u8], visible: [u8], offset: u64, cell: bool) -> Option<u64> {
+    if cell && std.bytes.find_byte(data,0,data.len,92) != data.len {
+        sc.cell_unesc.clear()
+        unescape_pipes_into(mut sc.cell_unesc,data,0,data.len)
+        let .Some(at) = visible_offset(mut sc.inl,sc.cell_unesc.view_of(),visible,offset) else { return .None }
+        let original = at
+        let i: u64 = 0
+        while i < original && i < data.len {
+            if data[i]=='|' && escaped_at_b(data,i) { original += 1 }
+            i += 1
+        }
+        return .Some(original)
+    }
+    visible_offset(mut sc.inl,data,visible,offset)
+}

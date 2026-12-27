@@ -224,9 +224,9 @@ priv fn prose(mut line: Line, mut inlines: md.Inlines, data: [u8]) {
     }
 }
 
-priv fn paragraph(mut out: Vec<Block>, mut inlines: md.Inlines, data: [u8]) {
+priv fn paragraph(mut out: Vec<Block>, mut inlines: md.Inlines, data: [u8], start: u64) {
     if data.len == 0 { return }
-    let line = Line { block: Block { kind: "para" } }
+    let line = Line { block: Block { kind: "para", source_start: start, source_end: start+data.len } }
     prose(mut line,mut inlines,data)
     out.push(move line.block)
 }
@@ -252,9 +252,11 @@ priv fn displays(mut out: Vec<Block>, mut inlines: md.Inlines, data: [u8]) -> bo
         if opening < data.len && right >= start+2 && right >= left+2 && data[right-2] == 36 && data[right-1] == 36 {
             let raw = (std.text.from_utf8_slice(data[start..right-2]) ?? "").trim()
             if !raw.is_empty() && !raw.contains("\x24\x24") {
-                if opening > segment { paragraph(mut out,mut inlines,data[segment..opening-1]) }
+                if opening > segment { paragraph(mut out,mut inlines,data[segment..opening-1],segment) }
                 let b = formula(raw,0)
                 if b.text.is_empty() { b = verbatim("math",raw) }
+                b.source_start = opening
+                b.source_end = nl
                 out.push(move b)
                 segment = nl+1
             }
@@ -263,6 +265,6 @@ priv fn displays(mut out: Vec<Block>, mut inlines: md.Inlines, data: [u8]) -> bo
         at = nl+1
     }
     if segment == 0 { return false }
-    if segment < data.len { paragraph(mut out,mut inlines,data[segment..data.len]) }
+    if segment < data.len { paragraph(mut out,mut inlines,data[segment..data.len],segment) }
     true
 }
