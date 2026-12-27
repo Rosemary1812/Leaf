@@ -1,0 +1,164 @@
+namespace leaf
+
+test "Picker paths preserve spaces and reject malformed multi-selection output" {
+    assert picker_path("/home/阅读 笔记/一.md\n") == "/home/阅读 笔记/一.md"
+    assert picker_path("/home/trailing space \n") == "/home/trailing space "
+    assert picker_path("/tmp/one.md\n/tmp/two.md\n") == ""
+    assert picker_path("file:///tmp/doc") == ""
+    assert picker_path("") == ""
+}
+
+test "Finder delivers one local selection and never replays a stale selection" {
+    provide { Incoming } { assert incoming_take(0) is .Idle }
+    if std.os.target() is .MacOs {
+        provide { Incoming } {
+            let pool = Incoming.push()
+            defer Incoming.pop(pool)
+            let path = Incoming.string(mac_class(c"NSString"),c"/private/tmp/中文 File.md")
+            let files = Incoming.array(mac_class(c"NSArray"),path)
+            open_files_cb(DropObject {},0,0,files)
+            assert !save_mac_path(path)
+            assert incoming_take(0) == .Path("/private/tmp/中文 File.md")
+            assert incoming_take(0) is .Idle
+            assert save_mac_path(path)
+            assert incoming_take(0) == .Path("/private/tmp/中文 File.md")
+        }
+    }
+}
+
+test "XDND accepts one local UTF-8 URI and rejects ambiguous or remote input" {
+    assert local_uri("# Files\r\nfile:///tmp/%E4%B8%AD%20+x.md\r\n") == "/tmp/中 +x.md"
+    assert local_uri("file://localhost/home/file.md") == "/home/file.md"
+    assert local_uri("file://remote/home/a.md").is_empty()
+    assert local_uri("file:///tmp/a.md\nfile:///tmp/b.md").is_empty()
+    assert local_uri("file:///tmp/in%00valid.md").is_empty()
+    assert local_uri("file:///tmp/%ff").is_empty()
+}
+
+// Run on an isolated Xvfb display only. The source uses a second connection,
+// discovers the proxy through the target property and transfers a real X selection.
+extern service DropFixture {
+    @target(os = "linux")
+    fn own(c: u64, win: u32, atom: u32, time: u32) -> u32 = "xcb_set_selection_owner"
+    @target(os = "linux")
+    fn write(c: u64, mode: u8, win: u32, prop: u32, kind: u32, bits: u8, count: u32, @ptr bytes: [u8]) -> u32 = "xcb_change_property"
+}
+
+priv fn x_fixture_event(c: u64, kind: u8) -> Vec<u8> needs { Incoming } {
+    if std.os.target() is .Linux {
+        let _ = xatom(c,c"XdndProxy") // round trip before draining the queue
+        for _i in 0..16 {
+            let ptr = Incoming.poll(c)
+            if ptr == 0 { break }
+            let event = xbytes(ptr,32)
+            Incoming.release(ptr)
+            if (event[0]&127) == kind { return event }
+        }
+    }
+    []
+}
+
+test "XDND proxy delivery" {
+    provide { Incoming, DropFixture, std.sys.SystemEnv } {
+        assert local_uri("file:///tmp/a+b.md") == "/tmp/a+b.md"
+        if std.os.target() is .Linux && std.sys.Env.var("BLOODSLIDE_XDND_TEST") is .Some("1") {
+            let index = 0i32
+            let c = Incoming.connect(0,mut index)
+            assert c != 0 && Incoming.broken(c) == 0
+            defer Incoming.disconnect(c)
+            let screen = Incoming.screens(Incoming.setup(c))
+            assert index == 0 && screen.data != 0
+            let root_bytes = xbytes(screen.data,4)
+            let root = std.bytes.load_u32_le(root_bytes.view_of(),0)
+            let target = Incoming.generate(c)
+            let source = Incoming.generate(c)
+            for win in [target,source] { let _ = Incoming.create(c,0,win,root,0,0,5,5,0,1,0,0,0) }
+            xset(c,target,xatom(c,c"_NET_WM_PID"),6,Incoming.process().to_u32())
+            let sel = xatom(c,c"XdndSelection")
+            let uri = xatom(c,c"text/uri-list")
+            let _ = DropFixture.own(c,source,sel,0)
+            let route = xatom(c,c"XdndProxy")
+            let handle = incoming_attach()
+            assert handle != 0
+            defer incoming_close(handle)
+            let property = xread(c,target,route,33,32,0)
+            assert property.len() == 4
+            let proxy = std.bytes.load_u32_le(property.view_of(),0)
+            assert xread(c,proxy,route,33,32,0) == property
+            let enter = xatom(c,c"XdndEnter")
+            let position = xatom(c,c"XdndPosition")
+            let drop = xatom(c,c"XdndDrop")
+            for kind in [enter,position,drop] {
+                let msg = Vec.filled<u8>(32,0)
+                msg[0] = 33
+                msg[1] = 32
+                msg.put_u32_le(4,target)
+                msg.put_u32_le(8,kind)
+                msg.put_u32_le(12,source)
+                if kind == enter { msg[19] = 5; msg.put_u32_le(20,uri) }
+                if kind == position { msg.put_u32_le(28,xatom(c,c"XdndActionCopy")) }
+                let _ = Incoming.send(c,0,proxy,0,msg.view_of())
+            }
+            let _ = xatom(c,c"XdndProxy")
+            assert incoming_take(handle) is .Idle
+            let request = x_fixture_event(c,30)
+            assert request.len() == 32
+            let prop = std.bytes.load_u32_le(request.view_of(),24)
+            assert std.bytes.load_u32_le(request.view_of(),12) == proxy
+            assert std.bytes.load_u32_le(request.view_of(),16) == sel
+            assert std.bytes.load_u32_le(request.view_of(),20) == uri
+            let bytes = "file:///tmp/%E4%B8%AD%20+a.md\r\n"
+            let _ = DropFixture.write(c,0,proxy,prop,uri,8,bytes.len().to_u32(),bytes)
+            let note = Vec.filled<u8>(32,0)
+            note[0] = 31
+            note.put_u32_le(8,proxy)
+            note.put_u32_le(12,sel)
+            note.put_u32_le(16,uri)
+            note.put_u32_le(20,prop)
+            let _ = Incoming.send(c,0,proxy,0,note.view_of())
+            let _ = xatom(c,c"XdndProxy")
+            assert incoming_take(handle) == .Path("/tmp/中 +a.md")
+            assert incoming_take(handle) is .Idle
+        }
+    }
+}
+
+test "Restore fits smaller displays and keeps the last normal size across maximization" {
+    let bounds = ReaderBounds { width: 16384.0, height: 16384.0, maximized: true }
+    fit_window(mut bounds,1280.0,720.0)
+    assert bounds.width == 1248.0 && bounds.height == 656.0 && bounds.maximized
+    record_size(mut bounds,1280.0,720.0,true)
+    assert bounds.width == 1248.0 && bounds.height == 656.0 && bounds.maximized
+    record_size(mut bounds,940.0,580.0,false)
+    assert !bounds.maximized
+    record_size(mut bounds,1900.0,1024.0,true)
+    record_size(mut bounds,0.0,0.0,false)
+    provide { Incoming } { incoming_record(mut bounds,0,1920.0,1080.0,true) }
+    assert bounds.width == 940.0 && bounds.height == 580.0 && bounds.maximized
+    fit_window(mut bounds,320.0,320.0)
+    assert bounds.width == 340.0 && bounds.height == 352.0
+}
+
+extern service DelegateFixture {
+    @objc("new") fn create(cls: DropObject) -> DropObject
+    @objc("application:openFiles:") fn open(delegate: DropObject, app: u64, files: DropObject)
+}
+
+test "Finder selector reaches the host delegate before NSApplication startup" {
+    provide { Incoming } { assert incoming_take(0) is .Idle }
+    if std.os.target() is .MacOs {
+        provide { Incoming, DelegateFixture } {
+            incoming_prepare()
+            let pool = Incoming.push()
+            defer Incoming.pop(pool)
+            let cls = mac_class(c"UiAppDelegate")
+            assert cls.word != 0
+            let delegate = Incoming.autorelease(DelegateFixture.create(cls))
+            let file = Incoming.string(mac_class(c"NSString"),c"/tmp/中文 文件.md")
+            let files = Incoming.array(mac_class(c"NSArray"),file)
+            DelegateFixture.open(delegate,0,files)
+            assert incoming_take(0) == .Path("/tmp/中文 文件.md")
+            assert incoming_take(0) is .Idle
+        }
+    }
+}

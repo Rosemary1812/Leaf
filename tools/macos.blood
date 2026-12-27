@@ -1,0 +1,58 @@
+namespace tools
+
+// The native renderer must not rely on libraries from the build machine.
+fn deployment(commands: str) -> str fails { std.sys.IoError } {
+    let minimum = ""
+    for row in commands.split("\n") {
+        let line = row.trim()
+        if line.starts_with("name ") && line.contains(" (offset ") &&
+           !line.starts_with("name /System/Library/") && !line.starts_with("name /usr/lib/") {
+            fail std.sys.io(.Invalid, "non-system dependency: ${line}")
+        }
+        if line.starts_with("minos ") { minimum = line[6..line.len()].trim().clone() }
+    }
+    let parts = minimum.split(".")
+    if parts.len() < 2 || parts.len() > 3 { fail std.sys.io(.Invalid, "missing Mach-O deployment target") }
+    for part in parts {
+        let value: Option<u32> = try std.num.parse_u32(part)
+        if value is .None { fail std.sys.io(.Invalid, minimum) }
+    }
+    let parsed: Option<u32> = try std.num.parse_u32(parts[0])
+    let major = parsed ?? 0
+    if major < 15 { "15.0" } else { minimum }
+}
+
+fn mac_icon(resources: str) needs { std.sys.Process, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    let icons = "dist/Bloodslide.iconset"
+    std.sys.Fs.make_dir_all(icons)?
+    for size in [16u64, 32, 128, 256, 512] {
+        for scale in [1u64, 2] {
+            let suffix = if scale == 1 { "" } else { "@2x" }
+            let pixels = "${size * scale}"
+            let target = "${icons}/icon_${size}x${size}${suffix}.png"
+            run(["sips", "-s", "format", "png", "-z", pixels.clone(), pixels.clone(),
+                 "docs/bloodslide.svg", "--out", target])?
+        }
+    }
+    run(["iconutil", "-c", "icns", icons, "-o", "${resources}/Bloodslide.icns"])?
+}
+
+fn mac_bundle() needs { std.sys.Process, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    unused(APP)?
+    let minimum = deployment(output(["otool", "-arch", "arm64", "-l", BINARY])?)?
+    let staging = "dist/portable/Bloodslide.app"
+    unused(staging)?
+    let contents = "${staging}/Contents"
+    let resources = "${contents}/Resources"
+    let plist = "${contents}/Info.plist"
+    std.sys.Fs.make_dir_all("${contents}/MacOS")?
+    licenses("${resources}/Licenses")?
+    let _ = std.sys.Fs.copy_file(BINARY, "${contents}/MacOS/Bloodslide")?
+    let _ = std.sys.Fs.copy_file("macos/Info.plist", plist)?
+    run(["plutil", "-replace", "LSMinimumSystemVersion", "-string", minimum, plist.clone()])?
+    run(["plutil", "-lint", plist.clone()])?
+    mac_icon(resources)?
+    run(["codesign", "--force", "--sign", "-", "--timestamp=none", staging.clone()])?
+    run(["codesign", "--verify", "--deep", "--strict", staging.clone()])?
+    std.sys.Fs.rename(staging, APP)?
+}

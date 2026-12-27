@@ -1,98 +1,48 @@
 namespace leaf
 
-// Session-only history remembers the source position of a link or outline jump.
-struct Place {
-    root: str = ""
-    path: str = ""
-    pct: u64 = 0
-}
-
 fn here(s: App) -> Place {
     Place { root: shelf_key(s), path: s.docs[s.doc].path.clone(), pct: s.pct }
 }
 
-fn navigation_buttons(s: App) needs { Gtk } {
-    Gtk.sensitive(s.ui.back,if s.trail.is_empty() { 0 } else { 1 })
-    Gtk.sensitive(s.ui.forward,if s.ahead.is_empty() { 0 } else { 1 })
-}
-
-fn remember_jump(mut s: App) needs { Gtk } {
+fn remember_jump(mut s: App) {
     if !s.loaded || s.moving { return }
     let loc = here(s)
-    if s.trail.len() >= 64 {
-        let remain: Vec<Place> = []
-        for i in 1..s.trail.len() { remain.push(s.trail[i].clone()) }
-        s.trail = move remain
-    }
-    s.trail.push(move loc)
+    push_place(mut s.trail, move loc)
     s.ahead = []
-    navigation_buttons(s)
 }
 
-// Only skip stale entries when the user navigates. A briefly missing
-// file may already have returned by the time they press Back or Forward.
-fn take_place(mut entries: Vec<Place>, root: str, docs: Vec<Document>) -> Place {
-    while !entries.is_empty() {
-        let dest = entries.pop() ?? Place {}
-        if dest.root != root { return dest }
-        for i in 0..docs.len() {
-            if docs[i].path == dest.path { return dest }
-        }
-    }
-    Place {}
-}
-
-fn travel(mut s: App, back: bool) needs { Gtk, Library, std.sys.Fs, std.os.Libc } {
-    if (back && s.trail.is_empty()) || (!back && s.ahead.is_empty()) { return }
+fn travel(mut s: App, mut win: ui.Window, back: bool)
+    needs { Sqlite, Files, std.sys.Fs, std.os.Libc, ui.WindowHost } {
     let root = shelf_key(s)
-    let dest = if back { take_place(mut s.trail,root,s.docs) } else { take_place(mut s.ahead,root,s.docs) }
-    if dest.path.is_empty() {
-        navigation_buttons(s)
-        note(s.ui,"文档已移出当前文集。")
-        return
-    }
+    let dest = if back { take_place(mut s.trail, root, s.docs) } else { take_place(mut s.ahead, root, s.docs) }
+    if dest.path.is_empty() { return }
     read_page(mut s)
     let previous = here(s)
     s.moving = true
     if previous.root == dest.root {
         let i: u64 = 0
         while i < s.docs.len() && s.docs[i].path != dest.path { i += 1 }
-        if i < s.docs.len() && s.doc != i { show(mut s,i,0) }
+        if i < s.docs.len() && s.doc != i { show_doc(mut s, mut win, i) }
+        else { reshape(mut s, mut win) }
     } else {
-        open_selection(mut s,dest.root,dest.path,false)
+        open_selection(mut s, mut win, dest.root, dest.path, false)
     }
     s.moving = false
-    if shelf_key(s)==dest.root && s.docs[s.doc].path==dest.path {
-        if back { s.ahead.push(move previous) } else { s.trail.push(move previous) }
-        s.pct = dest.pct
-        s.waiting = true
-        s.restore = true
-        Gtk.later(REVEAL)
+    if shelf_key(s) == dest.root && s.docs[s.doc].path == dest.path {
+        if back { push_place(mut s.ahead, move previous) }
+        else { push_place(mut s.trail, move previous) }
+        restore_progress(mut s, dest.pct)
     }
-    // Do not reinsert an unreachable external path. It would block older
-    // entries on every retry. This does not change the saved library.
-    navigation_buttons(s)
 }
 
-fn toggle_focus(mut s: App) needs { Gtk } {
-    if s.full { Gtk.unfullscreen(s.ui.window) }
-    else { Gtk.fullscreen(s.ui.window) }
-    // On macOS, wait for the same native transition as the green window button.
-    if !std.os.macos() { focus_view(mut s,!s.full) }
-}
-
-fn focus_view(mut s: App, full: bool) needs { Gtk } {
-    if s.full == full { return }
-    s.full = full
-    if s.full {
-        s.shelf = false
-        s.outline = false
-        Gtk.set_icon(s.ui.full_icon,c"view-restore-symbolic",1)
-    } else {
-        Gtk.set_icon(s.ui.full_icon,c"view-fullscreen-symbolic",1)
-        s.shelf = s.want_shelf && s.width >= 760
-        s.outline = s.want_outline && s.width >= 970
-    }
-    resize_view(s)
-    Gtk.later(RESHAPE)
+fn follow(mut s: App, mut win: ui.Window, row: u64)
+    needs { Sqlite, Files, std.sys.Fs, std.os.Libc, ui.WindowHost } {
+    if row >= s.docs[s.doc].blocks.len() { return }
+    let link = s.docs[s.doc].blocks[row].link.clone()
+    let i = linked_document(s.docs, s.doc, link)
+    if i >= s.docs.len() { return }
+    let dest = anchor(s.docs[i], link)
+    if i != s.doc { show_doc(mut s, mut win, i) }
+    else if dest < s.page.len() { remember_jump(mut s) }
+    reveal(mut s, dest)
 }

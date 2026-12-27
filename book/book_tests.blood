@@ -1,5 +1,21 @@
 namespace book
 
+priv fn has_span(b: Block, words: str, flags: u32) -> bool {
+    for run in b.spans {
+        if run.flags == flags && b.text[run.start..run.end] == words { return true }
+    }
+    false
+}
+
+test "nested emphasis, links and code use UTF-8 byte boundaries" {
+    let b = parse("🐈 [**标题** 和 `代码`](x.md)，**a *b* c**")[0]
+    assert b.text == "🐈 标题 和 代码，a b c"
+    assert has_span(b,"标题",LINK | BOLD)
+    assert has_span(b,"代码",LINK | MONO)
+    assert has_span(b,"b",BOLD | EMPHASIS)
+    assert has_span(b," c",BOLD)
+}
+
 test "Chinese headings are not deduplicated and levels are preserved" {
     let entries = parse("# 林间\n\n## 重复\n\n## 重复\n\n###### 小溪")
     assert entries.len() == 4
@@ -12,7 +28,11 @@ test "styled prose has a matching plain representation" {
     let entries = parse("**加粗** *斜体* ~~旧~~ `a < b` &amp; c  \n换行")
     assert entries[0].kind == "para"
     assert entries[0].text == "加粗 斜体 旧 a < b & c\n换行"
-    assert entries[0].markup == "<b>加粗</b> <i>斜体</i> <s>旧</s> <tt>a &lt; b</tt> &amp; c\n换行"
+    assert entries[0].spans.len() == 4
+    assert has_span(entries[0],"加粗",BOLD)
+    assert has_span(entries[0],"斜体",EMPHASIS)
+    assert has_span(entries[0],"旧",STRIKE)
+    assert has_span(entries[0],"a < b",MONO)
 }
 
 test "quoted paragraphs tasks numbered items and rules" {
@@ -35,24 +55,24 @@ test "table consumes escaped pipes with inline and code formatting" {
     assert entries[2].cells.len() == 2 && entries[2].cells[1].is_empty()
 }
 
-test "inline and block HTML remain escaped text and images retain only alt text" {
+test "inline and block HTML remain literal text and images retain only alt text" {
     let entries = parse("Hi <b>not bold</b> ![小*猫*](https://invalid.example/track)\n\n<script>alert(1)</script>")
     assert entries[0].text == "Hi <b>not bold</b> 小猫"
-    assert entries[0].markup == "Hi &lt;b&gt;not bold&lt;/b&gt; 小猫"
+    assert entries[0].spans.is_empty()
     assert entries[0].link.is_empty()
     assert entries[1].text == "<script>alert(1)</script>"
-    assert entries[1].markup == "&lt;script&gt;alert(1)&lt;/script&gt;"
+    assert entries[1].spans.is_empty()
 }
 
 test "reject schemes and absolute destinations and expose just the first local reference" {
     let entries = parse("[站](https://invalid.example/a.md) [一][r] [二](two.md)\n\n[r]: ../山野/一.MD#重复-1")
     assert entries[0].text == "站 一 二"
-    assert entries[0].markup == "站 <u>一</u> 二"
+    assert entries[0].spans.len() == 1 && has_span(entries[0],"一",LINK)
     assert entries[0].link == "../山野/一.MD#重复-1"
     for bad in ["javascript:evil.md","/etc/a.md","//host/a.md","file:///a.md","%2Fetc/a.md","a.txt","C:/a.md","%2e%2e/x.md"] {
         let blocks = parse("[x]($bad)")
         assert blocks[0].link.is_empty()
-        assert blocks[0].markup == "x"
+        assert blocks[0].text == "x" && blocks[0].spans.is_empty()
     }
 }
 
@@ -60,5 +80,5 @@ test "code preserves indentation and literal symbols" {
     let entries = parse("~~~blood\n  **bold** <i> & \n~~~")
     assert entries[0].kind == "code"
     assert entries[0].text == "  **bold** <i> & "
-    assert entries[0].markup == "  **bold** &lt;i&gt; &amp; "
+    assert entries[0].spans.is_empty()
 }

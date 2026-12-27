@@ -1,71 +1,116 @@
 namespace leaf
 
-fn mark_active(s: App, active: bool) needs { Gtk } {
-    if s.hit >= s.found.len() { return }
-    let block = s.layout.blocks[s.found[s.hit]]
-    if !active {
-        Gtk.class_remove(Gtk.context(block),c"match")
-        Gtk.mark(block,c"",c"",c"")
-        return
+fn shortcuts(text: str) -> str {
+    if !std.os.macos() { return text.clone() }
+    let keys = text.replace("Ctrl+Shift+","⇧⌘").replace("Ctrl+","⌘").replace("按住 Ctrl ","按住 ⌘ ")
+    let nav = keys.replace("Alt+←","⌘[").replace("Alt+→","⌘]")
+    nav.replace("Shift+F3","⇧⌘G").replace("F3","⌘G").replace("F11","⌃⌘F")
+}
+
+fn update_shelf(mut s: App) needs { Sqlite } {
+    s.stars = starred_paths(s.store, shelf_key(s))
+    if s.section == .Documents {
+        s.matches = search_docs(s.store, s.root, s.docs, s.query.trim())
+        s.saved = []
+    } else {
+        s.saved = library_rows(s.store, s.section == .Stars)
     }
-    Gtk.class_add(Gtk.context(block),c"match")
-    let colors = palette(s)
-    let query = if s.within { s.find_text.clone() } else { s.query.clone() }
-    provide { std.mem.Arena } {
-        Gtk.mark(block,std.ffi.CStr.from_str(query) ?? c"",
-            std.ffi.CStr.from_str(colors.hit_text) ?? c"#ffffff",
-            std.ffi.CStr.from_str(colors.hit) ?? c"#303030")
+}
+
+fn term(s: App) -> str {
+    std.text.lower(if s.within { s.find_text.trim() } else { s.query.trim() })
+}
+
+fn matches_in_article(mut s: App, hit: u64) {
+    s.found = find_blocks(s.docs[s.doc], term(s))
+    s.hit = valid_hit(hit, s.found.len())
+}
+
+fn reveal_match(mut s: App) {
+    if s.hit < s.found.len() {
+        let i = s.found[s.hit]
+        reveal(mut s, i)
     }
 }
 
-fn clear_hits(s: App) needs { Gtk } {
-    mark_active(s,false)
-    for i in s.found { Gtk.class_remove(Gtk.context(s.layout.blocks[i]),c"found") }
+fn end_find(mut s: App, mut win: ui.Window) needs { ui.WindowHost } {
+    if !s.within { return }
+    s.find_hit = s.hit
+    s.within = false
+    matches_in_article(mut s, 0)
+    reshape(mut s, mut win)
 }
 
-fn reset_matches(mut s: App, term: str) needs { Gtk } {
-    clear_hits(s)
-    s.found = find_blocks(s.docs[s.doc],term)
-    s.hit = if s.within { valid_hit(s.find_hit,s.found.len()) } else { 0u64 }
-    refresh_hits(s)
-}
-
-fn begin_find(mut s: App) needs { Gtk } {
+fn begin_find(mut s: App, mut win: ui.Window) needs { ui.WindowHost } {
     read_page(mut s)
     if !s.within {
         s.within = true
-        Gtk.visible(s.ui.find_bar,1)
-        reset_matches(mut s,s.find_text)
-        if !s.found.is_empty() {
-            // Inserting the find bar reduces the viewport height. In particular,
-            // the previous maximum scroll value is too small for the last hit.
-            s.pending = s.found[s.hit]
-            s.restore = false
-            s.waiting = true
-            Gtk.later(REVEAL)
-        }
+        let preferred = s.find_hit
+        matches_in_article(mut s, preferred)
+        reshape(mut s, mut win)
+        reveal_match(mut s)
     }
-    Gtk.focus(s.ui.find_entry)
-    Gtk.select_all(s.ui.find_entry,0,-1)
 }
 
-fn end_find(mut s: App) needs { Gtk } {
-    s.find_hit = s.hit
-    s.within = false
-    Gtk.visible(s.ui.find_bar,0)
-    reset_matches(mut s,s.query)
-    if Gtk.cursor(s.ui.search)==0 { Gtk.blur(s.ui.window,0) }
-}
-
-fn local_find(mut s: App, enter: bool) needs { Gtk, Library } {
-    let term = std.text.lower(entry_value(s.ui.find_entry).trim())
-    if term != s.find_text {
-        s.find_text = term.clone()
+fn edit_query(mut s: App, mut win: ui.Window, local: bool, move value: str) needs { Sqlite, ui.WindowHost } {
+    if local {
+        if !s.within { return }
+        s.find_text = move value
         s.find_hit = 0
-        reset_matches(mut s,term)
-        if !s.found.is_empty() {
-            let first = s.found[0]
-            reveal(mut s,first)
+    } else {
+        end_find(mut s, mut win)
+        s.section = .Documents
+        s.query = move value
+        update_shelf(mut s)
+    }
+    matches_in_article(mut s, 0)
+    reveal_match(mut s)
+}
+
+fn next_match(mut s: App, mut win: ui.Window, back: bool)
+    needs { Sqlite, Files, std.sys.Fs, std.os.Libc, ui.WindowHost } {
+    let count = s.found.len()
+    if count == 0 {
+        if !s.within && !s.query.is_empty() && !s.matches.is_empty() {
+            let i = s.matches[0]
+            show_doc(mut s, mut win, i)
         }
-    } else if enter { step_hit(mut s,NEXT) }
+        return
+    }
+    if metrics(s).page == 0.0 {
+        read_page(mut s)
+        reshape(mut s, mut win)
+    } else {
+        s.hit = if back { (s.hit + count - 1) % count } else { (s.hit + 1) % count }
+    }
+    reveal_match(mut s)
+}
+
+// Search and navigation can reveal the shelf without changing its saved preference.
+fn show_shelf(mut s: App) {
+    s.shelf = true
+    if s.width < 970.0 { s.outline = false }
+}
+
+fn switch_section(mut s: App, mut win: ui.Window, section: Section) needs { Sqlite, ui.WindowHost } {
+    bookmark(s)
+    show_shelf(mut s)
+    if s.within { s.find_hit = s.hit }
+    s.within = false
+    s.section = section
+    s.query = ""
+    matches_in_article(mut s, 0)
+    update_shelf(mut s)
+    reshape(mut s, mut win)
+}
+
+fn clear_records(mut s: App) needs { Sqlite } {
+    if s.sheet != .Confirm { return }
+    s.sheet = .Closed
+    if !clear_history(s.store) { s.notice = "未清空记录和索引。请关闭其他窗口重试，或使用支持 FTS5 的版本。"; return }
+    s.trail = []
+    s.ahead = []
+    s.cleared = true
+    s.notice = "已清空阅读记录和本地索引。收藏仍会保留。"
+    update_shelf(mut s)
 }

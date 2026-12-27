@@ -1,5 +1,5 @@
 Package {
     name: "reader"
-    ffi: Ffi {}
+    ffi: Ffi { symbols: ["mkfifo"] }
     caps: [.Fs]
 }

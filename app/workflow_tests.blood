@@ -1,0 +1,576 @@
+namespace leaf
+
+// Feed the desktop event path with coordinates measured from the live
+// scene. Only the native file picker, window and clipboard are isolated.
+priv struct Workflow {
+    app: App
+    win: ui.Window
+    scene: ui.Scene<Msg>
+    tick: u64 = 0
+}
+
+priv fn workflow(store: Store, path: str) -> Workflow
+    needs { ui.WindowHost, Sqlite, Files, std.sys.Fs, std.os.Libc } {
+    let s = new_app(store)
+    s.offscreen = true
+    load_settings(mut s)
+    let win = ui.Window.headless(.Light)
+    initial_document(mut s,mut win,path)
+    let scene = ui.Scene.open<Msg>(1024,s.width,s.height)
+    scene.prefer(.Instant)
+    frame(s,mut win,mut scene)
+    Workflow { app:move s, win:move win, scene:move scene }
+}
+
+priv fn Workflow.route_only(mut w: Workflow, kind: u32, a: i32, b: i32, mods: u32 = 0, delay: u64 = 1_000_000)
+    needs { ui.WindowHost, ui.desktop.Host, Sqlite, Files, std.sys.Fs, std.sys.Process, std.os.Libc } {
+    w.tick+=delay
+    route(mut w.app,mut w.win,mut w.scene,ui.engine.HostEvent { kind,a,b,mods,t_ns:w.tick })
+}
+
+priv fn Workflow.event(mut w: Workflow, kind: u32, a: i32, b: i32, mods: u32 = 0)
+    needs { ui.WindowHost, ui.desktop.Host, Sqlite, Files, std.sys.Fs, std.sys.Process, std.os.Libc } {
+    w.route_only(kind,a,b,mods,20_000_000)
+    frame(w.app,mut w.win,mut w.scene)
+}
+
+priv fn Workflow.key(mut w: Workflow, key: i32, mods: u32 = 1)
+    needs { ui.WindowHost, ui.desktop.Host, Sqlite, Files, std.sys.Fs, std.sys.Process, std.os.Libc } {
+    w.event(ui.engine.EV_KEY,key,0,mods)
+}
+
+priv fn Workflow.click(mut w: Workflow, id: ui.Id)
+    needs { ui.WindowHost, ui.desktop.Host, Sqlite, Files, std.sys.Fs, std.sys.Process, std.os.Libc } {
+    let box = w.scene.rect_of(id) ?? ui.Rect.zero()
+    assert box.w>0.0 && box.h>0.0
+    let x = ((box.x+box.w*0.5)*16.0).to_i32()
+    let y = ((box.y+box.h*0.5)*16.0).to_i32()
+    w.event(ui.engine.EV_MOVE,x,y)
+    w.event(ui.engine.EV_DOWN,x,y)
+    w.event(ui.engine.EV_UP,x,y)
+}
+
+priv fn toolbar_id() -> ui.Id { ui.key("reader").child("shell").child("toolbar") }
+priv fn panes_id() -> ui.Id { ui.key("reader").child("shell").child("panes") }
+priv fn shelf_id() -> ui.Id { panes_id().child("shelf") }
+priv fn page_id() -> ui.Id { panes_id().child("center").child("body").child("page") }
+priv fn sheet_id() -> ui.Id { ui.key("reader").child("overlay").child("sheet") }
+
+test "Workflow opens a file and a collection, cancels, follows links and returns" {
+    provide { std.sys.Host, std.os.Libc, ui.WindowHost, ui.desktop.Host.Memory, Sqlite, Files } {
+        let root = visible_fixture()?
+        defer { std.os.remove_all(root) ?? () }
+        let file = "$root/独立.md"
+        let shelf = "$root/中文文集"
+        std.os.mkdir(shelf,448)?
+        std.os.mkdir("$shelf/notes",448)?
+        std.sys.Fs.write(file,std.bytes.of_str("# 独立"))?
+        std.sys.Fs.write("$shelf/a.md",std.bytes.of_str("# 开始\n\n[阅读第二篇](notes/b.md)"))?
+        std.sys.Fs.write("$shelf/notes/b.md",std.bytes.of_str("# 第二篇\n\n凤尾蕨"))?
+        let store = init_store(":memory:")
+        defer close_library(store)
+        let w = workflow(store,"")
+        assert w.app.docs[w.app.doc].path=="工具箱/阅读指南.md"
+        let chosen = if std.os.windows() { file.replace("/","\\") } else { file.clone() }
+        ui.desktop.MemoryDesktopCtrl.push_open_reply(.Some([chosen]))
+        w.click(toolbar_id().child("open"))
+        assert w.app.root==file && w.app.file_only && w.app.docs.len()==1
+        ui.desktop.MemoryDesktopCtrl.push_open_reply(.None)
+        w.key(111,3)
+        assert w.app.root==file && w.app.notice.is_empty()
+        ui.desktop.MemoryDesktopCtrl.push_open_reply(.Some([shelf.clone()]))
+        w.click(toolbar_id().child("folder"))
+        assert w.app.root==shelf && !w.app.file_only && w.app.docs.len()==2
+        let calls = ui.desktop.MemoryDesktopCtrl.open_calls()
+        assert calls.len()==3
+        assert calls[0].can_choose_files && !calls[0].can_choose_directories
+        assert calls[0].allowed_extensions.contains("md") && calls[0].allowed_extensions.contains("markdown")
+        for i in 1..3 { assert calls[i].can_choose_directories && !calls[i].can_choose_files }
+        assert w.app.docs[0].blocks[1].link=="notes/b.md"
+        assert w.app.article.rows[1].glyphs[0].flags & book.LINK!=0
+        assert w.app.article.rows[1].glyphs[0].w>0.0
+        let glyph = w.app.article.rows[1].glyphs[0]
+        let box = w.scene.rect_of(page_id().index(1)) ?? ui.Rect.zero()
+        let x = ((box.x+glyph.x+glyph.w*0.5)*16.0).to_i32()
+        let y = ((box.y+w.app.article.rows[1].lines[0].y+5.0)*16.0).to_i32()
+        w.event(ui.engine.EV_DOWN,x,y)
+        assert w.app.article.focus.block==1
+        assert w.app.article.pressed_link
+        w.event(ui.engine.EV_UP,x,y)
+        assert w.app.docs[w.app.doc].path=="notes/b.md"
+        w.click(toolbar_id().child("back"))
+        assert w.app.doc==0
+        w.click(toolbar_id().child("forward"))
+        assert w.app.doc==1
+        w.click(shelf_id().child("files").child("documents").index(0))
+        assert w.app.doc==0
+        ui.desktop.MemoryDesktopCtrl.push_open_reply(.None)
+        w.key(111)
+        assert w.app.root==shelf && w.app.doc==0 && w.app.notice.is_empty()
+    }
+}
+
+priv fn Workflow.type_text(mut w: Workflow, text: str)
+    needs { ui.WindowHost, ui.desktop.Host, Sqlite, Files, std.sys.Fs, std.sys.Process, std.os.Libc } {
+    for scalar in text.chars() { w.event(ui.engine.EV_TEXT,0,scalar.to_i32()) }
+}
+
+priv fn workflow_article() -> str {
+    let source = "# 手记\n\n~~~blood\nlet x = 1 & 2\n~~~\n\n"
+    source.push("<script>alert(1)</script>\n\n[外部](https://invalid.example/a)\n\n![图片](https://invalid.example/a.png)\n\n")
+    for title in ["重复","这个标题非常长，换行以后仍然可以通过目录定位到正确的段落","重复"] {
+        source.push("## $title\n\n")
+        if title=="重复" { source.push("凤尾蕨\n\n") }
+        for i in 0..24 { source.push("第 $i 段，沿着山路寻找植物。\n\n") }
+    }
+    source
+}
+
+test "Workflow distinguishes duplicate headings and navigates Chinese matches in compact mode" {
+    provide { std.sys.Host, std.os.Libc, ui.WindowHost, ui.desktop.Host.Memory, Sqlite, Files } {
+        let root = visible_fixture()?
+        defer { std.os.remove_all(root) ?? () }
+        let path = "$root/手记.md"
+        std.sys.Fs.write(path,std.bytes.of_str(workflow_article()))?
+        let store = init_store(":memory:")
+        defer close_library(store)
+        let w = workflow(store,path)
+        assert w.app.headings.len()==4
+        assert w.app.docs[0].index.contains("<script>alert(1)</script>")
+        assert linked_document(w.app.docs,0,w.app.docs[0].blocks[3].link)==w.app.docs.len()
+        // Inspect the actual button command before the offscreen clipboard sink.
+        let copy = page_id().index(1).child("header").child("copy")
+        let box = w.scene.rect_of(copy) ?? ui.Rect.zero()
+        assert box.w>0.0 && box.h>0.0
+        let x = box.x+box.w*0.5
+        let y = box.y+box.h*0.5
+        w.scene.input_with(mut w.app,.Down { x,y },draw,on)
+        w.scene.input_with(mut w.app,.Up { x,y },draw,on)
+        assert w.app.actions==[Msg.CopyCode(1)]
+        assert w.app.docs[0].blocks[1].text.trim()=="let x = 1 & 2"
+        apply_actions(mut w.app,mut w.win,mut w.scene)
+        let toc = panes_id().child("outline").child("toc")
+        w.click(toc.index(1))
+        assert w.app.active==1
+        let first = w.app.page.offset()
+        w.click(toc.index(2))
+        assert w.app.active==2 && w.app.page.offset()>first
+        let middle = w.app.page.offset()
+        w.click(toc.index(3))
+        assert w.app.active==3 && w.app.page.offset()>middle
+        w.key(63273,0)
+        assert w.app.page.offset()==0
+        w.key(107)
+        w.type_text("凤尾蕨")
+        assert w.app.found.len()==2 && w.app.hit==0
+        w.key(13,0)
+        assert w.app.hit==1 && w.app.page.offset()>middle
+        w.click(shelf_id().child("find").child("previous"))
+        assert w.app.hit==0 && w.app.page.offset()<middle
+        w.key(27,0)
+        assert w.app.query.is_empty()
+        w.key(61)
+        assert w.app.size==18
+        w.key(45)
+        assert w.app.size==17
+        w.event(ui.engine.EV_RESIZE,710*16,770*16)
+        w.key(107)
+        assert w.app.shelf && w.scene.focused()==search_id()
+        w.scene.input_with(mut w.app,.Commit { text:"手记" },draw,on)
+        apply_actions(mut w.app,mut w.win,mut w.scene)
+        frame(w.app,mut w.win,mut w.scene)
+        assert w.app.query=="手记" && w.app.matches.len()==1
+    }
+}
+
+test "Workflow reopens a starred document with progress and typography from a private library" {
+    provide { std.sys.Host, std.os.Libc, ui.WindowHost, ui.desktop.Host.Memory, Sqlite, Files } {
+        let root = visible_fixture()?
+        defer { std.os.remove_all(root) ?? () }
+        let shelf = "$root/文集"
+        std.os.mkdir(shelf,448)?
+        std.sys.Fs.write("$shelf/a.md",std.bytes.of_str("# 第一篇"))?
+        std.sys.Fs.write("$shelf/b.md",std.bytes.of_str(workflow_article()))?
+        let db = checked_database_path("$root/leaf")
+        let store = init_store(db)
+        assert library_persistent(store)
+        let w = workflow(store,shelf)
+        w.key(100)
+        w.key(63235)
+        assert w.app.doc==1
+        w.click(toolbar_id().child("favorite"))
+        assert w.app.stars.len()==2
+        w.click(shelf_id().child("palettes").child("plum"))
+        w.click(toolbar_id().child("night"))
+        assert w.app.plum && w.app.dark
+        w.click(shelf_id().child("palettes").child("mono"))
+        assert !w.app.plum && w.app.dark
+        w.click(toolbar_id().child("night"))
+        assert !w.app.plum && !w.app.dark
+        w.click(shelf_id().child("palettes").child("plum"))
+        assert w.app.plum && !w.app.dark
+        w.click(toolbar_id().child("night"))
+        w.click(toolbar_id().child("type"))
+        assert w.app.sheet==.Type
+        w.click(sheet_id().child("字号").child("more"))
+        w.click(sheet_id().child("行距").child("more"))
+        w.click(sheet_id().child("栏宽").child("less"))
+        w.click(sheet_id().child("top").child("close"))
+        assert w.app.sheet==.Closed
+        w.click(panes_id().child("outline").child("toc").index(2))
+        let progress = w.app.pct
+        assert progress>0 && progress<10000
+        w.click(shelf_id().child("sections").child("recent"))
+        assert w.app.section==.Recent && w.app.saved.len()==2
+        assert position(store,shelf,"b.md")==progress
+        close_library(store)
+
+        let reopened = init_store(db)
+        defer close_library(reopened)
+        let next = workflow(reopened,"")
+        assert next.app.section==.Recent && next.app.root.is_empty()
+        assert next.app.size==18 && next.app.spacing==3 && next.app.column==650
+        assert next.app.dark && next.app.plum
+        next.key(51)
+        assert next.app.section==.Stars && next.app.saved.len()==2
+        let i = if next.app.saved[0].path=="b.md" { 0u64 } else { 1u64 }
+        next.click(shelf_id().child("files").child("stars").index(i))
+        assert next.app.root==shelf && next.app.doc==1 && next.app.page.offset()>0
+        assert next.app.pct==progress
+        next.key(48)
+        assert next.app.size==17 && next.app.spacing==2 && next.app.column==700
+    }
+}
+
+test "Workflow refreshes the folder index after an atomic edit and forgets history without losing stars" {
+    provide { std.sys.Host, std.os.Libc, ui.WindowHost, ui.desktop.Host.Memory, Sqlite, Files } {
+        let root = visible_fixture()?
+        defer { std.os.remove_all(root) ?? () }
+        let shelf = "$root/文集"
+        std.os.mkdir(shelf,448)?
+        std.sys.Fs.write("$shelf/a.md",std.bytes.of_str("# 第一篇"))?
+        std.sys.Fs.write("$shelf/b.md",std.bytes.of_str("# 第二篇\n\n旧关键词"))?
+        let store = init_store(":memory:")
+        defer close_library(store)
+        let w = workflow(store,shelf)
+        let monitor = watch_open()
+        defer watch_end(move monitor)
+        watch_sync(mut monitor,w.app.root,w.app.file_only,mut w.app.watch_seed)
+        assert index_search(store,shelf,"旧关键词")==[1u64]
+        std.sys.Fs.write("$root/替换",std.bytes.of_str("# 第二篇\n\n蓝色**鸢尾**花"))?
+        std.sys.Fs.rename("$root/替换","$shelf/b.md")?
+        assert await_edit(mut monitor,3000)
+        reload(mut w.app,mut w.win)
+        w.scene.invalidate()
+        frame(w.app,mut w.win,mut w.scene)
+        assert w.app.doc==0 && index_search(store,shelf,"旧关键词").is_empty()
+        assert index_search(store,shelf,"蓝色鸢尾花")==[1u64]
+        w.key(107)
+        w.type_text("蓝色鸢尾花")
+        assert w.app.matches==[1u64]
+        w.key(13,0)
+        assert w.app.doc==1
+        w.key(27,0)
+        w.key(100)
+        w.click(shelf_id().child("sections").child("recent"))
+        let clear = shelf_id().child("files").child("recent").child("clear")
+        let choices = sheet_id().child("choices")
+        w.click(clear)
+        assert w.app.sheet==.Confirm
+        w.click(choices.child("cancel"))
+        assert w.app.sheet==.Closed && library_rows(store,false).len()==2
+        w.click(clear)
+        w.click(choices.child("confirm"))
+        assert w.app.cleared && w.app.saved.is_empty() && w.app.trail.is_empty()
+        w.key(114)
+        bookmark(w.app)
+        assert library_rows(store,false).is_empty()
+        assert index_search(store,shelf,"蓝色鸢尾花").is_empty()
+        let stars = library_rows(store,true)
+        assert stars.len()==1 && stars[0].path=="b.md" && stars[0].pct==0
+    }
+}
+
+test "Workflow keeps a single file private until the replacement directory is explicitly selected" {
+    provide { std.sys.Host, std.os.Libc, ui.WindowHost, ui.desktop.Host.Memory, Sqlite, Files } {
+        let root = visible_fixture()?
+        defer { std.os.remove_all(root) ?? () }
+        let path = "$root/原文.md"
+        std.sys.Fs.write(path,std.bytes.of_str("# 原文"))?
+        let store = init_store(":memory:")
+        defer close_library(store)
+        let w = workflow(store,path)
+        w.key(100)
+        std.os.rename(path,"$root/备份.md")?
+        std.os.mkdir(path,448)?
+        std.sys.Fs.write("$path/原文.md",std.bytes.of_str("# 同名文档"))?
+        std.sys.Fs.write("$path/其他.md",std.bytes.of_str("# 私有内容"))?
+        w.key(114)
+        assert !w.app.notice.is_empty() && w.app.file_only && w.app.docs.len()==1
+        assert w.app.docs[0].blocks[0].text=="原文"
+        w.key(51)
+        w.click(shelf_id().child("files").child("stars").index(0))
+        assert w.app.file_only && w.app.docs.len()==1
+        // A picker result that changed type before import cannot broaden access.
+        ui.desktop.MemoryDesktopCtrl.push_open_reply(.Some([path.clone()]))
+        w.key(111)
+        assert w.app.file_only && w.app.docs.len()==1
+        assert index_search(store,path,"私有内容").is_empty()
+        ui.desktop.MemoryDesktopCtrl.push_open_reply(.Some([path.clone()]))
+        w.key(111,3)
+        assert !w.app.file_only && w.app.docs.len()==2 && w.app.notice.is_empty()
+        assert index_search(store,path,"私有内容").len()==1
+    }
+}
+
+test "Workflow keeps a manually turned page when a search is open during refresh" {
+    provide { std.sys.Host, std.os.Libc, ui.WindowHost, ui.desktop.Host.Memory, Sqlite, Files } {
+        let root = visible_fixture()?
+        defer { std.os.remove_all(root) ?? () }
+        std.sys.Fs.write("$root/a.md",std.bytes.of_str(workflow_article()))?
+        std.sys.Fs.write("$root/b.md",std.bytes.of_str("# 另一篇"))?
+        let store = init_store(":memory:")
+        defer close_library(store)
+        for key in [107i32,102] {
+            let w = workflow(store,root)
+            w.key(key)
+            w.type_text("凤尾蕨")
+            assert w.app.found.len()==2 && w.app.hit==0
+            let first = w.app.page.offset()
+            w.key(63277,0)
+            let turned = w.app.page.offset()
+            let pct = w.app.pct
+            assert turned>first && pct>0 && pct<10000
+            // Ctrl+R and an editor replacing a neighboring file use the
+            // same reload path. Neither is a new request to jump to a match.
+            w.key(114)
+            assert w.app.pct==pct && w.app.hit==0 && w.app.found.len()==2
+            std.sys.Fs.write("$root/replacement",std.bytes.of_str("# 更新 $key"))?
+            std.sys.Fs.rename("$root/replacement","$root/b.md")?
+            reload(mut w.app,mut w.win)
+            assert w.app.pct==pct && w.app.docs[1].index.contains("更新 $key")
+            w.key(13,0)
+            assert w.app.hit==1 && w.app.page.offset()>turned
+        }
+    }
+}
+
+test "Keyboard search replaces the previous collection and article queries" {
+    provide { std.sys.Host, std.os.Libc, ui.WindowHost, ui.desktop.Host.Memory, Sqlite, Files } {
+        let store = init_store(":memory:")
+        defer close_library(store)
+        let w = workflow(store,"")
+        w.key(107)
+        w.type_text("植物志")
+        w.key(107)
+        w.type_text("雨天书单")
+        assert w.app.query=="雨天书单" && w.app.matches.len()==1
+        w.key(102)
+        w.type_text("查找")
+        w.key(102)
+        w.type_text("阅读")
+        assert w.app.find_text=="阅读" && w.app.query=="雨天书单"
+        w.key(27,0)
+        w.key(102)
+        w.scene.input_with(mut w.app,.Commit { text:"中文" },draw,on)
+        apply_actions(mut w.app,mut w.win,mut w.scene)
+        assert w.app.find_text=="中文"
+        w.key(27,0)
+        w.key(98)
+        assert !w.app.shelf
+        // Reopen the hidden shelf and type before the next frame.
+        route(mut w.app,mut w.win,mut w.scene,key_event(107,1))
+        w.type_text("植物志")
+        assert w.app.query=="植物志"
+    }
+}
+
+test "Keyboard search ignores empty Enter and keeps the sidebar preference" {
+    provide { std.sys.Host, std.os.Libc, ui.WindowHost, ui.desktop.Host.Memory, Sqlite, Files } {
+        let store = init_store(":memory:")
+        defer close_library(store)
+        let w = workflow(store,"")
+        w.key(98)
+        assert !w.app.shelf && !w.app.want_shelf
+        w.key(107)
+        assert w.app.shelf && !w.app.want_shelf
+        w.key(13,0)
+        assert !w.app.within && w.scene.focused()==search_id()
+        w.type_text("  ")
+        let before = w.app.doc
+        w.key(13,2)
+        assert w.app.doc==before && !w.app.within && w.scene.focused()==search_id()
+        w.key(27,0)
+        assert w.app.shelf && !w.app.want_shelf
+        w.key(103)
+        assert w.app.within && w.scene.focused()==find_id()
+    }
+}
+
+test "Keyboard search returns from a compact collection to the article on one Escape" {
+    provide { std.sys.Host, std.os.Libc, ui.WindowHost, ui.desktop.Host.Memory, Sqlite, Files } {
+        let store = init_store(":memory:")
+        defer close_library(store)
+        let w = workflow(store,"")
+        w.event(ui.engine.EV_RESIZE,480*16,650*16)
+        w.key(107)
+        w.type_text("雨天书单")
+        assert metrics(w.app).page==0.0 && w.app.matches.len()==1
+        w.key(27,0)
+        assert w.app.query.is_empty() && !w.app.shelf && metrics(w.app).page>0.0
+        assert w.scene.focused().is_none() && w.scene.rect_of(page_id()) is .Some(_)
+    }
+}
+
+// A single poll delivers several edits before the next frame is drawn.
+priv fn Workflow.batch_text(mut w: Workflow, text: str)
+    needs { ui.WindowHost, ui.desktop.Host, Sqlite, Files, std.sys.Fs, std.sys.Process, std.os.Libc } {
+    for ch in text.chars() { w.route_only(ui.engine.EV_TEXT,0,ch.to_i32()) }
+}
+
+test "Batched input in the search field keeps every character" {
+    provide { std.sys.Host, std.os.Libc, ui.WindowHost, ui.desktop.Host.Memory, Sqlite, Files } {
+        let root = visible_fixture()?
+        defer { std.os.remove_all(root) ?? () }
+        std.sys.Fs.write("$root/Alder.md",std.bytes.of_str("# Alder\n"))?
+        std.sys.Fs.write("$root/Birch.md",std.bytes.of_str("# Birch\n\nAn exact specimen. 中文检索。\n"))?
+        let store = init_store(":memory:")
+        defer close_library(store)
+        let w = workflow(store,root)
+        assert w.app.docs.len()==2 && w.app.doc==0
+        w.route_only(ui.engine.EV_KEY,107,0,1)
+        assert w.scene.focused()==search_id()
+        w.batch_text("specimen")
+        frame(w.app,mut w.win,mut w.scene)
+        assert w.app.query=="specimen"
+        assert w.app.matches==[1u64]
+        w.key(13,0)
+        assert w.app.doc==1
+        w.route_only(ui.engine.EV_KEY,102,0,1)
+        w.batch_text("中文检索")
+        frame(w.app,mut w.win,mut w.scene)
+        assert w.app.find_text=="中文检索"
+        assert w.app.found==[1u64] && w.app.query=="specimen"
+    }
+}
+
+test "Reader thumb keeps the grabbed point while dragging and releases without a jump" {
+    provide { std.sys.Host, std.os.Libc, ui.WindowHost, ui.desktop.Host.Memory, Sqlite, Files } {
+        let root = visible_fixture()?
+        defer { std.os.remove_all(root) ?? () }
+        let path = "$root/手记.md"
+        std.sys.Fs.write(path,std.bytes.of_str(workflow_article()))?
+        let store = init_store(":memory:")
+        defer close_library(store)
+        let w = workflow(store,path)
+        let id = panes_id().child("center").child("body").child("rail")
+        let rail = w.scene.rect_of(id) ?? ui.Rect.zero()
+        let span = extent(w.app)
+        assert rail.h>300.0 && span>ui.engine.units(rail.h)
+        let h = std.num.max(24.0,rail.h*rail.h/(rail.h+ui.engine.points(span)))
+        let x = ((rail.x+rail.w*0.5)*16.0).to_i32()
+        let top = (rail.y*16.0).to_i32()
+        let y = top+(h*8.0).to_i32()
+        w.event(ui.engine.EV_MOVE,x,y)
+        w.event(ui.engine.EV_DOWN,x,y)
+        assert w.app.page.offset()==0
+        w.event(ui.engine.EV_UP,x,y)
+        assert w.app.page.offset()==0 && w.app.pct==0
+        // Grab off-centre. Half of the available travel means half a book.
+        let from = top+(h*3.0).to_i32()
+        let mid = from+((rail.h-h)*8.0).to_i32()
+        w.event(ui.engine.EV_DOWN,x,from)
+        w.event(ui.engine.EV_MOVE,x,mid)
+        assert w.app.pct>=4997 && w.app.pct<=5003
+        let held = w.app.page.offset()
+        w.event(ui.engine.EV_UP,x,mid)
+        assert w.app.page.offset()==held
+        w.event(ui.engine.EV_DOWN,x,mid)
+        w.event(ui.engine.EV_UP,x,mid)
+        assert w.app.page.offset()==held
+        w.event(ui.engine.EV_DOWN,x,mid)
+        w.event(ui.engine.EV_MOVE,x,mid+160)
+        assert w.app.page.offset()>held
+        w.event(ui.engine.EV_UP,x,mid)
+        assert w.app.page.offset()==held
+        let bottom = ((rail.y+rail.h)*16.0).to_i32()
+        w.event(ui.engine.EV_DOWN,x,mid)
+        w.event(ui.engine.EV_UP,x,bottom+128)
+        assert w.app.page.offset()==span && w.app.pct==10000
+        // A click in the empty track still seeks.
+        w.event(ui.engine.EV_DOWN,x,top+1)
+        w.event(ui.engine.EV_UP,x,top+1)
+        assert w.app.page.offset()==0
+    }
+}
+
+test "Enter follows the focused collection field without editing its query" {
+    provide { std.sys.Host, std.os.Libc, ui.WindowHost, ui.desktop.Host.Memory, Sqlite, Files } {
+        let root = visible_fixture()?
+        defer { std.os.remove_all(root) ?? () }
+        let path = "$root/手记.md"
+        std.sys.Fs.write(path,std.bytes.of_str(workflow_article()))?
+        let store = init_store(":memory:")
+        defer close_library(store)
+        let w = workflow(store,path)
+        w.key(107)
+        w.type_text("山路")
+        let docs = w.app.found.clone()
+        assert docs.len()==72
+        w.key(102)
+        w.type_text("凤尾蕨")
+        let local = w.app.found.clone()
+        assert local.len()==2
+        w.click(search_id())
+        assert w.scene.focused()==search_id()
+        w.key(13,0)
+        assert !w.app.within && w.app.query=="山路" && w.app.found==docs
+        assert w.app.hit==1 && w.app.pinned==.Some(docs[1])
+        w.key(13,2)
+        assert w.app.hit==0 && w.app.pinned==.Some(docs[0])
+        w.key(102)
+        assert w.app.within && w.app.find_text=="凤尾蕨" && w.app.found==local
+        w.key(13,0)
+        assert w.app.hit==1 && w.app.pinned==.Some(local[1])
+    }
+}
+
+test "Minimum thumb and hidden column preserve exact long article jumps" {
+    provide { std.sys.Host, std.os.Libc, ui.WindowHost, ui.desktop.Host.Memory, Sqlite, Files } {
+        let root = visible_fixture()?
+        defer { std.os.remove_all(root) ?? () }
+        let path = "$root/长篇.md"
+        let text = std.text.repeat("## 山路\n\n山路弯弯，过了山腰的茶园，再顺着溪水向前走一段。\n\n",600)
+        std.sys.Fs.write(path,std.bytes.of_str(text))?
+        let store = init_store(":memory:")
+        defer close_library(store)
+        set_pref(store,"window-width",480)
+        set_pref(store,"window-height",650)
+        let w = workflow(store,path)
+        let id = panes_id().child("center").child("body").child("rail")
+        let rail = w.scene.rect_of(id) ?? ui.Rect.zero()
+        let span = extent(w.app)
+        assert rail.h>300.0 && rail.h*rail.h/(rail.h+ui.engine.points(span))<24.0
+        let x = ((rail.x+rail.w*0.5)*16.0).to_i32()
+        // Press one point below the top of a minimum-sized thumb.
+        for block in [0u64,279,750,1199] {
+            reveal(mut w.app,block)
+            frame(w.app,mut w.win,mut w.scene)
+            let offset = w.app.page.offset()
+            let y = ((rail.y+(rail.h-24.0)*offset.to_f32()/span.to_f32()+1.0)*16.0).to_i32()
+            w.event(ui.engine.EV_MOVE,x,y)
+            w.event(ui.engine.EV_DOWN,x,y)
+            w.event(ui.engine.EV_UP,x,y)
+            assert w.app.page.offset()==offset && w.app.pinned==.Some(block)
+        }
+        reveal(mut w.app,397)
+        w.key(98)
+        for width in [510i32,350,602,436,550,480] {
+            w.event(ui.engine.EV_RESIZE,width*16,650*16)
+            assert metrics(w.app).page==0.0
+        }
+        w.key(27,0)
+        assert w.app.pinned==.Some(397) && w.app.article.style.width==432.0
+        assert w.app.tops[397]-w.app.page.offset()==ui.engine.units(20.0)
+    }
+}

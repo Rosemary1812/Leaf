@@ -1,0 +1,62 @@
+namespace setup
+
+// Load the upstream UI package together with its native backends. Their
+// package-relative source paths must match the layout in the Blood repository.
+const TAG: str = "v0.0.22"
+const REVISION: str = "0d07ddcf89721ce27cff19f8a346029fc0f28937"
+
+fn output(argv: Vec<str>) -> str needs { std.sys.Process, std.sys.Stdio } fails { std.sys.IoError } {
+    let cmd = std.sys.command(argv[0])
+    for i in 1..argv.len() { std.sys.arg(mut cmd, argv[i]) }
+    let out = std.sys.Process.run_status(cmd)?
+    if !(out.status is .Code(0)) {
+        std.sys.Stdio.eprintln(out.stderr)
+        fail std.sys.io(.Invalid, "${argv[0]} failed: ${out.status}")
+    }
+    out.stdout.trim().clone()
+}
+
+fn install() needs { std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.Stdio, std.os.Libc }
+        fails { std.sys.IoError } {
+    if !std.sys.Fs.exists("../app/package.blood")? || !std.sys.Fs.exists("src/package.blood")? {
+        fail std.sys.io(.Invalid, "run from the setup directory")
+    }
+    if std.sys.Fs.exists("../pkg")? {
+        let stamp = std.sys.Fs.read_text("../pkg/.bloodslide-revision") ?? ""
+        if stamp.trim() == REVISION {
+            for member in ["ui", "abi", "image", "verify", "walk", "watch", "zip"] {
+                if !std.sys.Fs.exists("../pkg/$member/package.blood")? {
+                    fail std.sys.io(.NotFound, "incomplete SDK, move pkg aside and run setup again")
+                }
+            }
+            return
+        }
+        fail std.sys.io(.Exists, "move the existing pkg directory first")
+    }
+    let repo = std.sys.Env.var("BLOODSLIDE_BLOOD_REPO") ?? "https://github.com/anomalyco/blood.git"
+    let dir = match try std.os.temp_dir(".", "sdk") {
+        .Ok(path) => path.clone()
+        .Err(e) => fail std.sys.io(.Invalid, "could not stage SDK: ${e}")
+    }
+    defer { std.os.remove_all(dir) ?? () }
+    let _ = output(["git", "clone", "--bare", "--quiet", "--depth=1", "--single-branch",
+        "--branch", TAG, "--", repo, "$dir/blood.git"])?
+    let git = "--git-dir=$dir/blood.git"
+    if output(["git", git.clone(), "rev-parse", "HEAD"])? != REVISION {
+        fail std.sys.io(.Invalid, "unexpected upstream Blood revision")
+    }
+    let _ = output(["git", git, "archive", "--format=tar", "--output=$dir/sdk.tar", REVISION,
+        "pkg/ui", "pkg/abi", "pkg/image", "pkg/verify", "pkg/walk", "pkg/watch", "pkg/zip"])?
+    let _ = output([if std.os.windows() { "tar.exe" } else { "tar" }, "-xf", "$dir/sdk.tar", "-C", dir.clone()])?
+    std.sys.write_text("$dir/pkg/.bloodslide-revision", REVISION)?
+    std.sys.Fs.rename("$dir/pkg", "../pkg")?
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.Stdio } {
+    provide { std.os.Libc } {
+        match try install() {
+            .Ok(_) => { std.sys.Stdio.eprintln("Blood SDK $TAG ($REVISION)"); 0 }
+            .Err(err) => { std.sys.Stdio.eprintln("${err}"); 1 }
+        }
+    }
+}

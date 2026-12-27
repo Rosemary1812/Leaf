@@ -17,19 +17,21 @@ test "image candidates require a standalone relative bitmap and preserve plain a
     }
 }
 
-test "lexical coloring preserves text and escapes markup" {
+test "lexical roles preserve the original source and cannot create styles from tags" {
     let code = "pub fn test() { let n = 42 } // <b>&"
-    let s = highlight(code, "blood", Style {})
-    assert s.contains("<b>pub</b>")
-    assert s.contains("<i>// &lt;b&gt;&amp;</i>")
-    assert s.contains(">42</span>")
-    assert highlight(" <b>&\n", "unknown", Style { plum: true }) == " &lt;b&gt;&amp;\n"
-    assert highlight("def f(): # comment", "py", Style { night: true }).contains("<b>def</b>")
-    assert highlight("echo \"ok\"", "sh", Style { plum: true, night: true }).contains("<b>echo</b>")
-    assert highlight("{\"foo\": true}", "json", Style { plum: true, night: true }).contains("<b>true</b>")
-    assert highlight("fn f() {}", "rust", Style { night: true }).contains("<b>fn</b>")
+    let b = parse("~~~blood\n$code\n~~~")[0]
+    assert b.text == code
+    assert has_span(b,"pub",KEYWORD) && has_span(b,"// <b>&",COMMENT)
+    assert has_span(b,"42",NUMBER)
+    assert highlight(" <b>&\n", "unknown").is_empty()
     for lang in ["js","ts","typescript"] {
-        assert highlight("const s = \"// safe\";",lang,Style { plum: true }).contains("<b>const</b>")
+        let script = parse("~~~$lang\nconst s = \"// safe\";\n~~~")[0]
+        assert has_span(script,"const",KEYWORD) && has_span(script,"\"// safe\"",STRING)
+        assert script.spans.len() == 2
+    }
+    for sample in ["py\ndef f(): # comment","sh\necho \"ok\"","json\n{\"foo\": true}","rust\nfn f() {}"] {
+        let block = parse("~~~$sample\n~~~")[0]
+        assert block.spans.any { span => span.flags == KEYWORD }
     }
 }
 
@@ -37,29 +39,22 @@ test "unavailable images have explicit captions and never include a remote URL" 
     for sample in ["![湖边](https://example.org/track.jpg)", "![湖边](../x.png)", "![湖边](.hidden.png)", "![湖边](a.svg)", "![湖边](a.gif)", "![湖边](javascript:test)"] {
         let b = parse(sample)[0]
         assert b.image.is_empty() && b.text == "湖边"
-        assert b.markup == "<i>图片未加载</i>   ·   湖边"
+        assert b.unavailable
     }
     let empty = parse("![](https://example.org/a.png)")[0]
-    assert empty.markup == "<i>图片未加载</i>"
+    assert empty.unavailable && empty.text == "图片"
     let missing = parse("![](images/missing.jpg)")[0]
     assert missing.text == "missing.jpg" && missing.image == "images/missing.jpg"
     let hostile = parse("![<b>&](data:abc)")[0]
-    assert hostile.markup.contains("&lt;b&gt;&amp;")
+    assert hostile.unavailable && hostile.text.contains("<b>&") && hostile.spans.is_empty()
 }
 
-test "all palettes produce escaped lexical markup and large code falls back to plain text" {
-    let mono = highlight("fn", "blood", Style {})
-    let dark = highlight("fn", "blood", Style { night: true })
-    let plum = highlight("fn", "blood", Style { plum: true })
-    let night = highlight("fn", "blood", Style { plum: true, night: true })
-    assert mono.contains("#222222") && dark.contains("#f8f8f8")
-    assert plum.contains("#762453") && night.contains("#ffb3d2")
+test "long listings and excessive tokens still display as plain text" {
     let mixed = std.text.repeat("pub fn 你好() { /* & */ } \n",3000)
-    let large = highlight(mixed,"blood",Style {})
-    assert large.contains("&amp;") && !large.contains("<span")
-    let dense = highlight(std.text.repeat("42 ",5000),"python",Style {})
-    assert dense.ends_with("42 42 42 ")
-    assert highlight("<tag>",r"python<script>",Style {}) == "&lt;tag&gt;"
+    assert highlight(mixed,"blood").is_empty()
+    let dense = highlight(std.text.repeat("42 ",5000),"python")
+    assert dense.len() == 4096 && dense[4095].end == 12287
+    assert highlight("<tag>",r"python<script>").is_empty()
 }
 
 test "long mixed Unicode, Markdown, code and math preserve block order and boundaries" {
@@ -69,8 +64,8 @@ test "long mixed Unicode, Markdown, code and math preserve block order and bound
     for i in 0..512 {
         let start = i * 4
         assert blocks[start].kind == "heading"
-        assert blocks[start+1].markup.contains("∑<sub>k=1</sub><sup>n</sup>")
+        assert blocks[start+1].text.contains("∑k=1n") && has_span(blocks[start+1],"k=1",SUB)
         assert blocks[start+2].lang == "ts" && blocks[start+2].text == "const s = '<&>';"
-        assert blocks[start+3].kind == "math" && blocks[start+3].markup.contains("γ")
+        assert blocks[start+3].kind == "math" && has_span(blocks[start+3],"γ",OVERLINE)
     }
 }

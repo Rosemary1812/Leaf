@@ -1,0 +1,238 @@
+namespace leaf
+
+// Exercise the production importer, monitor, texture lifecycle and reader UI.
+// No desktop, display input or persistent library is used by this test.
+priv fn media_document() -> str {
+    "# 图表\n\n![River](assets/river%20green.png)\n\n![Lake](assets/lake.jpg)\n\n~~~mermaid\nflowchart LR\nA[选择文件] --> B{类型}\nB -->|支持| C(阅读)\nB -->|其他| D[预览源码]\n~~~"
+}
+
+priv fn media_patch(red: bool) -> image.Image {
+    let pixels = Vec.filled<u8>(400*56*4,255)
+    for i in 0..400u64*56 {
+        pixels[4*i] = if red { 224 } else { 0 }
+        pixels[4*i+1] = if red { 52 } else { 163 }
+        pixels[4*i+2] = if red { 77 } else { 72 }
+    }
+    image.Image { w:400, h:56, pixels:move pixels }
+}
+
+priv fn count_patch(screen: image.Image, red: bool) -> u64 {
+    let count: u64 = 0
+    for i in 0..screen.pixels.len()/4 {
+        let r = screen.pixels[4*i]
+        let g = screen.pixels[4*i+1]
+        let b = screen.pixels[4*i+2]
+        if red {
+            if r >= 220 && r <= 228 && g >= 48 && g <= 56 && b >= 73 && b <= 81 { count += 1 }
+        } else if r <= 5 && g >= 158 && g <= 168 && b >= 67 && b <= 77 { count += 1 }
+    }
+    count
+}
+
+priv fn media_frame(s: App, mut win: ui.Window, mut scene: ui.Scene<Msg>, output: str) -> image.Image
+    needs { ui.WindowHost, std.sys.Fs } fails { std.sys.IoError, image.Error } {
+    scene.invalidate()
+    let kind = scene.step_host_with(s,mut win,draw)
+    let _ = win.present_offscreen(mut scene,kind,false)
+    assert win.screenshot(output)
+    let bytes = std.sys.Fs.read_regular_bounded_nofollow(output,16_777_216)?
+    image.decode(bytes.view_of(),image.Caps { max_pixels:4_000_000 })?
+}
+
+// Test the line between two nodes, away from either label or border. A
+// missing canvas should fail even if the text and rounded boxes survive.
+priv fn has_wire(screen: image.Image, s: App, i: u64) -> bool {
+    let row = s.article.rows[i]
+    let graph = row.graph
+    if graph.edges.is_empty() { return false }
+    let (a,b) = edge_ends(graph,graph.edges[0])
+    ink_near(screen,s,i,(a.x+b.x)*0.5,(a.y+b.y)*0.5)
+}
+
+priv fn ink_near(screen: image.Image, s: App, i: u64, dx: f32, dy: f32) -> bool {
+    let g = metrics(s)
+    let left = g.left+(g.page-g.column)*0.5
+    let top = g.height-g.body+ui.engine.points(s.tops[i]-s.page.offset())+s.article.rows[i].top
+    let x = (left+dx).to_u64()
+    let y = (top+dy).to_u64()
+    let dark: u64 = 0
+    let width = screen.w.to_u64()
+    if x < 6 || y < 6 || x+6 >= width || y+6 >= screen.h.to_u64() { return false }
+    for yy in y-5..y+6 {
+        for xx in x-5..x+6 {
+            if screen.pixels[(yy*width+xx)*4] < 208 { dark += 1 }
+        }
+    }
+    dark >= 6
+}
+
+// Keep the original rejected-file scenarios in the same native path as the
+// successful decodes. An oversized header is declined before codec allocation.
+priv fn rejected_media(root: str, shelf: str, doc: str, red: Vec<u8>)
+    needs { std.os.Libc, std.sys.Fs, std.sys.Process } fails { std.os.Errno, std.sys.IoError } {
+    std.os.mkdir("$root/outside",448)?
+    std.sys.Fs.write("$root/outside/private.png",red)?
+    std.sys.Fs.write("$shelf/.hidden.png",red)?
+    if !std.os.windows() {
+        std.os.symlink("$root/outside/private.png","$shelf/link.png")?
+        std.os.symlink("$root/outside","$shelf/nested")?
+        std.os.link("$root/outside/private.png","$shelf/hard.png")?
+        let cmd = std.sys.command("/usr/bin/mkfifo")
+        std.sys.arg(mut cmd,"$shelf/pipe.png")
+        assert std.sys.Process.run_status(cmd)?.status is .Code(0)
+    }
+    let large = Vec.filled<u8>(8_388_609,0)
+    for i in 0..red.len() { large[i] = red[i] }
+    std.sys.Fs.write("$shelf/huge.png",large)?
+    let oversized = red.clone()
+    oversized[18] = 15
+    oversized[19] = 161
+    oversized[22] = 15
+    oversized[23] = 160
+    assert !image_header(oversized.view_of(),true)
+    std.sys.Fs.write("$shelf/pixels.png",oversized)?
+    std.sys.Fs.write("$shelf/fake.png",std.bytes.of_str("<svg><script>throw 1</script></svg>"))?
+    let source = "# 不可用的图片"
+    for path in ["pixels.png","link.png","nested/private.png","hard.png",".hidden.png","../outside/private.png",
+                 "huge.png","fake.png","pipe.png","https://example.invalid/test.jpg","file:///tmp/no.jpg"] {
+        source.push("\n\n![No]($path)")
+    }
+    std.sys.Fs.write(doc,std.bytes.of_str(source))?
+}
+
+priv fn refresh_media(mut s: App, mut win: ui.Window, mut monitor: Monitor)
+    needs { Files, Sqlite, std.os.Libc, std.sys.Fs, std.sys.Clock, ui.WindowHost } {
+    assert await_edit(mut monitor,4000)
+    reload(mut s,mut win)
+    watch_sync(mut monitor,s.root,s.file_only,mut s.watch_seed)
+}
+
+test "Offscreen reader media" {
+    provide { std.sys.Host, std.os.Libc, FontConfig, ui.WindowHost, ui.desktop.Host.Memory, Sqlite, Files } {
+        if (std.sys.Env.var("BLOODSLIDE_MEDIA_TEST") ?? "") != "1" { return }
+        prefer_cjk()
+        let root = visible_fixture()?
+        defer { std.os.remove_all(root) ?? () }
+        let shelf = "$root/shelf"
+        let doc = "$shelf/A.md"
+        let png = "$shelf/assets/river green.png"
+        let output = "$root/screen.png"
+        std.os.mkdir(shelf,448)?
+        std.os.mkdir("$shelf/assets",448)?
+        let red = image.png_encode(media_patch(true))?
+        std.sys.Fs.write(png,red)?
+        std.sys.Fs.write("$shelf/assets/lake.jpg",image.jpeg_encode(media_patch(false),99)?)?
+        std.sys.Fs.write(doc,std.bytes.of_str(media_document()))?
+
+        let store = init_store(":memory:")
+        defer close_library(store)
+        let s = new_app(store)
+        s.offscreen = true
+        s.width = 1092.0
+        s.height = 960.0
+        adapt_panels(mut s)
+        let win = ui.Window.open(s.width,s.height,"Bloodslide",.Light,.Headless { scale:.Scale1x })
+        assert win.is_open()
+        defer win.close()
+        let scene = ui.Scene.open<Msg>(512,s.width,s.height)
+        scene.prefer(.Instant)
+        let monitor = watch_open()
+        defer watch_end(move monitor)
+        initial_document(mut s,mut win,doc)
+        defer release_article(mut s.article,mut win)
+        watch_sync(mut monitor,s.root,s.file_only,mut s.watch_seed)
+        assert s.file_only && s.article.photos.len() == 2
+        let first = media_frame(s,mut win,mut scene,output)?
+        assert count_patch(first,true) >= 400*54
+        assert count_patch(first,false) >= 400*54
+        assert s.article.rows[3].graph.horizontal && has_wire(first,s,3)
+
+        let old = s.article.style.width
+        perform(mut s,mut win,.ToggleShelf)
+        assert s.article.style.width > old
+        let wide = media_frame(s,mut win,mut scene,output)?
+        assert count_patch(wide,true) >= 400*54 && has_wire(wide,s,3)
+        win.set_logical_size(340,960)
+        resize_window(mut s,mut win,340.0,960.0)
+        scene = ui.Scene.open<Msg>(512,s.width,s.height)
+        scene.prefer(.Instant)
+        let narrow = media_frame(s,mut win,mut scene,output)?
+        assert s.article.rows[1].display.w <= 312.0
+        assert count_patch(narrow,true) > 12000 && count_patch(narrow,false) > 12000
+        if (std.sys.Env.var("BLOODSLIDE_MEDIA_CAPTURE") ?? "") == "1" {
+            let _ = std.sys.Fs.copy_file(output,"dist/narrow.png")?
+            let graph = s.article.rows[3].graph
+            std.sys.Stdio.eprintln("Narrow surface ${narrow.w} × ${narrow.h}, column=${metrics(s).column}, nodes=${graph.nodes.len()}, horizontal=${graph.horizontal}, edges=${graph.edges.len()}")
+        }
+        assert !s.article.rows[3].graph.horizontal
+        assert has_wire(narrow,s,3)
+
+        std.os.unlink(doc)?
+        refresh_media(mut s,mut win,mut monitor)
+        assert !s.notice.is_empty()
+        assert count_patch(media_frame(s,mut win,mut scene,output)?,true) > 12000
+        std.sys.Fs.write(doc,[255u8])?
+        refresh_media(mut s,mut win,mut monitor)
+        assert count_patch(media_frame(s,mut win,mut scene,output)?,true) > 12000
+        let temp = "$shelf/atomic.tmp"
+        std.sys.Fs.write(temp,std.bytes.of_str("# 恢复\n\n![Lake](assets/lake.jpg)"))?
+        std.sys.Fs.rename(temp,doc)?
+        refresh_media(mut s,mut win,mut monitor)
+        let restored = media_frame(s,mut win,mut scene,output)?
+        assert count_patch(restored,true) == 0 && count_patch(restored,false) > 12000
+        assert s.article.photos.len() == 1 && s.notice.is_empty()
+
+        rejected_media(root,shelf,doc,red)?
+        win.set_logical_size(1092,960)
+        resize_window(mut s,mut win,1092.0,960.0)
+        scene = ui.Scene.open<Msg>(512,s.width,s.height)
+        scene.prefer(.Instant)
+        open_selection(mut s,mut win,shelf,"",false)
+        watch_sync(mut monitor,s.root,s.file_only,mut s.watch_seed)
+        assert !s.file_only && s.docs[s.doc].blocks.len() == 12 && s.article.photos.is_empty()
+        assert count_patch(media_frame(s,mut win,mut scene,output)?,true) == 0
+        std.sys.Fs.write(doc,std.bytes.of_str(media_document()))?
+        refresh_media(mut s,mut win,mut monitor)
+        assert count_patch(media_frame(s,mut win,mut scene,output)?,true) >= 400*54
+        // Across document switches, the Metal host must be able to reuse its
+        // 256 slots. Repeated decodes alone would not exercise texture release.
+        for _ in 0..132 {
+            let style = article_style(s)
+            prepare_article(mut s.article,mut win,s.root,s.docs[s.doc].path,s.docs[s.doc].blocks,style)
+            assert s.article.photos.len() == 2
+        }
+        assert has_wire(media_frame(s,mut win,mut scene,output)?,s,3)
+        std.sys.Fs.write(temp,image.png_encode(media_patch(false))?)?
+        std.sys.Fs.rename(temp,png)?
+        refresh_media(mut s,mut win,mut monitor)
+        let updated = media_frame(s,mut win,mut scene,output)?
+        assert count_patch(updated,true) == 0 && count_patch(updated,false) >= 800*54
+        std.os.mkdir("$shelf/sub",448)?
+        let child = "$shelf/sub/B.md"
+        std.sys.Fs.write(child,std.bytes.of_str("# 新文档"))?
+        refresh_media(mut s,mut win,mut monitor)
+        assert s.docs.len() == 2 && s.docs[s.doc].path == "A.md"
+        std.os.unlink(doc)?
+        refresh_media(mut s,mut win,mut monitor)
+        assert s.docs[s.doc].path == "sub/B.md" && s.article.photos.is_empty()
+        assert count_patch(media_frame(s,mut win,mut scene,output)?,false) == 0
+        std.sys.Fs.write(child,std.bytes.of_str("# 修改\n\n新增正文"))?
+        refresh_media(mut s,mut win,mut monitor)
+        assert s.docs[s.doc].blocks.len() == 2 && s.docs[s.doc].blocks[1].text == "新增正文"
+        std.sys.Fs.rename(child,"$shelf/sub/C.md")?
+        refresh_media(mut s,mut win,mut monitor)
+        assert s.docs[s.doc].path == "sub/C.md"
+
+        // Check the final diamond's outer edge where neither label text nor
+        // incoming arrows could mask a clipped canvas.
+        let source = dense_flow_source()
+        std.sys.Fs.write("$shelf/sub/C.md",std.bytes.of_str("~~~mermaid\n$source\n~~~"))?
+        refresh_media(mut s,mut win,mut monitor)
+        scroll(mut s,extent(s))
+        let graph = s.article.rows[0].graph
+        assert graph.nodes.len() == 24 && graph.edges.len() == 40
+        let r = graph.nodes[23].box
+        let dense = media_frame(s,mut win,mut scene,output)?
+        assert ink_near(dense,s,0,r.x+r.w*0.75,r.y+r.h*0.25)
+    }
+}

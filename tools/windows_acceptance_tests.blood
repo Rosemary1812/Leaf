@@ -1,0 +1,25 @@
+namespace tools
+
+test "Windows release check gives the relocated process a private profile and one Unicode argument" {
+    let exe = "D:/runner/dist/中文 路径/Bloodslide.exe"
+    let dir = "D:/runner/temp/session"
+    let cmd = isolated_reader(exe,dir,"C:/Windows")
+    assert cmd.program==exe && cmd.cwd==dir
+    assert cmd.args==["D:/runner/temp/session/中文 阅读.md"]
+    let .Some(env) = cmd.env else { assert false; return }
+    assert env.contains("LOCALAPPDATA=$dir") && env.contains("USERPROFILE=$dir")
+    assert env.contains("TEMP=$dir") && env.contains("SystemRoot=C:/Windows")
+    assert cmd.timeout_ns>28_000_000_000
+}
+
+test "Windows release check rejects null or unrelated handles and never creates missing evidence" {
+    provide { std.sys.Host, WindowsSession, std.os.Libc } {
+        assert !owns_reader(0,1) && !owns_reader(1,0)
+        if !std.os.windows() { return }
+        let dir = std.os.temp_dir(std.sys.temp_dir(),"release-open")?
+        defer { std.os.remove_all(dir) ?? () }
+        let path = "$dir/未生成.sqlite3"
+        assert !finished_book(path)
+        assert !std.sys.Fs.exists(path)?
+    }
+}

@@ -1,0 +1,81 @@
+namespace leaf
+
+// Use the same singlelong fixture as the original Windows comparison, including
+// the Markdown math, the 96 subheadings and the last newline.
+fn long_sample() -> str {
+    let source = "# 笔记 000\n\n独有词 violet 资料检索"
+    for i in 0..768 {
+        if i%8==0 { source.push("\n\n## 小节 ${i/8}") }
+        let num = if i < 10 { "000$i" } else if i < 100 { "00$i" } else { "0$i" }
+        source.push("\n\n记录 000 / $num，这里介绍 Markdown 阅读器的**本地搜索**和文档管理。使用 index 建立索引，依据标题跳转到目标。Open document 0 and navigate to the next heading. 数学示例 $$a_i + b_i$$。")
+    }
+    source.push("\n")
+    source
+}
+
+priv fn measured_frame(s: App, mut win: ui.Window, mut scene: ui.Scene<Msg>, mut pixels: Vec<u8>) -> bool
+    needs { ui.WindowHost } {
+    scene.invalidate()
+    let kind = scene.step_host_with(s,mut win,draw)
+    let _ = win.present_offscreen(mut scene,kind,false)
+    // Read back each submitted frame. This includes the device-to-CPU copy
+    // but never PNG encoding, display refresh waits or a file write.
+    let n = pixels.len()
+    win.read_pixels(mut pixels.slice_mut(0,n)) == n
+}
+
+fn benchmark_reader() -> bool
+    needs { ui.WindowHost, Sqlite, Files, std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.os.Libc, std.sys.Env } {
+    let root = visible_fixture() ?? ""
+    if root.is_empty() { return false }
+    defer { std.os.remove_all(root) ?? () }
+    let path = "$root/000.md"
+    let source = long_sample()
+    if (try std.sys.Fs.write(path,std.bytes.of_str(source))) is .Err(_) { return false }
+    let start = std.sys.Clock.now()
+    let store = init_store(checked_database_path("$root/leaf"))
+    defer close_library(store)
+    if !library_persistent(store) { return false }
+    let s = new_app(store)
+    s.width = 992.0
+    s.height = 621.0
+    s.offscreen = true
+    let win = ui.Window.open(s.width,s.height,"Bloodslide",.Light,.Headless { scale: .Scale1x })
+    if !win.is_open() { return false }
+    defer win.close()
+    let ready = std.sys.Clock.now()
+    initial_document(mut s,mut win,path)
+    defer release_article(mut s.article,mut win)
+    let loaded = std.sys.Clock.now()
+    if s.docs[s.doc].blocks.len()!=866 || s.headings.len()!=97 || s.root!=path { return false }
+    let scene = ui.Scene.open<Msg>(1024,s.width,s.height)
+    let bytes = s.width.to_u64()*s.height.to_u64()*4
+    let pixels = Vec.filled<u8>(bytes,0)
+    if !measured_frame(s,mut win,mut scene,mut pixels) { return false }
+    let first = std.sys.Clock.now()
+    std.sys.Stdio.eprintln("reader bytes=${source.len()} blocks=${s.page.len()} size=992x621 scale=1 setup_us=${(ready-start)/1000} load_us=${(loaded-ready)/1000} first_us=${(first-start)/1000}")
+    let times: Vec<u64> = []
+    let checksum: u64 = 0
+    for i in 0..120 {
+        let t = std.sys.Clock.now()
+        let y = s.page.offset()+ui.engine.units(64.0)
+        scroll(mut s,y)
+        if !measured_frame(s,mut win,mut scene,mut pixels) { return false }
+        times.push((std.sys.Clock.now()-t)/1000)
+        for j in 0..256 { checksum += pixels[(j*12013+i*271)%bytes].to_u64() }
+    }
+    times.sort()
+    let at = s.headings[88]
+    reveal(mut s,at)
+    if s.tops[at]-s.page.offset() != ui.engine.units(20.0) { return false }
+    resize_window(mut s,mut win,852.0,621.0)
+    if s.tops[at]-s.page.offset() != ui.engine.units(20.0) { return false }
+    std.sys.Stdio.eprintln("scroll frames=120 p50_us=${times[59]} p95_us=${times[113]} max_us=${times[119]} checksum=$checksum anchor_pt=20")
+    checksum>0
+}
+
+test "Benchmark input retains the original 170 KiB Chinese article" {
+    let source = long_sample()
+    assert source.len()==174178
+    assert book.parse(source).len()==866
+}

@@ -1,24 +1,43 @@
 Package {
     name: "leaf"
     entry: "leaf.main"
-    deps: [Dep { name: "book" }, Dep { name: "reader", caps: [.Fs], allow_ffi: true }]
-    caps: [.Fs, .Stdio, .Env]
+    deps: [
+        Dep { name: "book" }
+        Dep { name: "reader", caps: [.Fs], allow_ffi: true }
+        Dep { name: "ui", allow_ffi: true }
+        Dep { name: "ui.tokens" }
+        Dep { name: "ui.desktop", allow_ffi: true }
+        Dep { name: "image" }
+        Dep { name: "watch", caps: [.Clock, .Env, .Fs], allow_ffi: true }
+    ]
+    test_deps: [Dep { name: "tools", caps: [.Clock, .Env, .Fs, .Stdio, .Process], allow_ffi: true }]
+    caps: [.Fs, .Stdio, .Env, .Clock, .Process]
     ffi: Ffi {
-        symbols: ["gtk_*","gdk_*","g_*","leaf_*","pango_*"]
-        macos: Link {
-            c_sources: ["signals.c", "storage.c", "media.c", "longread.c", "highlight.c", "macos.m"]
-            c_flags: ["-fobjc-arc"]
-            frameworks: ["AppKit", "Foundation"]
-            ld_flags: ["-L/opt/homebrew/lib"]
-            libs: ["gtk-3", "gdk-3", "gobject-2.0", "glib-2.0", "pango-1.0", "sqlite3", "gdk_pixbuf-2.0", "cairo", "pangocairo-1.0"]
-        }
-        windows: Link {
-            c_sources: ["signals.c", "storage.c", "media.c", "longread.c", "highlight.c", "winfs.c"]
-            libs: ["gtk-3", "gdk-3", "gobject-2.0", "glib-2.0", "pango-1.0", "sqlite3", "gdk_pixbuf-2.0", "cairo", "pangocairo-1.0"]
-        }
-        linux: Link {
-            c_sources: ["signals.c", "storage.c", "media.c", "longread.c", "highlight.c"]
-            libs: ["gtk-3", "gdk-3", "gobject-2.0", "glib-2.0", "pango-1.0", "sqlite3", "gdk_pixbuf-2.0", "cairo", "pangocairo-1.0"]
-        }
+        symbols: [
+            "DefSubclassProc", "DestroyIcon", "DragAcceptFiles", "DragFinish", "DragQueryFileW",
+            "FcConfigGetCurrent", "FcConfigParseAndLoadFromMemory",
+            "FindWindowExA", "GetCurrentThreadId", "GetDpiForSystem", "GetDpiForWindow", "GetFileAttributesW",
+            "GetSystemMetricsForDpi", "GetWindowLongPtrW", "GetWindowRect", "GetWindowThreadProcessId", "IsIconic", "IsZoomed",
+            "GlobalAlloc",
+            "LoadImageW", "RemovePropA", "SendMessageW", "SetFileAttributesW", "SetPropA", "SetWindowSubclass", "ShowWindow",
+            "SystemParametersInfoW", "addItemWithTitle:action:keyEquivalent:", "addObject:",
+            "alloc", "application:openFiles:", "array", "arrayWithObject:",
+            "autorelease", "bloodslide_drag_enter", "bloodslide_drag_receive", "bloodslide_drop_window",
+            "bloodslide_menu_command", "bloodslide_open_files", "class_addMethod", "contentView",
+            "count", "delegate", "draggingPasteboard", "free",
+            "getFileSystemRepresentation:maxLength:", "geteuid", "getpid", "initWithTitle:",
+            "insertItemWithTitle:action:keyEquivalent:atIndex:", "isKindOfClass:", "isMiniaturized",
+            "isZoomed", "mainMenu", "mainScreen", "memcpy",
+            "new", "numberWithUnsignedLongLong:", "objc_autoreleasePoolPop", "objc_autoreleasePoolPush", "objc_getAssociatedObject",
+            "objc_getClass", "objc_setAssociatedObject", "objectAtIndex:", "pasteboardItems",
+            "registerForDraggedTypes:", "removeObjectAtIndex:", "replyToOpenOrPrint:",
+            "sel_registerName", "setKeyEquivalentModifierMask:", "setString:forType:", "setSubmenu:", "setTag:",
+            "setTarget:", "sharedApplication", "sqlite3_*", "stringForType:",
+            "stringWithUTF8String:", "styleMask", "subviews", "tag", "unsignedLongLongValue",
+            "visibleFrame", "windows", "xcb_*", "zoom:"
+        ]
+        macos: Link { frameworks: ["AppKit", "Foundation"], libs: ["sqlite3"] }
+        windows: Link { libs: ["winsqlite3", "user32", "kernel32", "shell32", "comctl32"] }
+        linux: Link { libs: ["sqlite3", "xcb", "fontconfig"] }
     }
 }

@@ -1,0 +1,80 @@
+namespace leaf
+
+// The portable build embeds RT_GROUP_ICON 1 in the executable. Load each
+// size at the window's DPI and retain only handles that this window owns.
+priv fn win_icon(hwnd: u64, slot: u64, metric: i32, key: std.ffi.CStr) needs { Incoming } {
+    if std.os.target() is .Windows {
+        let module = Incoming.window_long(hwnd,-6) // GWLP_HINSTANCE
+        if module==0 { return }
+        let dpi = Incoming.window_dpi(hwnd)
+        let width = Incoming.metric(metric,dpi)
+        let height = Incoming.metric(metric+1,dpi)
+        let icon = Incoming.load_icon(module,1,1,width,height,0) // IMAGE_ICON
+        if icon==0 { return }
+        if Incoming.save(hwnd,key,icon)==0 {
+            let _ = Incoming.destroy_icon(icon)
+            return
+        }
+        let _ = Incoming.win_send(hwnd,0x80,slot,icon) // WM_SETICON
+    }
+}
+
+// Only accept a drop on the window owned by this UI thread, even if another
+// application also uses Blood. SetWindowSubclass preserves the toolkit's WndProc.
+priv fn win_attach() -> u64 needs { Incoming } {
+    if std.os.target() is .Windows {
+        let hwnd = 0u64
+        loop {
+            hwnd = Incoming.window(0,hwnd,c"BloodUiWindowClass",0)
+            if hwnd == 0 { return 0 }
+            if Incoming.owner(hwnd,0) == Incoming.thread() { break }
+        }
+        if Incoming.subclass(hwnd,Incoming.win_proc().raw(),1,0) != 0 {
+            win_icon(hwnd,0,49,c"Bloodslide.SmallIcon") // SM_CXSMICON
+            win_icon(hwnd,1,11,c"Bloodslide.LargeIcon") // SM_CXICON
+            Incoming.accept(hwnd,1)
+            return hwnd
+        }
+    }
+    0
+}
+
+@c_fn("bloodslide_drop_window")
+pub fn drop_window(hwnd: u64, msg: u32, w: u64, l: u64, _id: u64, _data: u64) -> u64 {
+    if std.os.target() is .Windows {
+        provide { Incoming } {
+            if msg == 0x233 || msg == 0x82 { // WM_DROPFILES, WM_NCDESTROY
+                let pending = Incoming.take(hwnd,c"Bloodslide.PendingDrop")
+                if pending != 0 { Incoming.finish(pending) }
+                if msg == 0x233 {
+                    if Incoming.save(hwnd,c"Bloodslide.PendingDrop",w) == 0 { Incoming.finish(w) }
+                    return 0
+                }
+                let small = Incoming.take(hwnd,c"Bloodslide.SmallIcon")
+                let large = Incoming.take(hwnd,c"Bloodslide.LargeIcon")
+                let result = Incoming.forward(hwnd,msg,w,l)
+                if small!=0 { let _ = Incoming.destroy_icon(small) }
+                if large!=0 { let _ = Incoming.destroy_icon(large) }
+                return result
+            }
+            return Incoming.forward(hwnd,msg,w,l)
+        }
+    }
+    0
+}
+
+priv fn take_windows_drop(hwnd: u64) -> IncomingSelection needs { Incoming } {
+    if std.os.target() is .Windows {
+        let handle = Incoming.take(hwnd,c"Bloodslide.PendingDrop")
+        if handle == 0 { return .Idle }
+        defer Incoming.finish(handle)
+        let buf = Vec.filled<u16>(4098,0)
+        if Incoming.query(handle,0xffffffff,mut buf.slice_mut(0,4098),4098) != 1 { return .Rejected }
+        let n = Incoming.query(handle,0,mut buf.slice_mut(0,4098),4098).to_u64()
+        if n == 0 || n > 4096 { return .Rejected }
+        let path = (try std.utf16.utf16_to_utf8_strict(buf.view_of()[0..n])).unwrap_or("")
+        if !path.is_empty() && path.len() <= 4096 { return .Path(path.replace("\\","/")) }
+        return .Rejected
+    }
+    .Idle
+}

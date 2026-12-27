@@ -1,0 +1,74 @@
+namespace leaf
+
+// Install the Finder delegate entry before the host calls finishLaunching.
+// Native callbacks only retain a single pending selection. Opening it still goes
+// through the same reader and path checks as a selection made with the toolbar.
+fn incoming_prepare() needs { Incoming } {
+    if std.os.macos() { install_mac_handlers() }
+}
+
+fn incoming_attach(host: u64 = 0) -> u64 needs { Incoming } {
+    if std.os.macos() { return register_drop_views(host) }
+    if std.os.windows() { return win_attach() }
+    if std.os.linux() { return xattach() }
+    0
+}
+
+fn incoming_close(handle: u64) needs { Incoming } {
+    if std.os.macos() { unbind_reader_menu(handle) }
+    if std.os.linux() { xclose(handle) }
+}
+
+@derive(Eq)
+enum IncomingSelection { Idle, Rejected, Path(str) }
+
+fn incoming_take(handle: u64) -> IncomingSelection needs { Incoming } {
+    if std.os.windows() && handle != 0 { return take_windows_drop(handle) }
+    let path = if std.os.macos() { take_mac_selection() }
+        else if std.os.linux() && handle != 0 { take_x11_drop(handle) } else { "" }
+    if path.is_empty() { .Idle } else { .Path(move path) }
+}
+
+priv fn picker_path(text: str) -> str {
+    let n = if text.ends_with("\n") { text.len()-1 } else { text.len() }
+    if !text.starts_with("/") || n > 4096 || text[0..n].contains("\n") ||
+       text.contains("\r") || text.contains("\0") { return "" }
+    text[0..n].clone()
+}
+
+priv fn local_uri(text: str) -> str {
+    let path = ""
+    for line in text.replace("\r\n","\n").split("\n") {
+        if line.is_empty() || line.starts_with("#") { continue }
+        let prefix = if line.starts_with("file:///") { 7u64 }
+            else if line.starts_with("file://localhost/") { 16u64 } else { return "" }
+        if !path.is_empty() || line.contains("?") || line.contains("#") { return "" }
+        if (try std.url.decode_segment(line[prefix..line.len()],mut path)).is_err() { return "" }
+    }
+    if path.ends_with("\n") || path.starts_with("//") { return "" }
+    picker_path(path)
+}
+
+// ui.desktop on Linux links desktop_stub.c. Neither utility receives a shell
+// string. A cancelled dialog must never cause the second picker to appear.
+fn linux_choose(folder: bool) -> Option<str> needs { std.sys.Process } {
+    if !std.os.linux() { return .None }
+    for binary in ["/usr/bin/zenity", "/usr/bin/kdialog"] {
+        let command = std.sys.command(binary)
+        if binary.ends_with("/zenity") {
+            std.sys.arg(mut command,"--file-selection")
+            if folder { std.sys.arg(mut command,"--directory") }
+            else { std.sys.arg(mut command,"--file-filter=Markdown | *.md *.markdown *.MD *.MARKDOWN") }
+        } else {
+            std.sys.arg(mut command, if folder { "--getexistingdirectory" } else { "--getopenfilename" })
+        }
+        match try std.sys.Process.run_status(command) {
+            .Ok(out) => {
+                if out.status is .Code(0) { return .Some(picker_path(out.stdout)) }
+                if out.status is .Code(1) { return .Some("") }
+            }
+            .Err(_) => {}
+        }
+    }
+    .None
+}

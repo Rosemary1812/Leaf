@@ -41,7 +41,7 @@ priv fn symbol(cmd: str) -> str {
         "lg" => "lg", "exp" => "exp", "lim" => "lim", "min" => "min", "max" => "max",
         "det" => "det", "gcd" => "gcd", "mod" => "mod",
         "quad" => " ", "qquad" => "  ", " " => " ", "," => " ", ";" => " ", ":" => " ", "!" => " ",
-        "{" => "{", "}" => "}", "%" => "%", "#" => "#", "_" => "_", "&" => "&amp;", "|" => "‖",
+        "{" => "{", "}" => "}", "%" => "%", "#" => "#", "_" => "_", "&" => "&", "|" => "‖",
         "\\" => "\n", "left" | "right" | "displaystyle" | "limits" => "​",
         _ => ""
     }
@@ -51,113 +51,134 @@ priv fn spaces(mut p: Formula, data: [u8]) {
     while p.at < data.len && data[p.at] <= 32 { p.at += 1 }
 }
 
-priv fn command(mut p: Formula, data: [u8], depth: u64) -> str {
+// A third reduction would be illegible at the minimum reading size.
+// Reject the whole expression so its original notation remains available.
+priv fn script(mut p: Formula, flags: u32, direction: u32) -> u32 {
+    if flags & (SUPER | SUB) == 0 { return flags | direction }
+    if flags & (INNER_SUPER | INNER_SUB) != 0 { p.failed = true; return flags }
+    flags | (if direction == SUPER { INNER_SUPER } else { INNER_SUB })
+}
+
+priv fn command(mut p: Formula, data: [u8], depth: u64, mut b: Block, flags: u32) {
     let at = p.at
     while p.at < data.len && alpha(data[p.at]) { p.at += 1 }
     if p.at == at && p.at < data.len { p.at += 1 }
     let cmd = std.text.from_utf8_slice(data[at..p.at]) ?? ""
     if cmd == "frac" || cmd == "dfrac" || cmd == "tfrac" {
-        let top = atom(mut p,data,depth+1)
-        let bottom = atom(mut p,data,depth+1)
-        return "<sup>$top</sup>⁄<sub>$bottom</sub>"
+        let top = script(mut p,flags,SUPER)
+        let bottom = script(mut p,flags,SUB)
+        atom(mut p,data,depth+1,mut b,top)
+        // The primary Linux CJK face lacks U+2044. Choose the visible
+        // separator here so measurement, search and copy use the same bytes.
+        append(mut b,if std.os.linux() { "/" } else { "⁄" },flags)
+        atom(mut p,data,depth+1,mut b,bottom)
+        return
+    }
+    // One span can express a single rule. Flattening nested rules would
+    // make the scope of a radical or overline ambiguous.
+    if flags & OVERLINE != 0 && (cmd=="sqrt" || cmd=="bar" || cmd=="overline") {
+        p.failed = true
+        return
     }
     if cmd == "sqrt" {
         spaces(mut p,data)
-        let index = ""
         if p.at < data.len && data[p.at] == '[' {
             p.at += 1
             let start = p.at
             while p.at < data.len && digit(data[p.at]) { p.at += 1 }
-            if p.at == start || p.at >= data.len || data[p.at] != ']' { p.failed = true; return "" }
-            let degree = std.text.from_utf8_slice(data[start..p.at]) ?? ""
-            index = "<sup>$degree</sup>"
+            if p.at == start || p.at >= data.len || data[p.at] != ']' { p.failed = true; return }
+            let degree = script(mut p,flags,SUPER)
+            literal(mut b,data[start..p.at],degree)
             p.at += 1
         }
-        let radicand = atom(mut p,data,depth+1)
-        return "$index√<span overline=\"single\">$radicand</span>"
+        append(mut b,"√",flags | RADICAL)
+        atom(mut p,data,depth+1,mut b,flags | OVERLINE)
+        return
     }
     if cmd == "text" || cmd == "mathrm" || cmd == "operatorname" || cmd == "mathbb" {
         spaces(mut p,data)
-        if p.at >= data.len || data[p.at] != '{' { p.failed = true; return "" }
+        if p.at >= data.len || data[p.at] != '{' { p.failed = true; return }
         let start = p.at + 1
         p.at = std.bytes.find_byte(data,start,data.len,'}')
-        if p.at == data.len { p.failed = true; return "" }
-        let s = unstyled(data[start..p.at])
-        p.at += 1
+        if p.at == data.len { p.failed = true; return }
         if cmd == "mathbb" {
-            return match s {
+            let s = std.text.from_utf8_slice(data[start..p.at]) ?? ""
+            append(mut b,match s {
                 "R" => "ℝ", "C" => "ℂ", "Q" => "ℚ", "N" => "ℕ", "Z" => "ℤ",
                 _ => { p.failed = true; "" }
-            }
-        }
-        return s
+            },flags)
+        } else { literal(mut b,data[start..p.at],flags) }
+        p.at += 1
+        return
     }
     if cmd == "mathbf" || cmd == "mathit" || cmd == "vec" || cmd == "hat" || cmd == "bar" || cmd == "overline" {
-        let inner = atom(mut p,data,depth+1)
-        return match cmd {
-            "mathbf" => "<b>$inner</b>"
-            "mathit" => "<i>$inner</i>"
-            "vec" => "$inner⃗"
-            "hat" => "$inner̂"
-            _ => "<span overline=\"single\">$inner</span>"
+        let style = match cmd {
+            "mathbf" => BOLD, "mathit" => EMPHASIS, "bar" | "overline" => OVERLINE,
+            _ => 0u32
         }
+        atom(mut p,data,depth+1,mut b,flags | style)
+        if cmd == "vec" { append(mut b,"⃗",flags) }
+        if cmd == "hat" { append(mut b,"̂",flags) }
+        return
     }
     let s = symbol(cmd)
     if s.is_empty() { p.failed = true }
-    s
+    append(mut b,s,flags)
 }
 
-priv fn atom(mut p: Formula, data: [u8], depth: u64) -> str {
-    if p.failed { return "" }
+priv fn atom(mut p: Formula, data: [u8], depth: u64, mut b: Block, flags: u32) {
+    if p.failed { return }
     spaces(mut p,data)
-    if depth > 16 || p.steps >= 1024 || p.at >= data.len { p.failed = true; return "" }
+    if depth > 16 || p.steps >= 1024 || p.at >= data.len { p.failed = true; return }
     p.steps += 1
     let start = p.at
     let c = data[start]
     p.at += 1
-    if c == '{' { return expression(mut p,data,depth+1) }
-    if c == '}' || c == 36 { p.failed = true; return "" }
-    if c == '\\' { return command(mut p,data,depth) }
+    if c == '{' { expression(mut p,data,depth+1,mut b,flags); return }
+    if c == '}' || c == 36 { p.failed = true; return }
+    if c == '\\' { command(mut p,data,depth,mut b,flags); return }
     if c == '^' || c == '_' {
-        let value = atom(mut p,data,depth+1)
-        if c == '^' { return "<sup>$value</sup>" }
-        return "<sub>$value</sub>"
+        let shifted = script(mut p,flags,if c == '^' { SUPER } else { SUB })
+        atom(mut p,data,depth+1,mut b,shifted)
+        return
     }
-    if c == '-' { return "−" }
-    if c == '*' { return "×" }
+    if c == '-' { append(mut b,"−",flags); return }
+    if c == '*' { append(mut b,"×",flags); return }
     while p.at < data.len && (data[p.at] & 0xc0) == 0x80 { p.at += 1 }
-    unstyled(data[start..p.at])
+    literal(mut b,data[start..p.at],flags)
 }
 
-priv fn expression(mut p: Formula, data: [u8], depth: u64) -> str {
-    let out = ""
+priv fn expression(mut p: Formula, data: [u8], depth: u64, mut b: Block, flags: u32) {
+    let start = b.text.len()
     while p.at < data.len && !p.failed {
         if data[p.at] == '}' {
             p.at += 1
-            if depth == 0 || out.is_empty() { p.failed = true }
-            return out
+            if depth == 0 || b.text.len() == start { p.failed = true }
+            return
         }
         if data[p.at] <= 32 {
             spaces(mut p,data)
-            if !out.is_empty() && p.at < data.len { out.push(" ") }
+            if b.text.len() > start && p.at < data.len { append(mut b," ",flags) }
         } else {
-            out.push(atom(mut p,data,depth))
+            atom(mut p,data,depth,mut b,flags)
         }
     }
     if depth != 0 { p.failed = true }
-    out
 }
 
-priv fn formula(data: [u8]) -> str {
-    if data.len == 0 || data.len > 4096 { return "" }
+// Construct into an isolated block so a failed expression cannot leave a
+// partially styled prefix or leak flags to the surrounding paragraph.
+priv fn formula(data: [u8], flags: u32) -> Block {
     let p = Formula {}
-    let result = expression(mut p,data,0)
-    if p.failed { "" } else { result }
+    let b = Block { kind: "math" }
+    if data.len == 0 || data.len > 4096 { return b }
+    expression(mut p,data,0,mut b,flags)
+    if p.failed { Block { kind: "math" } } else { b }
 }
 
 /// Plain inline runs are accumulated across md's delimiter events so TeX
 /// subscripts such as \sum_{i=1} remain intact. Never scan code or raw tags.
-priv fn inline_math(mut b: Block, data: [u8]) {
+priv fn inline_math(mut b: Block, data: [u8], flags: u32) {
     let i: u64 = 0
     let start: u64 = 0
     while i + 1 < data.len {
@@ -169,22 +190,24 @@ priv fn inline_math(mut b: Block, data: [u8]) {
         if end == data.len { break }
         if data[end-1] <= 32 || (end+1 < data.len && digit(data[end+1])) { i = end; continue }
         let inner = data[i+1..end]
-        let rendered = formula(inner)
-        if !rendered.is_empty() {
-            literal(mut b,data[start..i])
-            let plain = std.text.from_utf8_slice(inner) ?? ""
-            b.text.push(plain)
-            b.markup.push(rendered)
+        let rendered = formula(inner,flags)
+        if !rendered.text.is_empty() {
+            literal(mut b,data[start..i],flags)
+            let offset = b.text.len()
+            b.text.push(rendered.text)
+            for span in rendered.spans {
+                b.spans.push(Span { start: offset+span.start, end: offset+span.end, flags: span.flags })
+            }
             start = end + 1
         }
         i = end + 1
     }
-    literal(mut b,data[start..data.len])
+    literal(mut b,data[start..data.len],flags)
 }
 
 priv fn flush(mut line: Line) {
     if line.pending.is_empty() { return }
-    inline_math(mut line.block,line.pending.view_of())
+    inline_math(mut line.block,line.pending.view_of(),line.flags)
     line.pending.clear()
 }
 
@@ -196,16 +219,8 @@ priv fn prose(mut line: Line, mut inlines: md.Inlines, data: [u8]) {
     inlines.parse(data, |event| { inline_event(mut line, event) })
     flush(mut line)
     if line.standalone_image {
-        let alt = line.block.text.trim()
-        if alt.is_empty() {
-            line.block.text = "图片"
-            line.block.markup = "图片"
-        }
-        if line.block.image.is_empty() {
-            let hint = "<i>图片未加载</i>"
-            if line.block.text != "图片" { hint.push("   ·   "); hint.push(line.block.markup) }
-            line.block.markup = move hint
-        }
+        if line.block.text.trim().is_empty() { line.block.text = "图片" }
+        line.block.unavailable = line.block.image.is_empty()
     }
 }
 
@@ -238,9 +253,8 @@ priv fn displays(mut out: Vec<Block>, mut inlines: md.Inlines, data: [u8]) -> bo
             let raw = (std.text.from_utf8_slice(data[start..right-2]) ?? "").trim()
             if !raw.is_empty() && !raw.contains("\x24\x24") {
                 if opening > segment { paragraph(mut out,mut inlines,data[segment..opening-1]) }
-                let b = verbatim("math",raw)
-                let rendered = formula(raw)
-                if !rendered.is_empty() { b.markup = rendered }
+                let b = formula(raw,0)
+                if b.text.is_empty() { b = verbatim("math",raw) }
                 out.push(move b)
                 segment = nl+1
             }

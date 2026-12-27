@@ -1,0 +1,144 @@
+namespace leaf
+
+// pkg/ui v0.0.22 owns UiAppDelegate (including quit and reopen) and the
+// UiMetalView inside the window. Add only missing selectors. Never replace
+// NSApp.delegate or override another host's implementation.
+priv fn install_mac_handlers() needs { Incoming } {
+    if std.os.target() is .MacOs {
+        let delegate = mac_class(c"UiAppDelegate")
+        if delegate.word != 0 {
+            let _ = Incoming.install(delegate,Incoming.selector(c"bloodslideCommand:"),Incoming.menu_cb().raw(),c"v@:@")
+            let _ = Incoming.install(delegate,Incoming.selector(c"application:openFiles:"),Incoming.open_cb().raw(),c"v@:@@")
+        }
+        let view = mac_class(c"UiMetalView")
+        if view.word != 0 {
+            let _ = Incoming.install(view,Incoming.selector(c"draggingEntered:"),Incoming.enter_cb().raw(),c"Q@:@")
+            let _ = Incoming.install(view,Incoming.selector(c"performDragOperation:"),Incoming.receive_cb().raw(),c"B@:@")
+        }
+    }
+}
+
+priv fn file_type() -> DropObject needs { Incoming } {
+    if std.os.target() is .MacOs {
+        return Incoming.string(mac_class(c"NSString"),c"public.file-url")
+    }
+    DropObject {}
+}
+
+priv fn register_drop_views(host: u64) -> u64 needs { Incoming } {
+    if std.os.target() is .MacOs {
+        let pool = Incoming.push()
+        defer Incoming.pop(pool)
+        let delegate = install_reader_menu(host)
+        let view = mac_class(c"UiMetalView")
+        if view.word == 0 { return delegate }
+        let windows = Incoming.windows(Incoming.app(mac_class(c"NSApplication")))
+        let types = Incoming.array(mac_class(c"NSArray"),file_type())
+        for i in 0..Incoming.count(windows) {
+            let content = Incoming.content(Incoming.at(windows,i)) ?? DropObject {}
+            if content.word == 0 { continue }
+            let views = Incoming.views(content)
+            for j in 0..Incoming.count(views) {
+                let child = Incoming.at(views,j)
+                if Incoming.instance(child,view) != 0 { Incoming.register(child,types) }
+            }
+        }
+        return delegate
+    }
+    0
+}
+
+priv fn save_mac_path(path: DropObject) -> bool needs { Incoming } {
+    if std.os.target() is .MacOs && path.word != 0 {
+        let owner = mac_class(c"NSString")
+        let key = Incoming.selector(c"bloodslidePendingFile")
+        if Incoming.associated(owner,key) != 0 { return false }
+        Incoming.associate(owner,key,path.word,3) // OBJC_ASSOCIATION_COPY_NONATOMIC
+        return true
+    }
+    false
+}
+
+priv fn mac_file_text(value: DropObject, capacity: u64) -> str needs { Incoming } {
+    if std.os.target() is .MacOs && value.word != 0 {
+        let buf = Vec.filled<u8>(capacity,0)
+        if Incoming.path_bytes(value,mut buf.slice_mut(0,capacity),capacity) != 0 {
+            let n = std.bytes.find_byte(buf.view_of(),0,capacity,0)
+            if n > 0 && n < capacity { return std.text.from_utf8_slice(buf.view_of()[0..n]) ?? "" }
+        }
+    }
+    ""
+}
+
+priv fn take_mac_selection() -> str needs { Incoming } {
+    if std.os.target() is .MacOs {
+        let owner = mac_class(c"NSString")
+        let key = Incoming.selector(c"bloodslidePendingFile")
+        let path = DropObject { word: Incoming.associated(owner,key) }
+        if path.word == 0 { return "" }
+        let pool = Incoming.push()
+        defer Incoming.pop(pool)
+        defer Incoming.associate(owner,key,0,0)
+        let text = mac_file_text(path,4097)
+        if text.starts_with("/") { return text }
+    }
+    ""
+}
+
+@c_fn("bloodslide_open_files")
+pub fn open_files_cb(_delegate: DropObject, _cmd: u64, app: u64, paths: DropObject) {
+    if std.os.target() is .MacOs {
+        provide { Incoming } {
+            let ok = Incoming.count(paths) == 1 && save_mac_path(Incoming.at(paths,0))
+            if app != 0 { Incoming.reply(DropObject { word: app },if ok { 0 } else { 2 }) }
+        }
+    }
+}
+
+priv fn drop_path(sender: DropObject) -> DropObject needs { Incoming } {
+    if std.os.target() is .MacOs {
+        return drop_items_path(Incoming.items(Incoming.board(sender)) ?? DropObject {})
+    }
+    DropObject {}
+}
+
+priv fn drop_items_path(items: DropObject) -> DropObject needs { Incoming } {
+    if std.os.target() is .MacOs {
+        if items.word != 0 && Incoming.count(items) == 1 {
+            let text = Incoming.value(Incoming.at(items,0),file_type()) ?? DropObject {}
+            // Decode once. NSURL handles mixed UTF-8 and escapes differently
+            // across releases, and its path property drops the host.
+            let uri = mac_file_text(text,16+3*4096+1)
+            if !uri.contains("\n") && !uri.contains("\r") {
+                let path = local_uri(uri)
+                if !path.is_empty() {
+                    provide { std.mem.Arena } {
+                        if (try std.ffi.CStr.from_str(path)) is .Ok(value) {
+                            return Incoming.string(mac_class(c"NSString"),value)
+                        }
+                    }
+                }
+            }
+        }
+    }
+    DropObject {}
+}
+
+@c_fn("bloodslide_drag_enter")
+pub fn drag_enter_cb(_view: DropObject, _cmd: u64, sender: DropObject) -> u64 {
+    provide { Incoming } {
+        if drop_path(sender).word == 0 { 0 } else { 1 }
+    }
+}
+
+@c_fn("bloodslide_drag_receive")
+pub fn drag_receive_cb(_view: DropObject, _cmd: u64, sender: DropObject) -> u8 {
+    provide { Incoming } {
+        if save_mac_path(drop_path(sender)) { 1 } else { 0 }
+    }
+}
+
+priv fn mac_class(name: std.ffi.CStr) -> DropObject needs { Incoming } {
+    if std.os.target() is .MacOs { return DropObject { word: Incoming.class_word(name) } }
+    DropObject {}
+}

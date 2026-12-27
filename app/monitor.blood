@@ -1,0 +1,214 @@
+namespace leaf
+
+// A single-file selection is tracked by metadata on that exact name. This
+// catches atomic renames without subscribing to unrelated siblings.
+struct Monitor {
+    priv root: str = ""
+    priv file_only: bool = false
+    priv stamp: Option<std.sys.Stat> = .None
+    priv contents: Vec<reader.EntryStamp> = []
+    priv fallback_at: u64 = 0
+    priv events: Option<watch.Watch> = .None
+    priv poll_at: u64 = 0
+    priv retry_at: u64 = 0
+    priv due: u64 = 0
+    priv scan_deadline: u64 = 0
+    priv root_changed: bool = false
+}
+
+fn watch_open() -> Monitor { Monitor {} }
+
+priv fn monitor_stat(dir: std.os.DirFd, names: Vec<str>, i: u64) -> Option<std.sys.Stat>
+    needs { std.os.Libc } fails { std.os.Errno } {
+    let name = names[i]
+    if i+1==names.len() {
+        let st = std.sys.stat_meta(dir.fstatat(name,std.os.AT_SYMLINK_NOFOLLOW)?)
+        if st.kind is .Dir || (st.kind is .File && st.nlink==1) { return .Some(st) }
+        return .None
+    }
+    let child = dir.open_dir_at_nofollow(name)?
+    defer std.os.DirFd.close_quiet(move child)
+    monitor_stat(child,names,i+1)?
+}
+
+priv fn monitor_sample(root: str) -> Option<std.sys.Stat> needs { Files, std.os.Libc } {
+    let win = std.os.windows()
+    let at: u64 = if win { 3 } else { 1 }
+    if root.len()<=at || root.len()>4096 || root.contains("\\") { return .None }
+    if (win && !reader.drive_rooted(root)) || (!win && !root.starts_with("/")) { return .None }
+    if std.bytes.find_byte(root,0,root.len(),0)<root.len() { return .None }
+    let names = root[at..root.len()].clone().split("/")
+    if names.len()>80 { return .None }
+    for name in names {
+        if name.is_empty() || name.starts_with(".") || name.len()>255 { return .None }
+        if win && !reader.windows_component(name) { return .None }
+    }
+    if !visible_root(root) { return .None }
+    try {
+        let base = std.os.DirFd.open_dir_nofollow(root[0..at].clone())?
+        defer std.os.DirFd.close_quiet(move base)
+        monitor_stat(base,names,0)?
+    } catch {
+        std.os.Errno { .. } => .None,
+    }
+}
+
+priv fn monitor_swap(mut m: Monitor, move next: Option<watch.Watch>) needs { std.sys.Fs } {
+    let old = std.mem.replace<Option<watch.Watch>>(mut m.events,move next)
+    match move old {
+        .Some(w) => watch.Watch.close(move w),
+        .None => (),
+    }
+}
+
+priv fn monitor_attach(mut m: Monitor) needs { std.sys.Fs } {
+    if m.file_only { return }
+    if m.stamp is .Some(info) {
+        if !(info.kind is .Dir) { return }
+        let cfg = watch.Config { ignore: [".*"], coalesce_ms: 0, gitignore: false }
+        let stream = try watch.Watch.open(move cfg)
+        match move stream {
+            .Ok(w) => {
+                if w.attach(m.root) is .Some(_) {
+                    monitor_swap(mut m,.Some(move w))
+                } else { watch.Watch.close(move w) }
+            },
+            .Err(_) => (),
+        }
+    }
+}
+
+priv fn monitor_select(mut m: Monitor, root: str, file_only: bool) needs { Files, std.os.Libc, std.sys.Fs } {
+    if m.root==root && m.file_only==file_only { return }
+    monitor_swap(mut m,.None)
+    m.root = root.clone()
+    m.file_only = file_only
+    m.stamp = monitor_sample(root)
+    m.poll_at = 0
+    m.retry_at = 0
+    m.due = 0
+    m.scan_deadline = 0
+    m.root_changed = false
+    m.fallback_at = 0
+    m.contents = []
+    monitor_attach(mut m)
+}
+
+fn watch_update(mut m: Monitor, root: str, file_only: bool) needs { Files, std.os.Libc, std.sys.Fs } {
+    if m.root==root && m.file_only==file_only { return }
+    monitor_select(mut m,root,file_only)
+    if !file_only { let _ = monitor_changes(mut m) }
+}
+
+// Close the gap between reading the first file and subscribing to events.
+// Compare the import snapshot once after attach, without re-reading contents.
+fn watch_sync(mut m: Monitor, root: str, file_only: bool, mut seed: WatchSeed)
+    needs { Files, std.os.Libc, std.sys.Fs } {
+    if seed.root.is_empty() || seed.root!=root {
+        seed = WatchSeed {}
+        watch_update(mut m,root,file_only)
+        return
+    }
+    monitor_select(mut m,root,file_only)
+    let loaded = std.mem.replace<WatchSeed>(mut seed,WatchSeed {})
+    m.poll_at = 0
+    m.scan_deadline = 0
+    if file_only {
+        m.stamp = loaded.snapshot.single
+    } else {
+        m.contents = move loaded.snapshot.contents
+        m.due = 1
+    }
+}
+
+priv fn monitor_batch(mut m: Monitor) -> bool needs { std.sys.Fs, std.sys.Clock, std.os.Libc } {
+    let old = std.mem.replace<Option<watch.Watch>>(mut m.events,.None)
+    match move old {
+        .None => false,
+        .Some(w) => {
+            let batch: Vec<watch.Event> = []
+            let overflow: Vec<watch.Overflow> = []
+            let count = w.next_batch(mut batch,0) ?? std.u64.MAX
+            if count==std.u64.MAX {
+                watch.Watch.close(move w)
+                return true
+            }
+            let dropped = w.take_overflow(mut overflow)
+            monitor_swap(mut m,.Some(move w))
+            count!=0 || dropped!=0
+        },
+    }
+}
+
+// Folder events can include unrelated files (even our own SQLite journal).
+// Compare the bounded metadata set before asking the UI to refresh.
+priv fn monitor_changes(mut m: Monitor) -> bool needs { std.sys.Fs, std.os.Libc } {
+    if m.stamp is .Some(info) {
+        if info.kind is .Dir {
+            let next = try { reader.folder_stamps(m.root)? } catch {
+                std.sys.IoError { .. } => return false,
+                std.os.Errno { .. } => return false,
+            }
+            if next==m.contents { return false }
+            m.contents = move next
+            return true
+        }
+    }
+    false
+}
+
+priv fn same_directory(before: Option<std.sys.Stat>, after: Option<std.sys.Stat>) -> bool {
+    if before is .Some(a) && after is .Some(b) {
+        return a.kind is .Dir && b.kind is .Dir && a.inode==b.inode && a.inode_hi==b.inode_hi && a.dev==b.dev
+    }
+    false
+}
+
+fn watch_dirty(mut m: Monitor) -> bool needs { Files, std.sys.Fs, std.sys.Clock, std.os.Libc } {
+    if m.root.is_empty() { return false }
+    let now = std.sys.Clock.now()
+    let changed = false
+    if now>=m.poll_at {
+        m.poll_at = now.saturating_add(100_000_000)
+        let current = monitor_sample(m.root)
+        let replace = !same_directory(m.stamp,current)
+        if current!=m.stamp {
+            changed = true
+            m.stamp = current
+            if !m.file_only && replace {
+                m.root_changed = true
+                monitor_swap(mut m,.None)
+                monitor_attach(mut m)
+            }
+        } else if !m.file_only && m.events is .None && now>=m.retry_at {
+            m.retry_at = now.saturating_add(2_000_000_000)
+            monitor_attach(mut m)
+        }
+    }
+    let event = monitor_batch(mut m) || changed
+    let fallback = !m.file_only && m.events is .None && now>=m.fallback_at
+    if fallback { m.fallback_at = now.saturating_add(500_000_000) }
+    if event || (fallback && m.due==0) {
+        m.due = now.saturating_add(150_000_000)
+        // A busy folder may never go quiet. Bound the delay from the first
+        // event and still compare document/image metadata before reloading.
+        if !m.file_only {
+            if m.scan_deadline==0 { m.scan_deadline = now.saturating_add(500_000_000) }
+            m.due = std.num.min(m.due,m.scan_deadline)
+        }
+    }
+    if m.due==0 || now<m.due { return false }
+    m.due = 0
+    m.scan_deadline = 0
+    let notify = m.root_changed
+    m.root_changed = false
+    m.file_only || monitor_changes(mut m) || notify
+}
+
+fn watch_end(move m: Monitor) needs { std.sys.Fs } {
+    let Monitor { events, .. } = move m
+    match move events {
+        .Some(w) => watch.Watch.close(move w),
+        .None => (),
+    }
+}

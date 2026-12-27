@@ -1,0 +1,136 @@
+namespace leaf
+
+fn initial_document(mut s: App, mut win: ui.Window, path: str)
+    needs { Sqlite, Files, std.sys.Fs, std.os.Libc, ui.WindowHost } {
+    if !path.is_empty() {
+        open_selection(mut s, mut win, path, "", false)
+        if s.loaded { return }
+    }
+    // Start on an embedded guide without reopening private files, indexing
+    // anything new, or displacing the user's latest real document.
+    for item in library_rows(s.store,false) {
+        if item.root != "leaf:samples" { s.section = .Recent; break }
+    }
+    let guide: u64 = 0
+    for i in 0..s.docs.len() {
+        if s.docs[i].path == "工具箱/阅读指南.md" { guide = i }
+    }
+    display(mut s, mut win, guide, false, true)
+    if !path.is_empty() { s.notice = "无法打开指定路径。请选择 UTF-8 Markdown 或包含文档的文件夹。" }
+}
+
+fn paint(mut s: App, mut win: ui.Window, mut scene: ui.Scene<Msg>) needs { ui.WindowHost } {
+    let kind = scene.step_host_with(s, mut win, draw)
+    let active = scene.wants_frame()
+    if !(kind is .Idle) || win.has_pending_submit() || active != s.animating {
+        let _ = win.present(mut scene, kind, active)
+        s.animating = active
+    }
+}
+
+priv const DROP_HINT: str = "请拖入一个本地 Markdown 文件或文件夹。"
+
+fn platform_events(mut s: App, mut win: ui.Window, mut scene: ui.Scene<Msg>, drops: u64)
+    needs { Incoming, ui.WindowHost, Sqlite, Files, std.sys.Fs, std.os.Libc } {
+    match incoming_take(drops) {
+        .Idle => ()
+        .Rejected => { s.notice = DROP_HINT; scene.invalidate() }
+        .Path(path) => {
+            open_selection(mut s, mut win, path, "", false)
+            scene.invalidate()
+        }
+    }
+    if incoming_fullscreen(drops) is .Some(full) && full != s.full {
+        s.full = full
+        adapt_panels(mut s)
+        reshape(mut s, mut win)
+        scene.invalidate()
+    }
+}
+
+fn poll_reader(mut s: App, mut win: ui.Window, mut scene: ui.Scene<Msg>, drops: u64,
+               mut events: buf<ui.engine.HostEvent>, wait_ms: u64)
+    needs { Incoming, ui.WindowHost, ui.desktop.Host, Sqlite, Files, std.sys.Fs, std.sys.Process, std.sys.Clock, std.os.Libc } {
+    let wait = if s.win_zoom.steps!=0 || s.win_zoom.due_ns!=0 { zoom_wait(mut s.win_zoom,std.sys.Clock.now(),wait_ms) } else { wait_ms }
+    let n = {
+        let into: [ui.engine.HostEvent] = std.buf.slice_mut<ui.engine.HostEvent>(mut events,0,32)
+        win.poll_window(wait, mut into, mut scene, ui.OutlineText {})
+    }
+    if std.os.macos() { retry_menu_commands(drops) }
+    for i in 0..n {
+        let ev = events.get(i)
+        if ev.kind == READER_MENU && ev.a > 0 {
+            if menu_message(ev.a.to_u32()) is .Some(action) { send(mut s, mut win, mut scene, move action) }
+        } else {
+            route(mut s, mut win, mut scene, ev)
+        }
+        if s.quit { return }
+    }
+    if s.win_zoom.due_ns!=0 { apply_zoom(mut s,mut win,mut scene,std.sys.Clock.now()) }
+    if !s.offscreen { platform_events(mut s, mut win, mut scene, drops) }
+}
+
+fn event_buffer() -> buf<ui.engine.HostEvent> {
+    std.buf.filled<ui.engine.HostEvent>(32,ui.engine.HostEvent { kind: 0, mods: 0, a: 0, b: 0, t_ns: 0 })
+}
+
+fn reader_window(s: App) -> ui.Window needs { Incoming, ui.WindowHost } {
+    incoming_prepare()
+    ui.Window.open(s.width,s.height,"Bloodslide",if s.dark { .Dark } else { .Light },
+                   .Standard { min_w_pt: 340.0, min_h_pt: 352.0 })
+}
+
+fn position_reader(mut win: ui.Window, handle: u64, bounds: ReaderBounds, first: bool)
+    needs { Incoming, ui.WindowHost } {
+    if std.os.target() is .Windows && first && !bounds.maximized && handle!=0 {
+        let outer = WorkRect {}
+        if Incoming.window_rect(handle,mut outer)!=0 && Incoming.iconic(handle)==0 && Incoming.maximized(handle)==0 {
+            if win.window_display() is .Some(display) && display.scale>0.0 {
+                let (x,y) = centered_origin(display.visible_rect(),outer,display.scale)
+                let _ = win.set_panel_origin(x,y)
+            }
+        }
+    }
+    incoming_restore(handle,bounds)
+}
+
+fn desktop(path: str) -> u8
+    needs { Incoming, ui.WindowHost, ui.desktop.Host, Sqlite, Files, std.sys.Fs, std.sys.Process, std.os.Libc,
+            std.sys.Clock, std.sys.Env, std.sys.Stdio } {
+    let store = open_library()
+    defer close_library(store)
+    let s = new_app(store)
+    load_settings(mut s)
+    let bounds = incoming_bounds(s.width, s.height, setting(s.store,"maximized",0)==1)
+    s.width = bounds.width
+    s.height = bounds.height
+    adapt_panels(mut s)
+    let win = reader_window(s)
+    if !win.is_open() { std.sys.Stdio.eprintln("Bloodslide needs a graphical desktop."); return 2 }
+    defer win.close()
+    let drops = incoming_attach(win.host_handle())
+    defer incoming_close(drops)
+    position_reader(mut win,drops,bounds,setting(store,"window-width",0)==0)
+    let opened = incoming_take(drops)
+    initial_document(mut s, mut win, if opened is .Path(file) { file } else { path })
+    if opened is .Rejected { s.notice = DROP_HINT }
+    defer release_article(mut s.article, mut win)
+    let monitor = watch_open()
+    defer watch_end(move monitor)
+    let scene = ui.Scene.open<Msg>(1024, s.width, s.height)
+    let events = event_buffer()
+    while !s.quit {
+        watch_sync(mut monitor, s.root, s.file_only, mut s.watch_seed)
+        if watch_dirty(mut monitor) {
+            reload(mut s, mut win)
+            scene.invalidate()
+        }
+        paint(mut s, mut win, mut scene)
+        let wait_ms: u64 = if scene.wants_frame_now() { 16 } else if s.root.is_empty() { 250 } else { 80 }
+        poll_reader(mut s, mut win, mut scene, drops, mut events, wait_ms)
+        if !s.quit { incoming_record(mut bounds,drops,s.width,s.height,s.full) }
+    }
+    bookmark(s)
+    save_window(s,bounds)
+    0
+}

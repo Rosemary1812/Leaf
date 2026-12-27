@@ -1,352 +1,127 @@
 namespace leaf
 
-// Numeric actions are sent by GTK callbacks on the same thread.
-const QUIT: u32 = 1
-const FILE: u32 = 2
-const FOLDER: u32 = 3
-const QUERY: u32 = 4
-const ENTER: u32 = 5
-const MONO: u32 = 6
-const PLUM: u32 = 7
-const NIGHT: u32 = 8
-const SMALLER: u32 = 9
-const LARGER: u32 = 10
-const SIDEBAR: u32 = 11
-const OUTLINE: u32 = 12
-const NEXT: u32 = 13
-const PREV: u32 = 14
-const RESIZE: u32 = 15
-const SCROLL: u32 = 16
-const REVEAL: u32 = 17
-const TYPING: u32 = 18
-const DOCS: u32 = 19
-const RECENT: u32 = 20
-const STARS: u32 = 21
-const STAR: u32 = 22
-const FORMAT: u32 = 23
-const TIGHT: u32 = 24
-const LOOSE: u32 = 25
-const NARROW: u32 = 26
-const WIDE: u32 = 27
-const RESET: u32 = 28
-const CLEAR: u32 = 29
-const BACK: u32 = 31
-const FORWARD: u32 = 32
-const IMMERSIVE: u32 = 33
-const DROP_FILE: u32 = 34
-const FIND: u32 = 35
-const FIND_CHANGED: u32 = 36
-const FIND_CLOSE: u32 = 37
-const FIND_ENTER: u32 = 38
-const WHEEL: u32 = 39
-const RELOAD: u32 = 41
-const RESHAPE: u32 = 42
-const ENTER_FULLSCREEN: u32 = 43
-const LEAVE_FULLSCREEN: u32 = 44
-const COPY: u32 = 20000
-const OPEN_SAVED: u32 = 15000
-const SHOW_DOC: u32 = 1000
-const SECTION: u32 = 2000
-const FOLLOW: u32 = 10000
-
-struct Screen {
-    window: W
-    shell: W
-    center: W
-    css: W
-    title: W
-    sidebar: W
-    folder: W
-    files: W
-    search: W
-    back: W
-    forward: W
-    find_bar: W
-    find_entry: W
-    find_count: W
-    full_icon: W
-    open_button: W
-    folder_button: W
-    brand: W
-    find_button: W
-    match_bar: W
-    counter: W
-    switch_a: W
-    switch_b: W
-    moon: W
-    star: W
-    mark: W
-    tabs: Vec<W>
-    panel: W
-    size_value: W
-    space_value: W
-    width_value: W
-    status: W
-    page: W
-    sheet: W
-    aside: W
-    headings: W
-    reading: W
-    notice: W
+fn label_style(mut v: ui.View<Msg>, ink: ui.Color, size: f32, bold: bool) -> ui.StyleId {
+    v.style(ui.Style { font: ui.Font.sized(size, if bold { ui.FACE_SEMIBOLD } else { ui.FACE_REGULAR }),
+        color: .Some(ink), clip_children: true })
 }
 
-fn icon(key: str) -> W needs { Gtk } {
-    provide { std.mem.Arena } {
-        let image = Gtk.image(std.ffi.CStr.from_str(key) ?? c"", 1)
-        Gtk.image_size(image,16)
-        image
+fn surface(mut v: ui.View<Msg>, color: ui.Color) -> ui.StyleId {
+    v.style(ui.Style { bg: .Some(color), clip_children: true })
+}
+
+fn rule(mut v: ui.View<Msg>, key: str, ink: ui.Color) {
+    v.rect(key,ui.Box { h: .Fixed(1.0), style: surface(mut v, ink) })
+}
+
+fn tool(mut v: ui.View<Msg>, p: Palette, key: str, glyph: Icon, hint: str, move msg: Msg,
+        caption: str = "", enabled: bool = true, pt: f32 = 36.0) {
+    let st = v.style(ui.Style { radius: 6.0, opacity: if enabled { 1.0 } else { 0.32 },
+        hover_bg: if enabled { .Some(p.hover) } else { .None }, pressed_bg: .Some(p.selected) })
+    v.row(key, ui.Box { w: .Fixed(pt), h: .Fixed(32.0), gap: 6.0, style: st,
+            justify: .Center, align: .Center }) { mut v =>
+        icon(mut v, glyph, p.ink)
+        if !caption.is_empty() { v.text("label", caption, label_style(mut v, p.ink, 13.0, true)) }
+    }
+    if enabled { v.on_click(move msg) }
+    v.describe(if enabled { 0u8 } else { ui.DISABLED }, shortcuts(hint))
+}
+
+fn toolbar(mut v: ui.View<Msg>, s: App, p: Palette) {
+    let compact = s.width < 550.0
+    let pt = if compact { 32.0 } else { 36.0 }
+    let pad = if compact { 6.0 } else { 14.0 }
+    let labels = s.width >= 768.0
+    let starred = s.stars.contains(s.docs[s.doc].path)
+    v.row("toolbar", ui.Box { h: .Fixed(BAR-1.0), align: .Center, gap: if compact { 1.0 } else { 4.0 },
+        pad: ui.Insets { left: pad, right: pad }, style: surface(mut v, p.toolbar) }) { mut v =>
+        if s.width >= 860.0 {
+            v.text("brand", "Bloodslide", label_style(mut v, p.ink, 21.0, true))
+            v.spacer("after-brand", .Fixed(5.0), .Fixed(1.0))
+        }
+        tool(mut v,p,"sidebar",.Sidebar,"文集  ·  Ctrl+B",.ToggleShelf,"",true,pt)
+        if s.width >= 545.0 {
+            tool(mut v,p,"back",.Back,"后退  ·  Alt+←",.Travel(true),"",!s.trail.is_empty(),pt)
+            tool(mut v,p,"forward",.Forward,"前进  ·  Alt+→",.Travel(false),"",!s.ahead.is_empty(),pt)
+        }
+        tool(mut v,p,"open",.Folder,"打开文件  ·  Ctrl+O",.Open(false),
+             if labels { "打开" } else { "" },true,if labels { 66.0 } else { pt })
+        if s.width >= 610.0 {
+            tool(mut v,p,"folder",.Folder,"打开文件夹  ·  Ctrl+Shift+O",.Open(true),
+                 if labels { "文件夹" } else { "" },true,if labels { 82.0 } else { pt })
+        }
+        if s.width >= 685.0 {
+            let title = v.style(ui.Style { color: .Some(p.ink), font: ui.Font.sized(14.0,ui.FACE_SEMIBOLD),
+                                          text_align: .Some(.Center), clip_children: true })
+            v.text_box("filename",basename(s.docs[s.doc].path),.Fill,.Fixed(17.0),title)
+        } else { v.space() }
+        if s.width >= 385.0 { tool(mut v,p,"find",.Search,"在本文中查找  ·  Ctrl+F",.Find,"",true,pt) }
+        tool(mut v,p,"favorite",if starred { .Starred } else { .Star },
+            if starred { "取消收藏  ·  Ctrl+D" } else { "加入收藏  ·  Ctrl+D" },.ToggleStar,"",true,pt)
+        tool(mut v,p,"type",.Type,"阅读设置  ·  Ctrl+T",.FormatSheet,"",true,pt)
+        tool(mut v,p,"night",if s.dark { .Sun } else { .Moon },if s.dark { "浅色" } else { "深色" },.Format(.Night),"",true,pt)
+        tool(mut v,p,"full",if s.full { .Restore } else { .Full },"专注阅读  ·  F11",.ToggleFull,"",true,pt)
+        tool(mut v,p,"outline",.Outline,"本文目录",.ToggleOutline,"",true,pt)
+    }
+    rule(mut v,"edge",p.rule)
+}
+
+fn search_box(mut v: ui.View<Msg>, p: Palette, local: bool, value: str) {
+    let outer = v.style(ui.Style { bg: .Some(p.paper), border: .Some(p.rule), border_w: 1.0, radius: 7.0 })
+    let field = v.style(ui.Style { bg: .Some(p.paper), color: .Some(p.ink), caret_ink: .Some(p.emphasis),
+        pad: ui.Insets.zero(), font: ui.Font.sized(14.0,ui.FACE_REGULAR) })
+    let hint = if local { "查找本文" } else { shortcuts("搜索文集   ·   Ctrl+K") }
+    v.row("query", ui.Box { h: .Fixed(34.0), style: outer, align: .Center,
+           pad: ui.Insets { left: 9.0, right: 6.0 }, gap: 5.0 }) { mut v =>
+        icon(mut v,.Search,p.detail)
+        v.stack("edit", ui.Box { h: .Fixed(30.0), align: .Center }) { mut v =>
+            if value.is_empty() {
+                v.text_box("hint", hint, .Fill, .Fixed(30.0), label_style(mut v,p.detail,13.0,false))
+            }
+            v.field("input",hint,value,ui.FieldSpec { h: .Fixed(30.0), style: field }) { move text =>
+                .Input(local,move text)
+            }
+        }
+        if !value.is_empty() { tool(mut v,p,"clear",.Close,"清除",.Input(local,""),"",true,22.0) }
     }
 }
 
-struct ButtonText {
-    caption: str
-    hint: str
-}
-
-// Only for application copy. Never translate document text, titles or paths.
-fn shortcuts(text: str) -> str {
-    if !std.os.macos() { return text.clone() }
-    let keys = text.replace("Ctrl+Shift+","⇧⌘").replace("Ctrl+","⌘").replace("按住 Ctrl ","按住 ⌘ ")
-    let nav = keys.replace("Alt+←","⌘[").replace("Alt+→","⌘]")
-    nav.replace("Shift+F3","⇧⌘G").replace("F3","⌘G").replace("F11","⌃⌘F")
-}
-
-fn button(id: u32, key: str, glyph: str, text: ButtonText) -> W needs { Gtk } {
-    let caption = text.caption
-    let hint = text.hint
-    let w = Gtk.button()
-    name(w, key)
-    let row = Gtk.row(0,7)
-    if !glyph.is_empty() { pack(row,icon(glyph)) }
-    if !caption.is_empty() {
-        let t = label(caption,"buttonText")
-        if key == "file" || key == "current" || key == "toc" || key == "here" {
-            Gtk.max_chars(t,1)
-            Gtk.ellipsis(t,3)
-        } else { Gtk.x(t,0.5) }
-        fill(row,t)
+fn results_bar(mut v: ui.View<Msg>, s: App, p: Palette) {
+    let n = s.found.len()
+    let pos = if n == 0 { 0u64 } else { s.hit+1 }
+    let count = if s.within { if s.find_text.is_empty() { "" } else if n == 0 { "未找到" } else { "$pos / $n 段" } }
+        else { "本篇    $pos / $n 段" }
+    let tight = metrics(s).page < 385.0
+    let pt = if tight { 24.0 } else { 32.0 }
+    v.row("find", ui.Box { h: .Fixed(if s.within { FIND_BAR - 1.0 } else { 35.0 }),
+        align: .Center, gap: if tight { 2.0 } else { 6.0 }, style: surface(mut v, p.toolbar),
+        pad: ui.Insets { left: 12.0, right: 10.0 } }) { mut v =>
+        if s.within { search_box(mut v,p,true,s.find_text) }
+        if !count.is_empty() { v.text("count",count,label_style(mut v,p.detail,12.0,false)) }
+        if !s.within { v.space() }
+        tool(mut v,p,"previous",.Previous,"上一处  ·  Shift+F3",.Next(true),"",n>0,pt)
+        tool(mut v,p,"next",.Next,"下一处  ·  F3",.Next(false),"",n>0,pt)
+        if s.within { tool(mut v,p,"close",.Close,"结束查找  ·  Esc",.EndFind,"",true,pt) }
     }
-    Gtk.add(w,row)
-    if !hint.is_empty() {
-        // Dynamic rows (SHOW_DOC, SECTION, etc.) use the original title or path.
-        if id < SHOW_DOC && std.os.macos() { tooltip(w,shortcuts(hint)) }
-        else { tooltip(w,hint) }
+    if s.within { rule(mut v,"find-edge",p.rule) }
+}
+
+fn tab(mut v: ui.View<Msg>, p: Palette, key: str, label: str, active: bool, move msg: Msg) {
+    let ink = if active { p.emphasis } else { p.detail }
+    let style = v.style(ui.Style { radius: 6.0, hover_bg: .Some(p.hover), pressed_bg: .Some(p.selected) })
+    v.col(key,ui.Box { h: .Fixed(33.0), align: .Center, style }) { mut v =>
+        v.row("caption",ui.Box { h: .Fixed(31.0), align: .Center, justify: .Center }) { mut v =>
+            v.text("text",label,label_style(mut v,ink,13.0,active))
+        }
+        if active { v.rect("current",ui.Box { w: .Fixed(28.0), h: .Fixed(2.0), style: surface(mut v,ink) }) }
     }
-    Gtk.watch(w,c"clicked",id)
-    w
+    v.on_click(move msg)
+    v.describe(0,label)
 }
 
-fn tool(id: u32, symbol: str, text: str, hint: str) -> W needs { Gtk } {
-    button(id,"tool",symbol,ButtonText { caption: text.clone(), hint: hint.clone() })
-}
-
-fn scroll_area(parent: W, content: W) -> W needs { Gtk } {
-    let area = Gtk.scroll(0,0)
-    Gtk.policy(area,2,1)
-    Gtk.add(area,content)
-    fill(parent,area)
-    area
-}
-
-fn adjustment(group: W, title: str, less: u32, more: u32) -> W needs { Gtk } {
-    let row = Gtk.row(0,8)
-    let cap = label(title,"param")
-    Gtk.request(cap,66,-1)
-    pack(row,cap)
-    pack(row,button(less,"step","",ButtonText { caption: "−", hint: "减小$title" }))
-    let value = label("","value")
-    Gtk.request(value,66,-1)
-    Gtk.x(value,0.5)
-    fill(row,value)
-    pack(row,button(more,"step","",ButtonText { caption: "+", hint: "增大$title" }))
-    pack(group,row)
-    value
-}
-
-fn screen() -> Screen needs { Gtk } {
-    let window = Gtk.window(0)
-    Gtk.title(window,c"Bloodslide")
-    Gtk.size(window,1280,840)
-    name(window,"leaf")
-    Gtk.icon_name(window,c"accessories-text-editor")
-    Gtk.watch(window,c"destroy",QUIT)
-    Gtk.keys(window)
-    Gtk.resize(window,RESIZE)
-    let css = Gtk.provider()
-    Gtk.register(Gtk.screen(),css,700)
-
-    let bar = Gtk.bar()
-    name(bar,"bar")
-    // Windows owns the frame, resize borders, caption buttons and snap behavior.
-    let body = Gtk.row(1,0)
-    let shell = if Gtk.native_frame() != 0 {
-        // Win32 negotiates the restore size before the first resize notification.
-        // Do not let the wide toolbar or sidebars raise the window minimum then.
-        let viewport = Gtk.scroll(0,0)
-        Gtk.policy(viewport,3,2)
-        Gtk.request(viewport,350,315)
-        Gtk.add(viewport,body)
-        pack(body,bar)
-        viewport
-    } else {
-        Gtk.titlebar(window,bar)
-        Gtk.bar_close(bar,1)
-        body
-    }
-    Gtk.add(window,shell)
-    let brand = label("Bloodslide","brand")
-    Gtk.bar_left(bar,brand)
-    Gtk.bar_left(bar,tool(SIDEBAR,"sidebar-show-symbolic","","切换文档栏"))
-    let back = tool(BACK,"go-previous-symbolic","","后退  ·  Alt+←")
-    let forward = tool(FORWARD,"go-next-symbolic","","前进  ·  Alt+→")
-    Gtk.bar_left(bar,back)
-    Gtk.bar_left(bar,forward)
-    let open_button = tool(FILE,"document-open-symbolic","打开","打开 Markdown 文件  ·  Ctrl+O")
-    let folder_button = tool(FOLDER,"folder-open-symbolic","文件夹","打开文件夹  ·  Ctrl+Shift+O")
-    Gtk.bar_left(bar,open_button)
-    Gtk.bar_left(bar,folder_button)
-    let title = label("","title")
-    Gtk.max_chars(title,26)
-    Gtk.ellipsis(title,2)
-    Gtk.bar_center(bar,title)
-    Gtk.bar_right(bar,tool(OUTLINE,"sidebar-show-right-symbolic","","切换目录"))
-    let fullscreen = Gtk.button()
-    name(fullscreen,"tool")
-    let full_icon = icon("view-fullscreen-symbolic")
-    Gtk.add(fullscreen,full_icon)
-    Gtk.watch(fullscreen,c"clicked",IMMERSIVE)
-    tooltip(fullscreen,shortcuts("切换全屏阅读  ·  F11"))
-    Gtk.bar_right(bar,fullscreen)
-    let night = Gtk.button()
-    name(night,"moon")
-    let moon = icon("weather-clear-night-symbolic")
-    Gtk.add(night,moon)
-    Gtk.watch(night,c"clicked",NIGHT)
-    tooltip(night,"切换深浅模式")
-    Gtk.bar_right(bar,night)
-    let appearance = button(FORMAT,"appearance","",ButtonText { caption: "Aa", hint: "阅读设置  ·  Ctrl+T" })
-    Gtk.bar_right(bar,appearance)
-    let star = Gtk.button()
-    name(star,"tool")
-    let mark = icon("non-starred-symbolic")
-    Gtk.add(star,mark)
-    Gtk.watch(star,c"clicked",STAR)
-    Gtk.bar_right(bar,star)
-    let find_button = tool(FIND,"edit-find-symbolic","","查找本文  ·  Ctrl+F")
-    Gtk.bar_right(bar,find_button)
-    let panel = Gtk.pop(appearance)
-    name(panel,"panel")
-    let settings = Gtk.row(1,7)
-    name(settings,"preferences")
-    let size_value = adjustment(settings,"字号",SMALLER,LARGER)
-    let space_value = adjustment(settings,"行距",TIGHT,LOOSE)
-    let width_value = adjustment(settings,"栏宽",NARROW,WIDE)
-    pack(settings,button(RESET,"reset","",ButtonText { caption: "恢复默认排版", hint: "恢复默认排版  ·  Ctrl+0" }))
-    Gtk.add(panel,settings)
-    Gtk.show(settings)
-
-    let surface = Gtk.row(0,0)
-    name(surface,"surface")
-    fill(body,surface)
-    let sidebar = Gtk.row(1,0)
-    name(sidebar,"shelf")
-    Gtk.request(sidebar,252,-1)
-    pack(surface,sidebar)
-    let search = Gtk.entry()
-    name(search,"search")
-    Gtk.placeholder(search,if std.os.macos() { c"搜索文集  ·  ⌘K" } else { c"搜索文集  ·  Ctrl+K" })
-    tooltip(search,"搜索文集内的文件名与正文")
-    Gtk.max_length(search,128)
-    Gtk.entry_chars(search,12)
-    Gtk.watch(search,c"search-changed",QUERY)
-    Gtk.watch(search,c"activate",ENTER)
-    pack(sidebar,search)
-    let match_bar = Gtk.row(0,1)
-    name(match_bar,"focusrow")
-    let counter = label("","counter")
-    fill(match_bar,counter)
-    pack(match_bar,tool(PREV,"go-up-symbolic","","上一个匹配段落"))
-    pack(match_bar,tool(NEXT,"go-down-symbolic","","下一个匹配段落"))
-    pack(sidebar,match_bar)
-    let modes = Gtk.row(0,2)
-    name(modes,"modes")
-    Gtk.equal(modes,1)
-    let tabs: Vec<W> = []
-    let captions = ["文档","最近","收藏"]
-    for i in 0..3 {
-        let text = captions[i]
-        let tab = button(DOCS+i.to_u32(),"choice","",ButtonText { caption: text.clone(), hint: "$text   ·   Ctrl+${i+1}" })
-        fill(modes,tab)
-        tabs.push(tab)
-    }
-    pack(sidebar,modes)
-    let folder = label("","summary")
-    Gtk.max_chars(folder,1)
-    Gtk.ellipsis(folder,3)
-    pack(sidebar,folder)
-    let files = Gtk.row(1,0)
-    let _ = scroll_area(sidebar,files)
-    let switches = Gtk.row(0,3)
-    name(switches,"switches")
-    Gtk.equal(switches,1)
-    let switch_a = button(MONO,"chosen","",ButtonText { caption: "黑白灰", hint: "黑白灰" })
-    let switch_b = button(PLUM,"choice","",ButtonText { caption: "紫红色", hint: "紫红色" })
-    fill(switches,switch_a)
-    fill(switches,switch_b)
-    pack(sidebar,switches)
-    let status = label("","private")
-    Gtk.ellipsis(status,3)
-    Gtk.max_chars(status,1)
-    pack(sidebar,status)
-
-    let center = Gtk.row(1,0)
-    fill(surface,center)
-    // Local find preserves the user's folder filter.
-    let find_bar = Gtk.row(0,6)
-    name(find_bar,"findbar")
-    let find_entry = Gtk.entry()
-    name(find_entry,"findentry")
-    Gtk.entry_chars(find_entry,6)
-    Gtk.max_length(find_entry,128)
-    Gtk.placeholder(find_entry,c"查找本文")
-    Gtk.watch(find_entry,c"search-changed",FIND_CHANGED)
-    Gtk.watch(find_entry,c"activate",FIND_ENTER)
-    let find_count = label("","counter")
-    fill(find_bar,find_entry)
-    pack(find_bar,find_count)
-    pack(find_bar,tool(PREV,"go-up-symbolic","","上一处  ·  Shift+F3"))
-    pack(find_bar,tool(NEXT,"go-down-symbolic","","下一处  ·  F3"))
-    pack(find_bar,tool(FIND_CLOSE,"window-close-symbolic","","关闭查找  ·  Esc"))
-    pack(center,find_bar)
-    Gtk.show(find_bar)
-    Gtk.visible(find_bar,0)
-    Gtk.hidden(find_bar,1)
-    let notice = label("","notice")
-    Gtk.wrap(notice,1)
-    Gtk.max_chars(notice,1)
-    pack(center,notice)
-    let sheet = Gtk.row(1,0)
-    name(sheet,"sheet")
-    // Paint the full scrollable width, including the margins around the reading column.
-    let canvas = Gtk.row(1,0)
-    name(canvas,"canvas")
-    fill(canvas,sheet)
-    let page = scroll_area(center,canvas)
-    // Prevent the sheet's dynamic margins and wide media from growing the window.
-    Gtk.policy(page,1,1)
-    Gtk.zoom(page)
-    name(page,"page")
-    Gtk.watch(Gtk.get_scroll(page),c"value-changed",SCROLL)
-
-    let aside = Gtk.row(1,0)
-    name(aside,"aside")
-    Gtk.request(aside,205,-1)
-    pack(surface,aside)
-    pack(aside,label("本文目录","contents"))
-    let headings = Gtk.row(1,0)
-    let _ = scroll_area(aside,headings)
-    let reading = label("","reading")
-    pack(aside,reading)
-
-    Screen { window, shell, center, css, title, sidebar, folder, files, search, back, forward, find_bar, find_entry, find_count, full_icon, open_button, folder_button, brand, find_button, match_bar, counter, switch_a, switch_b, moon, star, mark, tabs, panel, size_value, space_value, width_value, status, page, sheet, aside, headings, reading, notice }
+fn text_button(mut v: ui.View<Msg>, p: Palette, key: str, text: str, primary: bool, move msg: Msg) {
+    let style = v.style(ui.Style { radius: 6.0, font: ui.Font.sized(13.0,ui.FACE_SEMIBOLD),
+        color: .Some(if primary { p.paper } else { p.ink }),
+        bg: .Some(if primary { p.emphasis } else { p.band }), hover_opacity: .Some(0.82),
+        pressed_opacity: .Some(0.68), text_align: .Some(.Center) })
+    v.button_box(key,text,.Fill,.Fixed(33.0),style,move msg)
 }

@@ -1,0 +1,86 @@
+namespace leaf
+
+priv fn compact_key(mut w: Workflow, code: i32, mods: u32 = 1)
+    needs { ui.WindowHost, ui.desktop.Host, Sqlite, Files, std.sys.Fs, std.sys.Process, std.os.Libc } {
+    route(mut w.app,mut w.win,mut w.scene,key_event(code,mods))
+    frame(w.app,mut w.win,mut w.scene)
+}
+
+test "Compact refresh preserves progress through the recent panel and a restart" {
+    provide { std.sys.Host, std.os.Libc, ui.WindowHost, ui.desktop.Host.Memory, Sqlite, Files } {
+        let root = visible_fixture()?
+        defer { std.os.remove_all(root) ?? () }
+        let folder = "$root/文集"
+        std.os.mkdir(folder,448)?
+        // A change in line wrapping moves the 40% mark to a different paragraph.
+        let text = std.text.repeat("短段落\n\n",50)
+        text.push(std.text.repeat("后半部分的段落较长，在窄窗中会折行，刷新其他文档时当前这篇文章的阅读位置应保持不变。\n\n",25))
+        std.sys.Fs.write("$folder/a.md",std.bytes.of_str(text))?
+        let db = checked_database_path("$root/leaf")
+        let store = init_store(db)
+        assert library_persistent(store)
+        set_pref(store,"window-width",500)
+        set_pref(store,"window-height",580)
+        remember_scoped(store,folder,"a.md",4000,false)
+        let w = workflow(store,folder)
+        defer { release_article(mut w.app.article,mut w.win); w.win.close() }
+        let anchor = w.app.page.shown().anchor
+        let offset = w.app.page.offset()
+        assert w.app.pct==4000 && offset>0
+        let monitor = watch_open()
+        defer watch_end(move monitor)
+        watch_sync(mut monitor,folder,false,mut w.app.watch_seed)
+        compact_key(mut w,50)
+        assert w.app.section==.Recent && metrics(w.app).page==0.0
+        std.sys.Fs.write("$folder/b.md",std.bytes.of_str("# 新文章"))?
+        assert await_edit(mut monitor,3000)
+        reload(mut w.app,mut w.win)
+        assert w.app.docs.len()==2 && w.app.docs[w.app.doc].path=="a.md"
+        compact_key(mut w,27,0)
+        assert metrics(w.app).page==500.0 && w.app.pct==4000
+        assert w.app.page.shown().anchor==anchor && w.app.page.offset()==offset
+        bookmark(w.app)
+        close_library(store)
+        let reopened = init_store(db)
+        defer close_library(reopened)
+        assert library_persistent(reopened) && position(reopened,folder,"a.md")==4000
+        let next = workflow(reopened,folder)
+        defer { release_article(mut next.app.article,mut next.win); next.win.close() }
+        assert next.app.pct==4000 && next.app.page.offset()==offset
+    }
+}
+
+test "Compact refresh keeps the find results at reading width behind the shelf" {
+    provide { std.sys.Host, std.os.Libc, ui.WindowHost, ui.desktop.Host.Memory, Sqlite, Files } {
+        let root = visible_fixture()?
+        defer { std.os.remove_all(root) ?? () }
+        let path = "$root/手记.md"
+        std.sys.Fs.write(path,std.bytes.of_str(workflow_article()))?
+        let store = init_store(":memory:")
+        defer close_library(store)
+        set_pref(store,"window-width",480)
+        set_pref(store,"window-height",650)
+        let w = workflow(store,path)
+        defer { release_article(mut w.app.article,mut w.win); w.win.close() }
+        compact_key(mut w,102)
+        w.scene.input_with(mut w.app,.Commit { text:"凤尾蕨" },draw,on)
+        apply_actions(mut w.app,mut w.win,mut w.scene)
+        assert w.app.found.len()==2 && w.app.article.style.width==432.0
+        let height = extent(w.app)
+        compact_key(mut w,98)
+        assert metrics(w.app).page==0.0 && w.app.within
+        compact_key(mut w,114)
+        compact_key(mut w,102)
+        assert w.app.within && w.scene.focused()==find_id() && metrics(w.app).page==480.0
+        assert w.app.article.style.width==432.0 && extent(w.app)==height
+        compact_key(mut w,13,0)
+        assert w.app.hit==1 && w.app.page.offset()>0
+        assert w.app.article.style.width==metrics(w.app).column
+        compact_key(mut w,98)
+        route(mut w.app,mut w.win,mut w.scene,ui.engine.HostEvent {
+            kind:ui.engine.EV_RESIZE,a:560*16,b:650*16,mods:0,t_ns:3_000_000 })
+        assert metrics(w.app).page==0.0
+        compact_key(mut w,102)
+        assert w.app.article.style.width==512.0 && w.app.hit==1
+    }
+}

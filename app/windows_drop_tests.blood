@@ -1,0 +1,109 @@
+namespace leaf
+
+extern service WindowsDropFixture {
+    @target(os = "windows") fn allocate(flags: u32, bytes: u64) -> u64 = "GlobalAlloc"
+    @target(os = "windows") fn copy(dest: u64, @ptr source: [u16], bytes: u64) -> u64 = "memcpy"
+}
+
+// A DROPFILES header (20 bytes, fWide=TRUE) followed by a double-NUL
+// terminated UTF-16 list. The shell API expects native Windows separators.
+priv fn drop_payload(paths: Vec<str>) -> Vec<u16> {
+    let words = Vec.filled<u16>(10,0)
+    words[0] = 20
+    words[8] = 1
+    for path in paths {
+        for unit in std.utf16.utf8_to_utf16(path.replace("/","\\")) { words.push(unit) }
+        words.push(0)
+    }
+    words.push(0)
+    words
+}
+
+test "Unicode DROPFILES layout" {
+    let words = drop_payload(["C:/中 文.md","D:/书"])
+    assert words.len()==26
+    assert words[0]==20 && words[8]==1
+    assert std.utf16.utf16_to_utf8_lossy(words.view_of()[10..19])=="C:\\中 文.md"
+    assert words[19]==0
+    assert std.utf16.utf16_to_utf8_lossy(words.view_of()[20..24])=="D:\\书"
+    assert words[24]==0 && words[25]==0
+}
+
+priv fn deliver_drop(hwnd: u64, paths: Vec<str>) needs { WindowsDropFixture, Incoming, tools.DesktopDriver } {
+    if std.os.target() is .Windows {
+        assert hwnd!=0 && Incoming.owner(hwnd,0)==Incoming.thread()
+        let payload = drop_payload(paths)
+        let bytes = payload.len()*2
+        // GMEM_FIXED makes this HGLOBAL a writable pointer. The window
+        // subclass takes ownership synchronously and releases it via DragFinish.
+        let handle = WindowsDropFixture.allocate(0,bytes)
+        assert handle!=0
+        let _ = WindowsDropFixture.copy(handle,payload.view_of(),bytes)
+        let buf = Vec.filled<u16>(1,0)
+        let count = Incoming.query(handle,0xffffffff,mut buf.slice_mut(0,1),1)
+        if count.to_u64()!=paths.len() { Incoming.finish(handle); assert false; return }
+        assert tools.DesktopDriver.send(hwnd,0x233,handle,0)==0
+    }
+}
+
+priv fn capture_drop(s: App, mut win: ui.Window, mut scene: ui.Scene<Msg>, label: str)
+    needs { ui.WindowHost, std.sys.Env } {
+    if (std.sys.Env.var("BLOODSLIDE_MEDIA_CAPTURE") ?? "")!="1" { return }
+    // Render the live scene into the window's own readback texture.
+    scene.invalidate()
+    let kind = scene.step_host_with(s,mut win,draw)
+    let _ = win.present_offscreen(mut scene,kind,false)
+    assert win.screenshot("dist/drop-$label.png")
+}
+
+test "Native Windows file and folder drops" {
+    provide { std.sys.Host, std.os.Libc, FontConfig, ui.WindowHost, ui.desktop.DesktopSys, ui.desktop.Host.Live,
+              Sqlite, Files, Incoming, WindowsDropFixture, tools.DesktopDriver } {
+        if !(std.os.target() is .Windows) || (std.sys.Env.var("BLOODSLIDE_WINDOW_TEST") ?? "")!="1" ||
+            (std.sys.Env.var("GITHUB_ACTIONS") ?? "")!="true" ||
+            (std.sys.Env.var("RUNNER_ENVIRONMENT") ?? "")!="github-hosted" { return }
+        prefer_cjk()
+        let root = visible_fixture()?
+        defer { std.os.remove_all(root) ?? () }
+        let folder = "$root/中文 文集"
+        let first = "$folder/第一 篇.md"
+        let second = "$folder/第二 篇.md"
+        let single = "$root/独立 阅读.md"
+        std.os.mkdir(folder,448)?
+        std.sys.Fs.write(first,std.bytes.of_str("# 文集甲"))?
+        std.sys.Fs.write(second,std.bytes.of_str("# 文集乙"))?
+        std.sys.Fs.write(single,std.bytes.of_str("# 单篇内容"))?
+        let store = init_store(":memory:")
+        defer close_library(store)
+        let s = new_app(store)
+        let win = reader_window(s)
+        assert win.is_open()
+        defer win.close()
+        let hwnd = incoming_attach(win.host_handle())
+        assert hwnd!=0
+        defer incoming_close(hwnd)
+        initial_document(mut s,mut win,"")
+        defer release_article(mut s.article,mut win)
+        let scene = ui.Scene.open<Msg>(512,s.width,s.height)
+        paint(mut s,mut win,mut scene)
+        deliver_drop(hwnd,[folder.clone()])
+        assert exercise_window(mut s,mut win,mut scene,hwnd,"",false)
+        assert s.root==folder && !s.file_only && s.docs.len()==2
+        assert find_docs(s.docs,"文集甲").len()==1 && find_docs(s.docs,"文集乙").len()==1
+        assert s.notice.is_empty()
+        capture_drop(s,mut win,mut scene,"before")
+        let previous = s.doc
+        deliver_drop(hwnd,[first,second])
+        assert exercise_window(mut s,mut win,mut scene,hwnd,"",false)
+        assert s.root==folder && !s.file_only && s.docs.len()==2
+        assert s.doc==previous && s.notice=="请拖入一个本地 Markdown 文件或文件夹。"
+        capture_drop(s,mut win,mut scene,"multiple")
+        assert exercise_window(mut s,mut win,mut scene,hwnd,"Escape",false)
+        assert s.notice.is_empty() && s.root==folder && s.docs.len()==2 && s.doc==previous
+        capture_drop(s,mut win,mut scene,"dismissed")
+        deliver_drop(hwnd,[single.clone()])
+        assert exercise_window(mut s,mut win,mut scene,hwnd,"",false)
+        assert s.root==single && s.file_only && s.docs.len()==1 && s.notice.is_empty()
+        assert s.docs[0].path=="独立 阅读.md" && s.docs[0].index.contains("单篇内容")
+    }
+}

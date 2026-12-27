@@ -1,0 +1,160 @@
+namespace leaf
+
+priv fn await_edit(mut m: Monitor, timeout: u64) -> bool needs { Files, std.sys.Fs, std.sys.Clock, std.os.Libc } {
+    let end = std.sys.Clock.now().saturating_add(timeout*1_000_000)
+    while std.sys.Clock.now()<end {
+        if watch_dirty(mut m) { return true }
+        std.sys.Clock.sleep(std.time.millis(25))
+    }
+    false
+}
+
+test "single file refresh follows atomic replacements and ignores siblings" {
+    provide { Files, std.sys.Host, std.os.Libc } {
+        let root = visible_fixture()?
+        defer { std.os.remove_all(root) ?? () }
+        let path = "$root/正文.md"
+        std.sys.Fs.write(path,std.bytes.of_str("第一版"))?
+        let m = watch_open()
+        defer watch_end(move m)
+        watch_update(mut m,path,true)
+        std.sys.Fs.write("$root/other.md",std.bytes.of_str("无关"))?
+        assert !await_edit(mut m,300)
+        std.sys.Fs.write(path,std.bytes.of_str("第二版"))?
+        assert !watch_dirty(mut m)
+        watch_update(mut m,path,true)
+        std.sys.Fs.write(path,std.bytes.of_str("第三版"))?
+        assert await_edit(mut m,1500)
+        assert !await_edit(mut m,300)
+        watch_update(mut m,"",false)
+        std.sys.Fs.write(path,std.bytes.of_str("第四版"))?
+        assert !await_edit(mut m,250)
+    }
+}
+
+test "directory events cover nested edits without retaining the old root" {
+    provide { Files, std.sys.Host, std.os.Libc } {
+        let root = visible_fixture()?
+        defer { std.os.remove_all(root) ?? () }
+        std.os.mkdir("$root/notes",448)?
+        let path = "$root/notes/a.md"
+        std.sys.Fs.write(path,std.bytes.of_str("A"))?
+        let m = watch_open()
+        defer watch_end(move m)
+        watch_update(mut m,root,false)
+        assert m.events is .Some(_)
+        std.sys.Fs.write(path,std.bytes.of_str("B"))?
+        assert await_edit(mut m,3000)
+        watch_update(mut m,path,true)
+        assert m.events is .None
+        std.sys.Fs.write("$root/notes/b.md",std.bytes.of_str("C"))?
+        assert !await_edit(mut m,350)
+    }
+}
+
+test "metadata fallback tracks documents and ignores SQLite sidecars" {
+    provide { Files, std.sys.Host, std.os.Libc } {
+        let root = visible_fixture()?
+        defer { std.os.remove_all(root) ?? () }
+        std.os.mkdir("$root/notes",448)?
+        let m = watch_open()
+        defer watch_end(move m)
+        watch_update(mut m,root,false)
+        monitor_swap(mut m,.None)
+        m.retry_at = std.u64.MAX
+        std.sys.Fs.write("$root/library.sqlite3-journal",[1u8])?
+        assert !await_edit(mut m,650)
+        std.sys.Fs.write("$root/notes/first.md",std.bytes.of_str("first"))?
+        assert await_edit(mut m,1500)
+    }
+}
+
+test "edits during indexing survive observer startup with identical size and mtime" {
+    provide { Files, std.sys.Host, std.os.Libc } {
+        let root = visible_fixture()?
+        defer { std.os.remove_all(root) ?? () }
+        let path = "$root/one.md"
+        for (single,target) in [(true,path.clone()),(false,root.clone())] {
+            std.sys.Fs.write(path,std.bytes.of_str("# First"))?
+            let original = std.sys.Fs.stat(path)?
+            let seed = WatchSeed {}
+            let docs = import_scoped(target,.Some(single),"",mut seed)
+            assert docs.len()==1
+            let replacement = "$root/tmp"
+            std.sys.Fs.write(replacement,std.bytes.of_str("# After"))?
+            std.sys.Fs.set_times(replacement,.Omit,.At { value: original.modified })?
+            std.sys.Fs.rename(replacement,path)?
+            let m = watch_open()
+            defer watch_end(move m)
+            watch_sync(mut m,target,single,mut seed)
+            assert seed.root.is_empty()
+            assert await_edit(mut m,1500)
+            assert !await_edit(mut m,300)
+            assert import_scoped(target,.Some(single),"",mut seed)[0].index.contains("after")
+            watch_sync(mut m,target,single,mut seed)
+            assert !await_edit(mut m,300)
+        }
+    }
+}
+
+test "folder metadata notices image-only edits and renamed subtrees" {
+    provide { Files, std.sys.Host, std.os.Libc } {
+        let root = visible_fixture()?
+        defer { std.os.remove_all(root) ?? () }
+        std.os.mkdir("$root/notes",448)?
+        std.sys.Fs.write("$root/notes/a.md",std.bytes.of_str("# 文档"))?
+        let m = watch_open()
+        defer watch_end(move m)
+        watch_update(mut m,root,false)
+        let image = "$root/notes/图.png"
+        std.sys.Fs.write(image,[1u8])?
+        assert await_edit(mut m,3000)
+        std.sys.Fs.write(image,[2u8])?
+        assert await_edit(mut m,3000)
+        std.os.rename("$root/notes","$root/renamed")?
+        assert await_edit(mut m,3000)
+        std.os.unlink("$root/renamed/a.md")?
+        assert await_edit(mut m,3000)
+        assert imported(root,false,"").is_empty()
+    }
+}
+
+test "moving the selected folder reports loss once and restoration once" {
+    provide { Files, std.sys.Host, std.os.Libc } {
+        let root = visible_fixture()?
+        defer { std.os.remove_all(root) ?? () }
+        let folder = "$root/selected"
+        std.os.mkdir(folder,448)?
+        std.sys.Fs.write("$folder/a.md",std.bytes.of_str("# 文档"))?
+        let m = watch_open()
+        defer watch_end(move m)
+        watch_update(mut m,folder,false)
+        std.os.rename(folder,"$root/moved")?
+        assert await_edit(mut m,1500)
+        assert !await_edit(mut m,400)
+        std.os.rename("$root/moved",folder)?
+        assert await_edit(mut m,1500)
+        assert !await_edit(mut m,400)
+    }
+}
+
+test "Folder refresh notices a document once while unrelated log writes continue" {
+    provide { Files, std.sys.Host, std.os.Libc } {
+        let root = visible_fixture()?
+        defer { std.os.remove_all(root) ?? () }
+        let path = "$root/note.md"
+        std.sys.Fs.write(path,std.bytes.of_str("# Before"))?
+        std.sys.Fs.write("$root/log.txt",std.bytes.of_str("start"))?
+        let m = watch_open()
+        defer watch_end(move m)
+        watch_update(mut m,root,false)
+        std.sys.Fs.write(path,std.bytes.of_str("# New text"))?
+        let refreshes: u64 = 0
+        for i in 0..24 {
+            std.sys.Fs.write("$root/log.txt",std.bytes.of_str("$i"))?
+            if await_edit(mut m,60) { refreshes+=1 }
+        }
+        assert refreshes==1
+        assert !await_edit(mut m,350)
+    }
+}

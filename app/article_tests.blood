@@ -1,0 +1,140 @@
+namespace leaf
+
+priv fn test_article(blocks: Vec<book.Block>, width: f32) -> Article needs { ui.WindowHost } {
+    let a = Article {}
+    let win = ui.Window.headless(.Light)
+    reflow_article(mut a,mut win,blocks,ArticleStyle { width, chars:400 })
+    a
+}
+
+priv fn test_drag(kind: ui.DragKind, x: f32, y: f32) -> ui.DragEvent {
+    ui.DragEvent { kind, x:x+31.0, y:y+17.0, start_x:x+31.0, start_y:y+17.0, dx:0.0, dy:0.0, rect:ui.Rect.new(31.0,17.0,200.0,80.0) }
+}
+
+test "the same grapheme boundaries drive wrapping and forward and backward selections" {
+    let blocks = book.parse("中文☀️á\n\n跨段\n\n**到达**")
+    let a = provide { ui.WindowHost } { test_article(blocks,220.0) }
+    assert a.rows.len() == 3 && a.rows[0].glyphs.len() == 4
+    let first = a.rows[0].glyphs[2].x
+    let start = a.rows[0].top+2.0
+    let end = a.rows[0].height+a.rows[1].height+a.rows[2].top+2.0
+    let _ = article_drag(mut a,0,test_drag(.Start,first,start))
+    let _ = article_drag(mut a,0,test_drag(.End,16.0,end))
+    assert article_selection(a,blocks) == "☀️á\n跨段\n到"
+    let _ = article_drag(mut a,2,test_drag(.Start,16.0,a.rows[2].top+2.0))
+    let _ = article_drag(mut a,2,test_drag(.End,first,start-a.rows[0].height-a.rows[1].height))
+    assert article_selection(a,blocks) == "☀️á\n跨段\n到"
+    select_article(mut a,blocks)
+    assert article_selection(a,blocks) == "中文☀️á\n跨段\n到达"
+    clear_selection(mut a)
+    assert article_selection(a,blocks).is_empty()
+}
+
+test "link activation requires pointer down and release on a link without selecting" {
+    let blocks = book.parse("普通[跳转](a.md)文字")
+    let a = provide { ui.WindowHost } { test_article(blocks,300.0) }
+    let y = a.rows[0].top+8.0
+    let x = a.rows[0].glyphs[2].x+1.0
+    let _ = article_drag(mut a,0,test_drag(.Start,x,y))
+    assert article_drag(mut a,0,test_drag(.End,x,y))
+    let _ = article_drag(mut a,0,test_drag(.Start,0.0,y))
+    assert !article_drag(mut a,0,test_drag(.End,x,y))
+    let _ = article_drag(mut a,0,test_drag(.Start,x,y))
+    let _ = article_drag(mut a,0,test_drag(.Move,0.0,y))
+    assert !article_drag(mut a,0,test_drag(.End,0.0,y))
+}
+
+test "headings and long mixed text reflow into bounded visible lines" {
+    let words = std.text.repeat("每段文字含有 ASCII Words，中文标点。",300)
+    let blocks = book.parse("# 文章\n\n$words")
+    let a = provide { ui.WindowHost } { test_article(blocks,220.0) }
+    let wide = provide { ui.WindowHost } { test_article(blocks,690.0) }
+    assert article_height(a,0) > 105.0 && a.rows[1].lines.len() > 300
+    assert article_height(a,1) > article_height(wide,1)*2.0
+    let line = a.rows[1].lines[200]
+    let (first,_) = visible_lines(a.rows[1],0,line.y+1.0,line.y+40.0)
+    assert first == 200
+    for item in a.rows[1].lines {
+        let last = a.rows[1].glyphs[item.limit-1]
+        assert last.x+last.w <= 220.0
+    }
+}
+
+test "table hit testing follows the column even when adjacent cells wrap" {
+    let blocks = book.parse("| 工具 | 内容 |\n| --- | --- |\n| 甲乙丙丁戊己庚辛壬癸 | [条目](a.md) |")
+    let a = provide { ui.WindowHost } { test_article(blocks,180.0) }
+    let row = a.rows[1]
+    assert row.column_ends.len() == 2 && row.lines.len() > 2
+    let (at,link) = hit_row(row,180.0,103.0,row.top+1.0)
+    assert !link && blocks[1].text[at..blocks[1].text.len()] == "条目"
+}
+
+test "a tall table clips and hit tests each cell independently" {
+    let text = std.text.repeat("连续的很长一段话。",600)
+    let blocks = book.parse("| 前 | 中 | 后 |\n| --- | --- | --- |\n| 甲 | $text | |")
+    let a = provide { ui.WindowHost } { test_article(blocks,390.0) }
+    let row = a.rows[1]
+    assert row.column_ends.len() == 3 && row.lines.len() > 500
+    let top = row.lines[421].y+1.0
+    let bottom = top+2.0*row.step
+    let (start,stop) = visible_lines(row,1,top,bottom)
+    assert start == 421 && stop == 424
+    let (before,after) = visible_lines(row,0,top,bottom)
+    assert before == after
+    let (left,_) = hit_row(row,390.0,5.0,top)
+    let (middle,_) = hit_row(row,390.0,131.0,top)
+    let (right,_) = hit_row(row,390.0,300.0,top)
+    assert left == "甲".len()
+    assert middle == row.glyphs[row.lines[start].first].start.to_u64()
+    assert right == row.length
+}
+
+test "supported Mermaid uses a bounded diagram and unsupported syntax preserves selectable source" {
+    let blocks = book.parse("~~~mermaid\nflowchart LR; A[起点] --> B{选择}; B -->|继续| C(终点)\n~~~\n\n~~~mermaid\nsequenceDiagram\n~~~")
+    let a = provide { ui.WindowHost } { test_article(blocks,220.0) }
+    assert a.rows[0].graph.nodes.len() == 3 && !a.rows[0].graph.horizontal
+    assert a.rows[0].graph.height > 100.0 && a.rows[0].lines.is_empty()
+    assert a.rows[1].face == ui.FACE_MONO && a.rows[1].lines.len() == 1
+    let wide = provide { ui.WindowHost } { test_article(blocks,700.0) }
+    assert wide.rows[0].graph.horizontal && wide.rows[0].height < a.rows[0].height
+}
+
+test "fraction search and copy use the rendered slash and the same byte offsets" {
+    let docs = documents([reader.File { path:"formula.md", source:r"$$P = \frac{8}{10} = 0.8$$" }])
+    let blocks = docs[0].blocks
+    let term = if std.os.linux() { "8/10" } else { "8⁄10" }
+    assert blocks[0].text == "P = $term = 0.8"
+    assert docs[0].index.contains(term) && find_blocks(docs[0],term)==[0u64]
+    let a = provide { ui.WindowHost } { test_article(blocks,500.0) }
+    let row = a.rows[0]
+    let text = blocks[0].text
+    let hits = search_spans(text,term,0,text.len())
+    assert hits.len()==1
+    let start = hits[0].start
+    let end = hits[0].end
+    let x = row.glyphs[4].x
+    let right = row.glyphs[8].x
+    let _ = article_drag(mut a,0,test_drag(.Start,x,row.top+1.0))
+    let _ = article_drag(mut a,0,test_drag(.End,right,row.top+1.0))
+    assert a.anchor.byte==start && a.focus.byte==end && article_selection(a,blocks)==term
+}
+
+test "root rules stay with their operand and preserve the visible search range" {
+    let docs = documents([reader.File { path:"root.md", source:r"$$\sqrt{x^{y^2}}+\frac{\sqrt[3]{u}}{\sqrt[3]{v}}$$" }])
+    let blocks = docs[0].blocks
+    let term = "√xy2"
+    assert blocks[0].text == (if std.os.linux() { "√xy2+3√u/3√v" } else { "√xy2+3√u⁄3√v" })
+    assert docs[0].index.contains(term) && find_blocks(docs[0],term)==[0u64]
+    let a = provide { ui.WindowHost } { test_article(blocks,500.0) }
+    let row = a.rows[0]
+    let text = blocks[0].text
+    let hits = search_spans(text,term,0,text.len())
+    assert hits.len()==1 && hits[0].start==0 && hits[0].end==term.len()
+    assert row.bars.len()==3 && row.bars[0].end==term.len()
+    assert row.bars[0].top < row.bars[1].top && row.bars[1].top < row.bars[2].top
+    assert row.bars[0].top > -0.5*row.step
+    let y = row.top+1.0
+    let _ = article_drag(mut a,0,test_drag(.Start,row.glyphs[0].x,y))
+    let _ = article_drag(mut a,0,test_drag(.End,row.glyphs[4].x,y))
+    assert article_selection(a,blocks)==term
+}

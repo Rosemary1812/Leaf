@@ -1,0 +1,114 @@
+namespace leaf
+
+// Each pair shares its file name, plain text and window geometry. Differences
+// in the article pixels must come from the nested mathematical notation.
+test "nested scripts paint differently from adjacent digits" {
+    provide { std.sys.Host, std.os.Libc, FontConfig, ui.WindowHost, Sqlite, Files } {
+        if (std.sys.Env.var("BLOODSLIDE_MEDIA_TEST") ?? "") != "1" { return }
+        prefer_cjk()
+        let root = visible_fixture()?
+        defer { std.os.remove_all(root) ?? () }
+        let store = init_store(":memory:")
+        defer close_library(store)
+        let s = new_app(store)
+        s.offscreen = true
+        s.width = 640.0
+        s.height = 420.0
+        s.size = 26
+        adapt_panels(mut s)
+        let win = ui.Window.open(s.width,s.height,"Bloodslide",.Light,.Headless { scale:.Scale1x })
+        assert win.is_open()
+        defer win.close()
+        defer release_article(mut s.article,mut win)
+        let scene = ui.Scene.open<Msg>(512,s.width,s.height)
+        scene.prefer(.Instant)
+        let samples = [r"$$\frac{x^2}{y_1}$$",r"$$\frac{x2}{y1}$$",r"$$x^{y^2}$$",r"$$x^{y2}$$",
+                       r"$$x^{y_2}$$",r"$$x_{y^2}$$"]
+        let prev: Vec<u8> = []
+        for i in 0..samples.len() {
+            s.docs = documents([reader.File { path:"math.md", source:samples[i].clone() }])
+            display(mut s,mut win,0,false,false)
+            let image = media_frame(s,mut win,mut scene,"$root/math.png")?
+            if (std.sys.Env.var("BLOODSLIDE_MEDIA_CAPTURE") ?? "")=="1" {
+                assert win.screenshot("dist/math-$i.png")
+            }
+            if i%2==0 { prev = move image.pixels }
+            else { assert !std.bytes.eq(prev.view_of(),image.pixels.view_of()) }
+        }
+    }
+}
+
+// Replace one label without reflow. Only pixels on that branch should change,
+// even when the host has no CJK glyphs and can only render the ASCII marker.
+test "converging flowchart labels stay on their own branch" {
+    provide { std.sys.Host, std.os.Libc, FontConfig, ui.WindowHost, Sqlite, Files } {
+        if (std.sys.Env.var("BLOODSLIDE_MEDIA_TEST") ?? "") != "1" { return }
+        prefer_cjk()
+        let root = visible_fixture()?
+        defer { std.os.remove_all(root) ?? () }
+        let store = init_store(":memory:")
+        defer close_library(store)
+        let s = new_app(store)
+        s.offscreen = true
+        s.width = 640.0
+        s.height = 420.0
+        adapt_panels(mut s)
+        let win = ui.Window.open(s.width,s.height,"Bloodslide",.Light,.Headless { scale:.Scale1x })
+        assert win.is_open()
+        defer win.close()
+        defer release_article(mut s.article,mut win)
+        let scene = ui.Scene.open<Msg>(512,s.width,s.height)
+        scene.prefer(.Instant)
+        for direction in ["TD","LR"] {
+            let source = "~~~mermaid\ngraph $direction; A --> B; A --> C; A --> D; B -->|甲甲| E; C -->|乙乙| E; D -->|丙丙| E\n~~~"
+            s.docs = documents([reader.File { path:"branches.md", source }])
+            display(mut s,mut win,0,false,false)
+            let before = media_frame(s,mut win,mut scene,"$root/graph.png")?
+            if (std.sys.Env.var("BLOODSLIDE_MEDIA_CAPTURE") ?? "")=="1" {
+                assert win.screenshot("dist/branches-$direction.png")
+            }
+            let graph = s.article.rows[0].graph
+            assert graph.edges.len()==6 && graph.horizontal==(direction=="LR")
+            let g = metrics(s)
+            for i in 3..6 {
+                let (a,b) = edge_ends(s.article.rows[0].graph,s.article.rows[0].graph.edges[i])
+                let original = s.article.rows[0].graph.edges[i].label.clone()
+                let x = (a.x+b.x+g.page-g.column)*0.5
+                let y = (a.y+b.y)*0.5+s.article.rows[0].top+BAR
+                s.article.rows[0].graph.edges[i].label = "XX"
+                let after = media_frame(s,mut win,mut scene,"$root/graph.png")?
+                s.article.rows[0].graph.edges[i].label = move original
+                let changed: u64 = 0
+                let width = before.w.to_u64()
+                for k in 0..before.pixels.len()/4 {
+                    if before.pixels[k*4]==after.pixels[k*4] { continue }
+                    assert ((k%width).to_f32()-x).abs()<=17.0
+                    assert ((k/width).to_f32()-y).abs()<=10.0
+                    changed+=1
+                }
+                assert changed>12
+            }
+            // Remove only the second wire, leaving every node and the label
+            // fixed. No changed pixel should touch the first wire's caption.
+            let cross = "~~~mermaid\ngraph $direction; A; B; C; D; A -->|放行| D; B --> C\n~~~"
+            s.docs = documents([reader.File { path:"cross.md", source:move cross }])
+            display(mut s,mut win,0,false,false)
+            let both = media_frame(s,mut win,mut scene,"$root/cross.png")?
+            if (std.sys.Env.var("BLOODSLIDE_MEDIA_CAPTURE") ?? "")=="1" {
+                assert win.screenshot("dist/cross-$direction.png")
+            }
+            assert s.article.rows[0].graph.edges.len()==2
+            let label = s.article.rows[0].graph.edges[0].caption.offset((g.page-g.column)*0.5,s.article.rows[0].top+BAR)
+            let _ = s.article.rows[0].graph.edges.pop()?
+            let single = media_frame(s,mut win,mut scene,"$root/cross.png")?
+            let width = both.w.to_u64()
+            let changed: u64 = 0
+            for k in 0..both.pixels.len()/4 {
+                if both.pixels[k*4]==single.pixels[k*4] { continue }
+                assert !label.contains((k%width).to_f32(),(k/width).to_f32())
+                changed+=1
+            }
+            assert changed>12
+        }
+    }
+}

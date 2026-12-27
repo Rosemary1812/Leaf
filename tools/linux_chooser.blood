@@ -1,0 +1,78 @@
+namespace tools
+
+// The reader waits synchronously for the system picker. This second process
+// runs only on the CI job's isolated X server. Focus and XTEST input must be
+// separate xdotool calls, or the command stack directs events to a GTK window
+// instead of the widget that holds the text cursor.
+priv fn picker_xid() -> str needs { std.sys.Process, std.sys.Stdio } {
+    let id = xdo(["search","--onlyvisible","--class","[Zz]enity"]) ?? ""
+    if unique_xid(id) { return id }
+    let title = xdo(["search","--onlyvisible","--name","^(Select|Open|Choose|Zenity)"]) ?? ""
+    if unique_xid(title) { title } else { "" }
+}
+
+priv fn trace_picker(tag: str) needs { std.sys.Process, std.sys.Stdio, std.sys.Fs } {
+    if (try run(["import","-window","root","dist/picker-$tag.png"])) is .Err(err) { std.sys.Stdio.eprintln("$err") }
+    let tree = output(["xwininfo","-root","-tree"]) ?? ""
+    if (try std.sys.write_text("dist/picker-$tag.txt",tree)) is .Err(err) { std.sys.Stdio.eprintln("$err") }
+}
+
+fn drive_picker(path: str) needs { std.sys.Env, std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError } {
+    if !std.os.linux() || (std.sys.Env.var("CI") ?? "")!="true" ||
+        (std.sys.Env.var("BLOODSLIDE_CHOOSER_TEST") ?? "")!="1" ||
+        !xvfb_session(std.sys.Env.var("DISPLAY") ?? "",std.sys.Env.var("XAUTHORITY") ?? "") ||
+        !(path=="cancel" || (path.starts_with("/tmp/shelf.bloodslide.") &&
+          (path.ends_with("/solo file.md") || path.ends_with("/shelf")))) {
+        fail std.sys.io(.Invalid,"requires an isolated Xvfb picker fixture")
+    }
+    let id = for _ in 0..40 {
+        std.sys.Clock.sleep(std.time.millis(150))
+        let current = picker_xid()
+        if !current.is_empty() { break current }
+    } else {
+        trace_picker("missing")
+        fail std.sys.io(.Invalid,"could not find Zenity")
+    }
+    let _ = xdo(["windowfocus","--sync",id.clone()])?
+    std.sys.Clock.sleep(std.time.millis(400))
+    if path=="cancel" {
+        let _ = xdo(["key","Escape"])?
+        return
+    }
+    // The hosted Zenity 4.0.1 runner uses Adwaita at 96 dpi on a private
+    // display. Alt+Home avoids timing-dependent location autocompletion.
+    let home = std.sys.Env.var("HOME") ?? ""
+    let folder = path.ends_with("/shelf")
+    if (std.path.parent(path) ?? "")!=home {
+        let _ = xdo(["key","Escape"])?
+        fail std.sys.io(.Invalid,"not a fixture below the private home")
+    }
+    let _ = xdo(["key","alt+Home"])?
+    std.sys.Clock.sleep(std.time.millis(800))
+    let geometry = xdo(["getwindowgeometry","--shell",id.clone()])?
+    let width = 0u32
+    let height = 0u32
+    for line in geometry.split("\n") {
+        if line.starts_with("WIDTH=") { width = std.num.parse_u32(line[6..line.len()]) ?? 0 }
+        if line.starts_with("HEIGHT=") { height = std.num.parse_u32(line[7..line.len()]) ?? 0 }
+    }
+    if width<200 || height<100 {
+        let _ = xdo(["key","Escape"])?
+        fail std.sys.io(.Invalid,"no usable GTK file chooser")
+    }
+    // Click the folder or Markdown row, then the dialog's OK button.
+    // A keyboard End can target the location field while it is animating.
+    let row = if folder { "92" } else { "124" }
+    let _ = xdo(["mousemove","--window",id.clone(),"203",row])?
+    let _ = xdo(["click","1"])?
+    std.sys.Clock.sleep(std.time.millis(250))
+    let tag = if folder { "folder" } else { "file" }
+    trace_picker(tag)
+    let _ = xdo(["mousemove","--window",id.clone(),"${width-40}","${height-29}"])?
+    let _ = xdo(["click","1"])?
+    std.sys.Clock.sleep(std.time.millis(700))
+    if picker_xid()!=id { return }
+    trace_picker("blocked")
+    let _ = xdo(["key","Escape"])?
+    fail std.sys.io(.Invalid,"Zenity did not accept the selection")
+}

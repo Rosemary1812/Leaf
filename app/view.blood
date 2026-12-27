@@ -1,346 +1,205 @@
 namespace leaf
 
-struct Layout {
-    blocks: Vec<W> = []
-    nav: Vec<W> = []
-    at: Vec<u64> = []
+fn search_id() -> ui.Id {
+    ui.key("reader").child("shell").child("panes").child("shelf")
+        .child("query").child("edit").child("input")
 }
 
-struct App {
-    ui: Screen
-    docs: Vec<Document>
-    folder: str = "示例文集"
-    doc: u64 = 0
-    layout: Layout = Layout {}
-    query: str = ""
-    within: bool = false
-    find_text: str = ""
-    find_hit: u64 = 0
-    trail: Vec<Place> = []
-    ahead: Vec<Place> = []
-    moving: bool = false
-    full: bool = false
-    want_shelf: bool = true
-    want_outline: bool = true
-    found: Vec<u64> = []
-    hit: u64 = 0
-    plum: bool = false
-    dark: bool = false
-    size: u64 = 17
-    shelf: bool = true
-    outline: bool = true
-    width: i32 = 1280
-    pending: u64 = 0
-    waiting: bool = false
-    current_heading: u64 = 0
-    root: str = ""
-    section: u32 = DOCS
-    saved: Vec<Saved> = []
-    file_rows: Vec<W> = []
-    // Ten-thousandths of the available vertical scroll range.
-    pct: u64 = 0
-    restore: bool = false
-    spacing: u64 = 2
-    column: u64 = 700
-    drawing_width: i32 = 0
-    cleared: bool = false
-    loaded: bool = false
+fn find_id() -> ui.Id {
+    ui.key("reader").child("shell").child("panes").child("center").child("find")
+        .child("query").child("edit").child("input")
 }
 
-fn spacing_text(level: u64) -> str {
-    let heights = ["1.00", "1.10", "1.20", "1.30", "1.40", "1.50"]
-    heights[std.num.min(5,level)].clone()
+fn article_id() -> ui.Id {
+    ui.key("reader").child("shell").child("panes").child("center").child("body").child("page")
 }
 
-fn width_for(s: App) -> i32 {
-    let room = if s.width < 620 { s.width } else { s.width - (if s.shelf { 252 } else { 0 }) - (if s.outline { 205 } else { 0 }) }
-    std.num.max(180,std.num.min(s.column.to_i32(),room-48)-12)
-}
-
-fn shelf_key(s: App) -> str {
-    if s.root.is_empty() { "leaf:samples" } else { s.root.clone() }
-}
-
-fn text_block(s: App, b: book.Block, i: u64, linked: bool) -> W needs { Gtk } {
-    let heading = b.kind == "heading"
-    let key = if heading {
-        if b.level == 1 { "h1" } else if b.level == 2 { "h2" } else { "h3" }
-    } else { b.kind.clone() }
-    let w = label("",key)
-    if b.kind == "rule" { return w }
-    Gtk.wrap(w,1)
-    Gtk.wrap_mode(w,2)
-    Gtk.max_chars(w,1)
-    Gtk.selectable(w,1)
-    let markup = if b.kind == "code" {
-        book.highlight(b.text, b.lang, book.Style { plum: s.plum, night: s.dark })
-    } else if linked {
-        Gtk.link(w,FOLLOW+i.to_u32())
-        b.markup.replace("<u>","<a href=\"leaf\">").replace("</u>","</a>")
-    } else { b.markup.replace("<u>","").replace("</u>","") }
-    let height = if heading { "1.12" } else if b.kind == "code" { "1.20" } else { spacing_text(s.spacing) }
-    if b.kind == "math" { Gtk.x(w,0.5) }
-    let value = "<span line_height=\"$height\">$markup</span>"
-    provide { std.mem.Arena } {
-        if heading || linked || b.kind == "code" || b.kind == "math" {
-            Gtk.markup(w,std.ffi.CStr.from_str(value) ?? c"")
-        } else {
-            Gtk.text_run(w,std.ffi.CStr.from_str(value) ?? c"")
-        }
-    }
-    w
-}
-
-fn table_row(b: book.Block) -> W needs { Gtk } {
-    let row = Gtk.row(0,0)
-    name(row,b.kind)
-    Gtk.equal(row,1)
-    for cell in b.cells {
-        let w = label(cell,"cell")
-        Gtk.max_chars(w,1)
-        Gtk.wrap(w,1)
-        Gtk.wrap_mode(w,2)
-        Gtk.selectable(w,1)
-        fill(row,w)
-    }
-    row
-}
-
-fn code_view(s: App, b: book.Block, i: u64) -> W needs { Gtk } {
-    let box = Gtk.row(1,0)
-    name(box,"codeBox")
-    let head = Gtk.row(0,6)
-    let lang = if b.lang == "mermaid" { "Mermaid · 源码" } else if b.lang.is_empty() { "纯文本" } else { b.lang.clone() }
-    let t = label(lang,"lang")
-    Gtk.ellipsis(t,3)
-    Gtk.max_chars(t,1)
-    fill(head,t)
-    pack(head,button(COPY+i.to_u32(),"copy","edit-copy-symbolic",ButtonText { caption: "", hint: "复制代码" }))
-    pack(box,head)
-    pack(box,text_block(s,b,i,false))
-    box
-}
-
-fn illustrated(b: book.Block, media: W) -> W needs { Gtk } {
-    let box = Gtk.row(1,0)
-    name(box,"picture")
-    if has_widget(media) { pack(box,media) }
-    if !b.image.is_empty() {
-        let caption = if has_widget(media) { b.text.clone() } else { "图片不可用   ·   ${b.text}" }
-        if !caption.is_empty() {
-            let t = label(caption,"caption")
-            Gtk.x(t,0.5)
-            Gtk.wrap(t,1)
-            Gtk.wrap_mode(t,2)
-            Gtk.max_chars(t,1)
-            pack(box,t)
-        }
-    }
-    box
-}
-
-fn draw_article(s: App) -> Layout needs { Gtk } {
-    let ui = s.ui
-    let docs = s.docs
-    let doc = s.doc
-    let visual_width = width_for(s)
-    let figures: u64 = 0
-    Gtk.text_plan(ui.page,ui.sheet,if docs[doc].blocks.len() > 80 { visual_width } else { 0 },s.size.to_i32())
-    Gtk.clear(ui.sheet)
-    Gtk.clear(ui.headings)
-    let view = Layout {}
-    let d = docs[doc]
-    let file = basename(d.path)
-    set_text(ui.title,file)
-    provide { std.mem.Arena } { Gtk.title(ui.window,std.ffi.CStr.from_str("Bloodslide · $file") ?? c"Bloodslide") }
-    for i in 0..d.blocks.len() {
-        let b = d.blocks[i]
-        let w = if b.kind == "th" || b.kind == "tr" {
-            if b.cells.len() <= 8 { table_row(b) } else { text_block(s,b,i,false) }
-        } else if !b.image.is_empty() {
-            figures += 1
-            let image = if figures <= 12 && !s.root.is_empty() { render_image(s.root,d.path,b.image,visual_width) } else { W {} }
-            illustrated(b,image)
-        } else if b.kind == "code" {
-            let media = W {}
-            if b.lang == "mermaid" && figures < 12 {
-                figures += 1
-                media = render_flow(b.text,visual_width,s.plum,s.dark)
-            }
-            if has_widget(media) { illustrated(b,media) } else { code_view(s,b,i) }
-        } else { text_block(s,b,i,linked_document(docs,doc,b.link) < docs.len()) }
-        pack(ui.sheet,w)
-        view.blocks.push(w)
-        if b.kind == "heading" {
-            let key = if view.nav.is_empty() { "here" } else { "toc" }
-            let caption = if b.text.is_empty() { "无标题" } else if b.level > 2 { "    ${b.text}" } else { b.text.clone() }
-            let nav = button(SECTION+i.to_u32(),key,"",ButtonText { caption, hint: b.text.clone() })
-            pack(ui.headings,nav)
-            view.nav.push(nav)
-            view.at.push(i)
-            if i == 0 && b.level == 1 {
-                let minutes = (d.chars + 349) / 350
-                let meta = label("${d.chars} 字     ·     约 $minutes 分钟","info")
-                pack(ui.sheet,meta)
-            }
-        }
-    }
-    if view.nav.is_empty() { pack(ui.headings,label("本文没有标题","counter")) }
-    Gtk.show(ui.sheet)
-    Gtk.show(ui.headings)
-    view
-}
-
-// Wrapped labels reflow automatically. Keep them (and any selection) when
-// rewrapping a long article, unless width-dependent media needs a new render.
-fn resize_article(mut s: App) needs { Gtk } {
-    let width = width_for(s)
-    if s.drawing_width == width { return }
-    if Gtk.native_frame() == 0 || s.layout.blocks.len() <= 80 || s.waiting {
-        repaint(mut s)
-        return
-    }
-    for b in s.docs[s.doc].blocks {
-        if !b.image.is_empty() || (b.kind == "code" && b.lang == "mermaid") {
-            repaint(mut s)
-            return
-        }
-    }
-    s.drawing_width = width
-    s.waiting = true
-    s.restore = true
-    Gtk.text_resize(width)
-    Gtk.later(REVEAL)
-}
-
-fn update_star(s: App) needs { Gtk, Library } {
-    let star = is_star(shelf_key(s),s.docs[s.doc].path)
-    if star { Gtk.set_icon(s.ui.mark,c"starred-symbolic",1) }
-    else { Gtk.set_icon(s.ui.mark,c"non-starred-symbolic",1) }
-    tooltip(s.ui.star,shortcuts(if star { "取消收藏  ·  Ctrl+D" } else { "加入收藏  ·  Ctrl+D" }))
-}
-
-fn draw_files(mut s: App) needs { Gtk, Library } {
-    s.file_rows = []
-    Gtk.clear(s.ui.files)
-    for i in 0..3 {
-        name(s.ui.tabs[i],if i.to_u32()+DOCS == s.section { "chosen" } else { "choice" })
-    }
-    navigation_buttons(s)
-    update_star(s)
-    let state = if !library_persistent() { "仅本次会话" } else if s.root.is_empty() { "内置示例" } else { "自动刷新" }
-    set_text(s.ui.status,"只读    ·    $state")
-    if s.section != DOCS {
-        s.saved = library_rows(s.section==STARS)
-        draw_saved(s)
-        return
-    }
-    let ids = search_docs(s.root,s.docs,s.query)
-    let title = if s.query.is_empty() { s.folder.clone() } else { "搜索结果" }
-    set_text(s.ui.folder,"$title    ${ids.len()}")
-    let stars = starred_paths(shelf_key(s))
+fn document_rows(mut v: ui.View<Msg>, s: App, p: Palette) {
     let group = ""
-    for i in ids {
+    let path_style = label_style(mut v,p.detail,12.0,true)
+    let regular = label_style(mut v,p.fg,14.0,false)
+    let bold = label_style(mut v,p.ink,14.0,true)
+    let idle = v.style(ui.Style { radius: 6.0, hover_bg: .Some(p.hover), clip_children: true })
+    let selected = v.style(ui.Style { radius: 6.0, bg: .Some(p.selected), clip_children: true })
+    let emphasis = surface(mut v,p.emphasis)
+    for i in s.matches {
         let path = s.docs[i].path
         let folder = folder_name(path)
         if folder != group {
             group = folder.clone()
-            let cap = label(if group.is_empty() { "根目录" } else { group.clone() },"folder")
-            Gtk.ellipsis(cap,3)
-            Gtk.max_chars(cap,1)
-            tooltip(cap,group)
-            pack(s.ui.files,cap)
+            v.text_box("group-$i",if group.is_empty() { "根目录" } else { group },.Fill,.Fixed(31.0),path_style)
         }
-        let key = if i == s.doc { "current" } else { "file" }
-        let symbol = if stars.contains(path) { "starred-symbolic" } else { "text-x-generic-symbolic" }
-        let btn = button(SHOW_DOC+i.to_u32(),key,symbol,ButtonText { caption: display_name(path), hint: path.clone() })
-        pack(s.ui.files,btn)
-        if s.query.is_empty() { s.file_rows.push(btn) }
+        let current = i == s.doc
+        let mark = if s.stars.contains(path) { Icon.Starred } else { Icon.File }
+        v.row_ix(i,ui.Box { h: .Fixed(35.0), gap: 5.0, align: .Center,
+                style: if current { selected } else { idle },
+                pad: ui.Insets { left: if current { 0.0 } else { 8.0 }, right: 6.0 } }) { mut v =>
+            if current { v.rect("accent",ui.Box { w: .Fixed(3.0), h: .Fill, style: emphasis }) }
+            icon(mut v,mark,if current { p.emphasis } else { p.detail })
+            v.text_box("name",display_name(path),.Fill,.Fixed(17.0),if current { bold } else { regular })
+        }
+        v.on_click(.Show(i))
+        v.describe(0,path)
     }
-    if ids.is_empty() { pack(s.ui.files,label("  没有匹配的文档","info")) }
-    Gtk.show(s.ui.files)
+    if s.matches.is_empty() { v.text("empty","没有匹配的文档",regular) }
 }
 
-fn draw_saved(s: App) needs { Gtk } {
-    let title = if s.section == STARS { "我的收藏" } else { "最近打开" }
-    set_text(s.ui.folder,"$title    ${s.saved.len()}")
+fn saved_rows(mut v: ui.View<Msg>, s: App, p: Palette) {
+    let style = v.style(ui.Style { radius: 6.0, hover_bg: .Some(p.hover), clip_children: true })
+    let title = label_style(mut v,p.ink,14.0,true)
+    let detail = label_style(mut v,p.detail,12.0,false)
     for i in 0..s.saved.len() {
-        let entry = s.saved[i]
-        let w = Gtk.button()
-        name(w,if entry.path==s.docs[s.doc].path && entry.root==shelf_key(s) { "current" } else { "file" })
-        let outer = Gtk.row(0,9)
-        let pic = icon(if entry.star { "starred-symbolic" } else { "text-x-generic-symbolic" })
-        pack(outer,pic)
-        let row = Gtk.row(1,2)
-        let cap = label(display_name(entry.path),"bookTitle")
-        Gtk.max_chars(cap,1)
-        Gtk.ellipsis(cap,3)
-        pack(row,cap)
-        let context = if entry.root=="leaf:samples" { "示例文集" }
-            else if entry.path.contains("/") { folder_name(entry.path) }
-            else if basename(entry.root)==entry.path { basename(folder_name(entry.root)) }
-            else { basename(entry.root) }
-        let state = if entry.pct==0 { "已打开" } else { "${(entry.pct+50) / 100}%" }
-        let small = label("$context   ·   $state","bookMeta")
-        Gtk.max_chars(small,1)
-        Gtk.ellipsis(small,3)
-        pack(row,small)
-        fill(outer,row)
-        Gtk.add(w,outer)
-        tooltip(w,if entry.root == "leaf:samples" { entry.path.clone() } else { "${entry.root}\n${entry.path}" })
-        Gtk.watch(w,c"clicked",OPEN_SAVED+i.to_u32())
-        pack(s.ui.files,w)
+        let item = s.saved[i]
+        let context = if item.root=="leaf:samples" { "示例文集" }
+            else if item.path.contains("/") { folder_name(item.path) }
+            else if basename(item.root) == item.path { basename(folder_name(item.root)) } else { basename(item.root) }
+        let state = if item.pct==0 { "已打开" } else { "${(item.pct+50)/100}%" }
+        v.col_ix(i,ui.Box { h: .Fixed(54.0), justify: .Center, style, pad: ui.Insets { left: 8.0, right: 6.0 } }) { mut v =>
+            v.text_box("name",display_name(item.path),.Fill,.Fixed(21.0),title)
+            v.text_box("source","$context   ·   $state",.Fill,.Fixed(20.0),detail)
+        }
+        v.on_click(.SavedRow(i))
+        v.describe(0,item.path)
     }
     if s.saved.is_empty() {
-        let t = if s.section == STARS { shortcuts("按 Ctrl+D 收藏当前文章") } else { "还没有阅读记录" }
-        pack(s.ui.files,label(t,"empty"))
-    } else if s.section == RECENT {
-        pack(s.ui.files,button(CLEAR,"clear","",ButtonText {caption: "清空阅读记录", hint: "保留收藏，清除最近记录和索引" }))
+        v.text("empty",if s.section == .Stars { shortcuts("按 Ctrl+D 收藏当前文章") } else { "还没有阅读记录" },detail)
+    } else if s.section == .Recent {
+        text_button(mut v,p,"clear","清空阅读记录",false,.AskClear)
     }
-    Gtk.show(s.ui.files)
 }
 
-fn theme(s: App) needs { Gtk } {
-    apply_theme(s.ui.css,palette(s),s.size)
-    set_text(s.ui.size_value,"${s.size} px")
-    set_text(s.ui.space_value,spacing_text(s.spacing))
-    set_text(s.ui.width_value,"${s.column} px")
-    name(s.ui.switch_a, if s.plum { "choice" } else { "chosen" })
-    name(s.ui.switch_b, if s.plum { "chosen" } else { "choice" })
-    if s.dark { Gtk.set_icon(s.ui.moon,c"weather-clear-symbolic",1) }
-    else { Gtk.set_icon(s.ui.moon,c"weather-clear-night-symbolic",1) }
+fn shelf_view(mut v: ui.View<Msg>, s: App, p: Palette, g: Geometry) {
+    let width = g.left
+    let side = v.style(ui.Style { bg: .Some(p.side), clip_children: true })
+    let title = if s.section == .Recent { "最近打开" } else if s.section == .Stars { "我的收藏" }
+        else if s.query.trim().is_empty() { s.folder.clone() } else { "搜索结果" }
+    let n = if s.section == .Documents { s.matches.len() } else { s.saved.len() }
+    v.col("shelf",ui.Box { w: .Fixed(width), h: .Fill, style: side, gap: 11.0,
+          pad: ui.Insets { left: 14.0, top: 16.0, right: 14.0, bottom: 16.0 } }) { mut v =>
+        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(width-1.0,0.0,1.0,g.height), fill:p.rule })
+        search_box(mut v,p,false,s.query)
+        v.row("sections",ui.Box { h: .Fixed(33.0) }) { mut v =>
+            tab(mut v,p,"documents","文档",s.section == .Documents,.Switch(.Documents))
+            tab(mut v,p,"recent","最近",s.section == .Recent,.Switch(.Recent))
+            tab(mut v,p,"stars","收藏",s.section == .Stars,.Switch(.Stars))
+        }
+        if !s.within && !s.query.is_empty() { results_bar(mut v,s,p) }
+        v.col("files",ui.Box { h: .Fill }) { mut v =>
+            v.row("title",ui.Box { h: .Fixed(33.0), pad: ui.Insets { left: 9.0 } }) { mut v =>
+                v.text_box("count","$title    $n",.Fill,.Fixed(33.0),label_style(mut v,p.detail,12.0,true))
+            }
+            let key = if s.section == .Recent { "recent" } else if s.section == .Stars { "stars" }
+                else if s.query.is_empty() { "documents" } else { "results" }
+            v.scroll(key,ui.Box { h: .Fill, gap: 1.0 }) { mut v =>
+                if s.section == .Documents { document_rows(mut v,s,p) }
+                else { saved_rows(mut v,s,p) }
+            }
+        }
+        v.row("palettes",ui.Box { h: .Fixed(33.0) }) { mut v =>
+            tab(mut v,p,"mono","黑白灰",!s.plum,.Format(.Plum(false)))
+            tab(mut v,p,"plum","紫红色",s.plum,.Format(.Plum(true)))
+        }
+        let status = if !s.offscreen && !library_persistent(s.store) { "仅本次会话" }
+            else if s.root.is_empty() { "内置示例" } else { "自动刷新" }
+        v.row("status",ui.Box { h: .Fixed(20.0), pad: ui.Insets { left: 7.0 } }) { mut v =>
+            v.text_box("readonly","只读    ·    $status",.Fill,.Fixed(20.0),label_style(mut v,p.detail,12.0,false))
+        }
+    }
 }
 
-// At phone-sized widths a navigation pane temporarily replaces the article.
-fn read_page(mut s: App) needs { Gtk } {
-    if s.width>=620 || (!s.shelf && !s.outline) { return }
-    s.shelf = false
-    s.outline = false
-    resize_view(s)
-    Gtk.blur(s.ui.window,0)
+fn outline_limit(s: App) -> f32 {
+    std.num.max(0.0,34.0*s.headings.len().to_f32()-std.num.max(1.0,s.height-BAR-126.0))
 }
 
-fn resize_view(s: App) needs { Gtk } {
-    // Reduce the toolbar before it can force a minimum window width.
-    Gtk.visible(s.ui.brand,if s.width>=860 { 1 } else { 0 })
-    Gtk.visible(s.ui.title,if s.width>=685 { 1 } else { 0 })
-    Gtk.visible(s.ui.folder_button,if s.width>=610 { 1 } else { 0 })
-    Gtk.visible(s.ui.back,if s.width>=545 { 1 } else { 0 })
-    Gtk.visible(s.ui.forward,if s.width>=545 { 1 } else { 0 })
-    Gtk.visible(s.ui.find_button,if s.width>=490 { 1 } else { 0 })
-    let compact = s.width < 620 && (s.shelf || s.outline)
-    Gtk.visible(s.ui.center,if compact { 0 } else { 1 })
-    Gtk.expand_width(s.ui.sidebar,if compact { 1 } else { 0 })
-    Gtk.expand_width(s.ui.aside,if compact { 1 } else { 0 })
-    Gtk.visible(s.ui.sidebar,if s.shelf { 1 } else { 0 })
-    Gtk.visible(s.ui.aside,if s.outline { 1 } else { 0 })
-    let available = s.width - (if s.shelf { 252 } else { 0 }) - (if s.outline { 205 } else { 0 })
-    let pad: i32 = std.num.max(24,(available-s.column.to_i32())/2)
-    Gtk.left(s.ui.sheet,pad)
-    Gtk.right(s.ui.sheet,pad)
+fn outline_view(mut v: ui.View<Msg>, s: App, p: Palette, g: Geometry) {
+    let height = std.num.max(1.0,g.height-BAR-126.0)
+    let y = std.num.clamp(s.outline_y,0.0,outline_limit(s))
+    let first = std.num.min((y/34.0).to_u64(),s.headings.len())
+    let last = std.num.min(first+(height/34.0).to_u64()+2,s.headings.len())
+    let pct = if extent(s) == 0 { 100u64 } else { (s.pct+50)/100 }
+    let plain = label_style(mut v,p.detail,13.0,false)
+    let bold = label_style(mut v,p.emphasis,13.0,true)
+    let row = v.style(ui.Style { hover_bg: .Some(p.hover), clip_children: true })
+    v.col("outline",ui.Box { w: .Fixed(g.right), h: .Fill, style: surface(mut v,p.paper),
+        pad: ui.Insets { left: 14.0, right: 16.0, top: 24.0, bottom: 15.0 } }) { mut v =>
+        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0,0.0,1.0,g.height), fill:p.rule })
+        v.row("label",ui.Box { h: .Fixed(46.0), align: .Center }) { mut v =>
+            v.text("caption","本文目录",bold)
+        }
+        if s.headings.is_empty() { v.text("empty","本文没有标题",plain) }
+        let visible = ui.ListAt { first, end: last, anchor: first, top: first.to_f32()*34.0-y,
+                                   sticky: .None, count: s.headings.len() }
+        v.list("toc",ui.Box { h: .Fill },visible) { mut v =>
+            for j in first..last {
+                let i = s.headings[j]
+                let b = s.docs[s.doc].blocks[i]
+                let here = s.active == j
+                v.row_ix(j,ui.Box { h: .Fixed(34.0), align: .Center, style: row,
+                    gap: if b.level > 2 { 33.0 } else { 14.0 } }) { mut v =>
+                    v.rect("rail",ui.Box { w: .Fixed(2.0), h: .Fill, style: surface(mut v,if here { p.emphasis } else { p.rule }) })
+                    v.text_box("title",if b.text.is_empty() { "无标题" } else { b.text },.Fill,.Fixed(16.0),if here { bold } else { plain })
+                }
+                v.on_click(.Jump(i))
+                v.describe(0,b.text)
+            }
+        }
+        rule(mut v,"separator",p.rule)
+        v.row("status",ui.Box { h: .Fixed(40.0), align: .Center }) { mut v =>
+            v.text("progress","阅读进度    $pct%",label_style(mut v,p.detail,12.0,false))
+        }
+    }
 }
 
-fn note(ui: Screen, text: str) needs { Gtk } {
-    set_text(ui.notice,text)
-    Gtk.visible(ui.notice,if text.is_empty() { 0 } else { 1 })
+fn article_view(mut v: ui.View<Msg>, s: App, p: Palette, g: Geometry) {
+    let at = s.page.shown()
+    let blocks = s.docs[s.doc].blocks
+    let query = term(s)
+    let offset = s.page.offset()
+    let inset = (g.page-g.column)*0.5
+    v.col("center",ui.Box { w: .Fixed(g.page), h: .Fill, style: surface(mut v,p.paper) }) { mut v =>
+        if s.within { results_bar(mut v,s,p) }
+        v.row("body",ui.Box { h: .Fixed(g.body), pad: ui.Insets { left: inset } }) { mut v =>
+            v.list("page",ui.Box { w: .Fixed(g.column), h: .Fill },at) { mut v =>
+                for i in at.first..at.end {
+                    let b = blocks[i]
+                    let linked = !b.link.is_empty() && linked_document(s.docs,s.doc,b.link) < s.docs.len()
+                    let active = s.hit < s.found.len() && s.found[s.hit] == i
+                    let top = ui.engine.points(offset-s.tops[i])
+                    article_block(mut v,s.article,b,i,query,active,linked,std.num.max(0.0,top),top+g.body)
+                }
+            }
+            // A row can be recycled before pointer-up. Keep capture on the
+            // viewport and map each event to the current first visible row.
+            v.on_drag { ev =>
+                let point = ev
+                point.rect.y += at.top
+                .Some(.ArticleDrag(at.anchor,point))
+            }
+            if extent(s) > 0 {
+                v.space()
+                let (y,size) = reader_thumb(g.body,extent(s),offset)
+                v.col("rail",ui.Box { w: .Fixed(12.0), h: .Fill }) { mut v =>
+                    let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(4.0,y,4.0,size), radius: 2.0, fill: p.selected })
+                }
+                v.on_drag { ev => .Some(.Scrollbar(ev)) }
+            }
+        }
+    }
+}
+
+fn draw(s: App, mut v: ui.View<Msg>) {
+    let g = metrics(s)
+    let p = palette(s.plum,s.dark)
+    v.stack("reader",ui.Box { h: .Fill, style: surface(mut v,p.paper) }) { mut v =>
+        v.col("shell",ui.Box.fill()) { mut v =>
+            toolbar(mut v,s,p)
+            v.row("panes",ui.Box.fill()) { mut v =>
+                if g.left > 0.0 { shelf_view(mut v,s,p,g) }
+                if g.page > 0.0 && s.loaded { article_view(mut v,s,p,g) }
+                if g.right > 0.0 { outline_view(mut v,s,p,g) }
+            }
+        }
+        if s.sheet != .Closed { show_sheet(mut v,s,p) }
+        else if !s.notice.is_empty() { show_notice(mut v,s,p) }
+    }
 }

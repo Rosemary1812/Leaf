@@ -1,0 +1,578 @@
+namespace leaf
+
+@derive(Copy)
+struct ArticleStyle {
+    width: f32 = 700.0
+    size: u64 = 17
+    spacing: u64 = 2
+    dark: bool = false
+    plum: bool = false
+    chars: u64 = 0
+}
+
+@derive(Copy)
+priv struct Position {
+    block: u64 = 0
+    byte: u64 = 0
+}
+
+// Positions, search highlights and painted runs share the same UTF-8 cluster
+// boundaries. The reader bounds input documents to well below 2^32 bytes.
+@derive(Copy)
+priv struct Glyph {
+    start: u32
+    flags: u32
+    x: f32 = 0.0
+    w: f32
+}
+
+@derive(Copy)
+priv struct TextLine {
+    first: u64
+    limit: u64
+    end: u64
+    y: f32
+}
+
+@derive(Copy)
+priv struct MathBar {
+    end: u64
+    top: f32
+}
+
+priv struct ArticleRow {
+    bars: Vec<MathBar> = []
+    height: f32 = 0.0
+    top: f32 = 0.0
+    bottom: f32 = 0.0
+    pt: f32 = 17.0
+    step: f32 = 28.0
+    face: u8 = ui.FACE_REGULAR
+    keyword_face: u8 = ui.FACE_MONO
+    column_ends: Vec<u64> = []
+    length: u64 = 0
+    glyphs: Vec<Glyph> = []
+    lines: Vec<TextLine> = []
+    picture: ui.ImageId = ui.ImageId.none()
+    display: ui.Size = ui.Size { w: 0.0, h: 0.0 }
+    graph: Flow = Flow {}
+}
+
+struct Article {
+    style: ArticleStyle = ArticleStyle {}
+    rows: Vec<ArticleRow> = []
+    photos: Vec<Photo> = []
+    anchor: Position = Position {}
+    focus: Position = Position {}
+    pressed_link: bool = false
+    fonts_ready: bool = false
+    keyword_face: u8 = ui.FACE_MONO
+}
+
+priv fn script_pt(pt: f32, flags: u32) -> f32 {
+    if flags & (book.SUPER | book.SUB) == 0 { return pt }
+    if flags & (book.INNER_SUPER | book.INNER_SUB) == 0 { pt * 0.76 } else { pt * 0.58 }
+}
+
+priv fn script_offset(pt: f32, flags: u32) -> f32 {
+    let outer = if flags & book.SUPER != 0 { -0.32*pt } else if flags & book.SUB != 0 { 0.24*pt } else { 0.0 }
+    if flags & book.INNER_SUPER != 0 { outer-0.22*pt }
+    else if flags & book.INNER_SUB != 0 { outer+0.20*pt }
+    else { outer }
+}
+
+// Keep the bar continuous across script, colour and search-highlight
+// boundaries. The tallest glyph sets its height for the entire operand.
+priv fn layout_bars(mut row: ArticleRow, b: book.Block) {
+    for run in b.spans {
+        if run.flags & book.OVERLINE == 0 { continue }
+        let top = script_offset(row.pt,run.flags)-0.60*script_pt(row.pt,run.flags)-1.0
+        let n = row.bars.len()
+        if n>0 && row.bars[n-1].end==run.start {
+            row.bars[n-1].top = std.f32.min(row.bars[n-1].top,top)
+            row.bars[n-1].end = run.end
+        } else {
+            row.bars.push(MathBar { end:run.end, top })
+        }
+        row.step = std.f32.max(row.step,2.0*(1.0-top))
+    }
+}
+
+// A radical is immediately followed by the text covered by its bar.
+priv fn bar_top(row: ArticleRow, at: u64) -> f32 {
+    let lo: u64 = 0
+    let hi = row.bars.len()
+    while lo<hi {
+        let m = (lo+hi)/2
+        if row.bars[m].end<=at { lo = m+1 } else { hi = m }
+    }
+    if lo<row.bars.len() { row.bars[lo].top } else { -0.53*row.pt }
+}
+
+priv fn radical_size(row: ArticleRow, at: u64, flags: u32) -> f32 {
+    let bottom = script_offset(row.pt,flags)+0.47*script_pt(row.pt,flags)
+    bottom-bar_top(row,at)
+}
+
+priv fn run_face(row: ArticleRow, flags: u32) -> u8 {
+    let face = row.face
+    if flags & book.KEYWORD != 0 { row.keyword_face }
+    else if face == ui.FACE_MONO || flags & book.MONO != 0 { ui.FACE_MONO }
+    else if flags & book.BOLD != 0 { ui.FACE_BOLD }
+    else if flags & book.EMPHASIS != 0 && face == ui.FACE_REGULAR { ui.FACE_MEDIUM }
+    else { face }
+}
+
+@derive(Copy)
+priv struct RunWidth {
+    pt: f32
+    face: u8
+    width: f32
+}
+
+// Native hosts cache short measurements, but repeated long text runs still
+// incur one shaping pass per paragraph. Keep a bounded cache for this reflow.
+priv struct Measurements {
+    clusters: std.Map<u64,f32> = std.Map.new<u64,f32>()
+    runs: std.Map<str,RunWidth> = std.Map.new<str,RunWidth>()
+}
+
+priv fn run_width(win: ui.Window, mut cache: Measurements, text: view str, pt: f32, face: u8) -> f32 needs { ui.WindowHost } {
+    if text.len() < 64 || text.len() > 512 { return win.measure_bytes(text,pt,face,b"") }
+    if cache.runs.get_cloned(text) is .Some(hit) {
+        if hit.pt == pt && hit.face == face { return hit.width }
+    }
+    let width = win.measure_bytes(text,pt,face,b"")
+    if cache.runs.len() < 1024 { cache.runs.insert(text.to_owned(),RunWidth { pt, face, width }) }
+    width
+}
+
+priv fn cluster_width(win: ui.Window, mut cache: Measurements, bytes: [u8], pt: f32, face: u8) -> f32 needs { ui.WindowHost } {
+    let (codepoint,length) = ui.utf8_scalar(bytes,0,bytes.len)
+    let key = codepoint.to_u64() + (face.to_u64() + (pt*100.0).to_u64()*256)*0x20_0000
+    if length == bytes.len && cache.clusters.get_cloned(key) is .Some(value) { return value }
+    let width = win.measure_bytes(bytes,pt,face,b"")
+    // A closed/headless host can report no glyph metrics. Keep navigation
+    // and line breaking deterministic there as well.
+    if !(width > 0.0) || !std.f32.is_finite(width) {
+        width = if codepoint >= 0x2e80 { pt } else if face == ui.FACE_MONO { 0.61*pt } else { 0.56*pt }
+    }
+    if length == bytes.len && cache.clusters.len() < 8192 { cache.clusters.insert(key,width) }
+    width
+}
+
+priv fn closing_mark(cp: u32) -> bool {
+    match cp {
+        0x3001 | 0x3002 | 0xff0c | 0xff1a | 0xff1b | 0xff01 | 0xff1f |
+        0x2019 | 0x201d | 0x300b | 0x300d | 0x300f | 0x3011 | 0xff09 |
+        0x29 | 0x2c | 0x2e | 0x3a | 0x3b | 0x3f | 0x21 | 0x5d => true
+        _ => false
+    }
+}
+
+priv fn opening_mark(cp: u32) -> bool {
+    match cp {
+        0x2018 | 0x201c | 0x300a | 0x300c | 0x300e | 0x3010 | 0xff08 | 0x28 | 0x5b => true
+        _ => false
+    }
+}
+
+priv fn put_line(mut row: ArticleRow, first: u64, limit: u64, end: u64, x: f32, y: f32, width: f32, center: bool) {
+    let left = x
+    if center {
+        let text: f32 = 0.0
+        for k in first..limit { text += row.glyphs[k].w }
+        left += std.f32.max(0.0,(width-text)*0.5)
+    }
+    for k in first..limit {
+        row.glyphs[k].x = left
+        left += row.glyphs[k].w
+    }
+    row.lines.push(TextLine { first, limit, end, y })
+}
+
+// A standalone CJK punctuation mark often measures half as wide as it
+// does inside a sentence. Re-shape each complete styled run before committing
+// a line. This also accounts for kerning and mixed-script spacing.
+priv fn shape_line(mut row: ArticleRow, win: ui.Window, mut cache: Measurements, text: str, first: u64, limit: u64, end: u64) -> f32 needs { ui.WindowHost } {
+    let bytes: [u8] = text
+    let k = first
+    let total: f32 = 0.0
+    while k < limit {
+        let g = row.glyphs[k]
+        let stop = k+1
+        let start = g.start.to_u64()
+        let estimate = g.w
+        if bytes[start] != 9 {
+            while stop < limit && row.glyphs[stop].flags == g.flags && bytes[row.glyphs[stop].start.to_u64()] != 9 {
+                estimate += row.glyphs[stop].w
+                stop += 1
+            }
+        }
+        if stop > k+1 {
+            let hi = if stop == limit { end } else { row.glyphs[stop].start.to_u64() }
+            let pt = script_pt(row.pt,g.flags)
+            let measured = run_width(win,mut cache,text[start..hi],pt,run_face(row,g.flags))
+            if measured > 0.0 && std.f32.is_finite(measured) && estimate > 0.0 {
+                let scale = measured/estimate
+                for j in k..stop { row.glyphs[j].w *= scale }
+                estimate = measured
+            }
+        }
+        total += estimate
+        k = stop
+    }
+    total
+}
+
+// Prefer a word boundary in Latin text. For CJK, do not separate an opening
+// or closing punctuation mark from the grapheme next to it.
+priv fn word_break(row: ArticleRow, bytes: [u8], first: u64, limit: u64) -> u64 {
+    let at = limit
+    while at > first {
+        let (prev,_) = ui.utf8_scalar(bytes,row.glyphs[at-1].start.to_u64(),bytes.len)
+        let (cp,_) = ui.utf8_scalar(bytes,row.glyphs[at].start.to_u64(),bytes.len)
+        if (prev == 32 || prev == 9 || prev == 45 || prev == 47 || cp >= 0x2e80 || prev >= 0x2e80)
+            && !closing_mark(cp) && !opening_mark(prev) { return at }
+        at -= 1
+    }
+    limit
+}
+
+priv fn wrap_lines(mut row: ArticleRow, win: ui.Window, mut cache: Measurements, text: str, start: u64, end: u64,
+                   left: f32, top: f32, width: f32, center: bool) -> f32 needs { ui.WindowHost } {
+    let bytes: [u8] = text
+    let count = row.glyphs.len()
+    let first = start
+    let y = top
+    loop {
+        let stop = first
+        let estimate: f32 = 0.0
+        while stop < count && (stop == first || estimate+row.glyphs[stop].w <= width) {
+            estimate += row.glyphs[stop].w
+            stop += 1
+        }
+        if stop < count { stop = word_break(row,bytes,first,stop) }
+        loop {
+            let boundary = if stop == count { end } else { row.glyphs[stop].start.to_u64() }
+            let actual = shape_line(mut row,win,mut cache,text,first,stop,boundary)
+            if actual <= width || stop <= first+1 {
+                put_line(mut row,first,stop,boundary,left,y,width,center)
+                break
+            }
+            stop = word_break(row,bytes,first,stop-1)
+        }
+        y += row.step
+        if stop == count { return y }
+        first = stop
+    }
+}
+
+priv fn layout_text(mut row: ArticleRow, win: ui.Window, mut cache: Measurements,
+                    b: book.Block, start: u64, end: u64, left: f32, available: f32,
+                    center: bool) -> f32 needs { ui.WindowHost } {
+    let bytes: [u8] = b.text
+    let width = std.f32.max(1.0,available-1.0)
+    let first = row.glyphs.len()
+    let at = start
+    let span: u64 = 0
+    let y = row.top
+    while at < end {
+        let next = ui.next_utf8_cluster(bytes,at,end)
+        let (cp,_) = ui.utf8_scalar(bytes,at,end)
+        if cp == 10 {
+            y = wrap_lines(mut row,win,mut cache,b.text,first,at,left,y,width,center)
+            first = row.glyphs.len()
+            at = next
+            continue
+        }
+        while span < b.spans.len() && b.spans[span].end <= at { span += 1 }
+        let flags = if span < b.spans.len() && b.spans[span].start <= at { b.spans[span].flags } else { 0u32 }
+        let pt = if flags & book.RADICAL != 0 { radical_size(row,at,flags) } else { script_pt(row.pt,flags) }
+        let face = run_face(row,flags)
+        let w = if cp == 9 {
+            4.0 * cluster_width(win,mut cache,b" ",pt,face)
+        } else {
+            cluster_width(win,mut cache,bytes[at..next],pt,face)
+        }
+        if (cp >= 0x3000 && cp <= 0x303f) || (cp >= 0xff01 && cp <= 0xff60) { w = std.f32.max(pt,w) }
+        row.glyphs.push(Glyph { start:at.to_u32(), flags, w })
+        at = next
+    }
+    wrap_lines(mut row,win,mut cache,b.text,first,end,left,y,width,center)
+}
+
+priv fn layout_block(win: ui.Window, mut cache: Measurements, b: book.Block,
+                     style: ArticleStyle, i: u64, media: bool, photos: Vec<Photo>, keyword_face: u8) -> ArticleRow needs { ui.WindowHost } {
+    let size = style.size.to_f32()
+    let width = style.width
+    let above: f32 = if i == 0 { 34.0 } else { 0.0 }
+    let leading = 1.52+style.spacing.to_f32()*0.13
+    let row = ArticleRow { length:b.text.len(), pt:size*1.025, top:above+8.0, step:size*leading }
+    let left: f32 = 0.0
+    let right: f32 = 0.0
+    let after: f32 = 8.0
+    let centered = false
+    let columns: u64 = 0
+    if b.kind == "rule" {
+        row.top = above+20.0
+        row.height = row.top+21.0
+        return row
+    } else if b.kind == "heading" {
+        row.face = if b.level > 2 { ui.FACE_SEMIBOLD } else { ui.FACE_BOLD }
+        if b.level == 1 {
+            row.pt = size+16.0
+            row.top = above
+            if i == 0 { after += 39.0 }
+        } else if b.level == 2 {
+            row.pt = size+7.5
+            row.top = above+22.0
+            after = 6.0
+        } else {
+            row.pt = size+3.0
+            row.top = above+18.0
+            after = 5.0
+        }
+        row.step = row.pt*(if b.level == 1 { 1.45 } else { 1.38 })
+    } else if b.kind == "quote" {
+        row.pt = size-1.0
+        row.step = row.pt*leading
+        row.top = above+15.0
+        left = 19.0
+        after = 13.0
+    } else if b.kind == "item" {
+        left = 5.0
+        row.top = above+4.0
+        after = 4.0
+    } else if b.kind == "math" {
+        row.pt = size+3.0
+        row.step = row.pt*leading
+        row.top = above+16.0
+        after = 16.0
+        left = 6.0
+        right = 6.0
+        centered = true
+    } else if b.kind == "th" || b.kind == "tr" {
+        row.pt = size-2.0
+        row.step = row.pt*leading
+        row.top = above+(if b.kind == "th" { 19.0 } else { 10.0 })
+        after = 11.0
+        if b.kind == "th" { row.face = ui.FACE_SEMIBOLD }
+        if b.cells.len() <= 8 && b.cells.len().to_f32()*(row.pt+12.0) <= width { columns = b.cells.len() }
+    } else if b.kind == "code" {
+        if media && b.lang == "mermaid" {
+            row.graph = layout_flow(win,b.text,width)
+            if !row.graph.nodes.is_empty() {
+                row.top = above+12.0
+                row.bottom = row.top+row.graph.height
+                row.height = row.bottom+12.0
+                return row
+            }
+        }
+        row.pt = size-2.0
+        row.step = row.pt*1.48
+        row.face = ui.FACE_MONO
+        row.keyword_face = keyword_face
+        row.top = above+45.0
+        after = 23.0
+        left = 18.0
+        right = 18.0
+    } else if b.unavailable || !b.image.is_empty() {
+        for photo in photos {
+            if photo.block == i {
+                row.display = photo_size(photo,width)
+                row.picture = photo.id
+            }
+        }
+        row.pt = 13.0
+        row.step = 20.0
+        row.top = above+20.0+(if row.picture.is_none() { 22.0 } else { row.display.h })
+        after = 14.0
+        centered = true
+    }
+    layout_bars(mut row,b)
+    if columns > 0 {
+        let slot = width/columns.to_f32()
+        let inset = std.f32.min(12.0,(slot-row.pt)*0.5)
+        let start: u64 = 0
+        for column in 0..columns {
+            let end = start+b.cells[column].len()
+            let y = layout_text(mut row,win,mut cache,b,start,end,column.to_f32()*slot+inset,slot-2.0*inset,false)
+            row.bottom = std.f32.max(row.bottom,y)
+            row.column_ends.push(row.lines.len())
+            start = end+1
+        }
+    } else {
+        row.bottom = layout_text(mut row,win,mut cache,b,0,b.text.len(),left,width-left-right,centered)
+    }
+    row.height = row.bottom+after
+    row
+}
+
+fn reflow_article(mut a: Article, mut win: ui.Window, blocks: Vec<book.Block>, style: ArticleStyle) needs { ui.WindowHost } {
+    a.style = style
+    a.rows.clear()
+    let cache = Measurements {}
+    if !a.fonts_ready && (blocks.any { b => b.kind == "code" }) {
+        let family = if std.os.macos() { "Menlo" } else if std.os.windows() { "Consolas" } else { "DejaVu Sans Mono" }
+        if win.font(ui.FACE_USER,family,ui.FACE_BOLD) { a.keyword_face = ui.FACE_USER }
+        a.fonts_ready = true
+    }
+    let figures: u64 = 0
+    for i in 0..blocks.len() {
+        if !blocks[i].image.is_empty() || blocks[i].lang == "mermaid" { figures += 1 }
+        let row = layout_block(win,mut cache,blocks[i],style,i,figures <= 12,a.photos,a.keyword_face)
+        if i+1 == blocks.len() { row.height += 74.0 }
+        a.rows.push(move row)
+    }
+}
+
+fn release_article(mut a: Article, mut win: ui.Window) needs { ui.WindowHost } {
+    for photo in a.photos { win.release_image(photo.id) }
+    a.photos.clear()
+    a.rows.clear()
+    clear_selection(mut a)
+}
+
+fn prepare_article(mut a: Article, mut win: ui.Window, root: str, path: str,
+                   blocks: Vec<book.Block>, style: ArticleStyle) needs { ui.WindowHost, Files, std.sys.Fs, std.os.Libc } {
+    release_article(mut a,mut win)
+    let remaining: u64 = 12_000_000
+    let figures: u64 = 0
+    for i in 0..blocks.len() {
+        if root.is_empty() || remaining == 0 || figures >= 12 { break }
+        if blocks[i].lang == "mermaid" { figures += 1; continue }
+        if blocks[i].image.is_empty() { continue }
+        figures += 1
+        let key = image_key(path,blocks[i].image)
+        if key.is_empty() { continue }
+        let bytes = asset_bytes(root,path,key)
+        if upload_photo(mut win,bytes.view_of(),i,mut remaining) is .Some(photo) {
+            a.photos.push(photo)
+        }
+    }
+    reflow_article(mut a,mut win,blocks,style)
+}
+
+fn article_height(a: Article, i: u64) -> f32 {
+    if i < a.rows.len() { a.rows[i].height } else { 0.0 }
+}
+
+fn clear_selection(mut a: Article) {
+    a.anchor = Position {}
+    a.focus = Position {}
+    a.pressed_link = false
+}
+
+fn select_article(mut a: Article, blocks: Vec<book.Block>) {
+    clear_selection(mut a)
+    if !blocks.is_empty() {
+        let last = blocks.len()-1
+        a.focus = Position { block:last, byte:blocks[last].text.len() }
+    }
+}
+
+// The VList only mounts visible blocks. The selection stays in document byte
+// offsets, even after wrapping again or crossing an unmounted paragraph.
+priv fn ordered_selection(a: Article) -> (Position,Position) {
+    if a.anchor.block > a.focus.block || (a.anchor.block == a.focus.block && a.anchor.byte > a.focus.byte) {
+        (a.focus,a.anchor)
+    } else { (a.anchor,a.focus) }
+}
+
+fn article_selection(a: Article, blocks: Vec<book.Block>) -> str {
+    let (start,end) = ordered_selection(a)
+    if end.block >= blocks.len() { return "" }
+    let value = ""
+    for i in start.block..end.block+1 {
+        let lo = if i == start.block { start.byte } else { 0u64 }
+        let hi = if i == end.block { end.byte } else { blocks[i].text.len() }
+        if hi > blocks[i].text.len() || lo > hi { return "" }
+        if i != start.block { value.push("\n") }
+        value.push(blocks[i].text[lo..hi])
+    }
+    value
+}
+
+// A cell's lines are ordered by y, but the next cell starts at the top
+// again. Use the same column bounds for paint, search and pointer hits.
+priv fn column_lines(row: ArticleRow, column: u64) -> (u64,u64) {
+    if row.column_ends.is_empty() { return (0,row.lines.len()) }
+    let start = if column == 0 { 0u64 } else { row.column_ends[column-1] }
+    (start,row.column_ends[column])
+}
+
+priv fn first_line(row: ArticleRow, y: f32, start: u64, end: u64) -> u64 {
+    let lo = start
+    let hi = end
+    while lo < hi {
+        let mid = lo+(hi-lo)/2
+        if row.lines[mid].y+row.step <= y { lo = mid+1 } else { hi = mid }
+    }
+    lo
+}
+
+priv fn visible_lines(row: ArticleRow, column: u64, top: f32, bottom: f32) -> (u64,u64) {
+    let (start,end) = column_lines(row,column)
+    let first = first_line(row,top,start,end)
+    if bottom <= top || first == end { return (first,first) }
+    let stop = first_line(row,bottom,first,end)
+    if stop < end && row.lines[stop].y < bottom { stop += 1 }
+    (first,stop)
+}
+
+priv fn glyph_end(row: ArticleRow, line: TextLine, k: u64) -> u64 {
+    if k+1 < line.limit { row.glyphs[k+1].start.to_u64() } else { line.end }
+}
+
+priv fn hit_line(row: ArticleRow, line: TextLine, x: f32) -> (u64,bool) {
+    for k in line.first..line.limit {
+        let glyph = row.glyphs[k]
+        if x < glyph.x+glyph.w {
+            let link = x >= glyph.x && glyph.flags & book.LINK != 0
+            let at = if x < glyph.x+glyph.w*0.5 { glyph.start.to_u64() } else { glyph_end(row,line,k) }
+            return (at,link)
+        }
+    }
+    (line.end,false)
+}
+
+priv fn hit_row(row: ArticleRow, width: f32, x: f32, y: f32) -> (u64,bool) {
+    if y < row.top { return (0,false) }
+    if y >= row.bottom { return (row.length,false) }
+    if row.lines.is_empty() {
+        return (if y < (row.top+row.bottom)*0.5 { 0u64 } else { row.length },false)
+    }
+    let columns = std.num.max(1u64,row.column_ends.len())
+    let column = std.num.min(columns-1,(std.f32.max(0.0,x)/width*columns.to_f32()).to_u64())
+    let (start,end) = column_lines(row,column)
+    let n = first_line(row,y,start,end)
+    if n == end { return (row.lines[end-1].end,false) }
+    hit_line(row,row.lines[n],x)
+}
+
+fn article_drag(mut a: Article, i: u64, ev: ui.DragEvent) -> bool {
+    if i >= a.rows.len() || ev.kind is .Cancel {
+        clear_selection(mut a)
+        return false
+    }
+    let at = i
+    let x = ev.x-ev.rect.x
+    let y = ev.y-ev.rect.y
+    while y < 0.0 && at > 0 { at -= 1; y += a.rows[at].height }
+    while at+1 < a.rows.len() && y >= a.rows[at].height { y -= a.rows[at].height; at += 1 }
+    let (byte,link) = hit_row(a.rows[at],a.style.width,x,y)
+    a.focus = Position { block:at, byte }
+    if ev.kind is .Start {
+        a.anchor = a.focus
+        a.pressed_link = link
+    } else if at != a.anchor.block || std.f32.abs(ev.x-ev.start_x) > 3.0 || std.f32.abs(ev.y-ev.start_y) > 3.0 {
+        a.pressed_link = false
+    }
+    if ev.kind is .End {
+        let follow = link && a.pressed_link
+        a.pressed_link = false
+        return follow
+    }
+    false
+}

@@ -9,10 +9,40 @@ pub struct File {
     pub source: str
 }
 
+@derive(Eq)
+pub struct EntryStamp {
+    path: str
+    stat: std.sys.Stat
+}
+
+pub struct Snapshot {
+    pub single: Option<std.sys.Stat> = .None
+    pub contents: Vec<EntryStamp> = []
+}
+
 priv struct Collection {
+    single: Option<std.sys.Stat> = .None
+    metadata_only: bool = false
+    folder_only: bool = false
+    stamps: Vec<EntryStamp> = []
     files: Vec<File> = []
     bytes: u64 = 0
     entries: u64 = 0
+    required: str = ""
+}
+
+pub fn drive_rooted(path: str) -> bool {
+    if path.len() < 3 { return false }
+    let c = std.text.byte(path,0)
+    ((c >= 65 && c <= 90) || (c >= 97 && c <= 122)) && std.text.byte(path,1) == 58 && std.text.byte(path,2) == 47
+}
+
+pub fn windows_component(name: str) -> bool {
+    if name.is_empty() || name.len()>255 || name.starts_with(".") || name.ends_with(".") || name.ends_with(" ") { return false }
+    for c in name.chars() {
+        if c<32 || c==34 || c==42 || c==47 || c==58 || c==60 || c==62 || c==63 || c==92 || c==124 { return false }
+    }
+    true
 }
 
 /// Paths are logical keys inside the current selection, never URLs or OS paths.
@@ -77,34 +107,51 @@ priv fn read_one(parent: std.os.DirFd, name: str, path: str, mut docs: Collectio
     let fd = parent.open_at_bytes(name, std.sys.open_flags(.ReadNonBlockNoFollow), 0)?
     defer std.os.close_quiet(move fd)
     let st = std.sys.Fs.stat_fd(fd)?
-    if !(st.kind is .File) || st.nlink != 1 || st.len > FILE_BYTES { return }
+    if !(st.kind is .File) || st.nlink != 1 { return }
+    if st.len > FILE_BYTES {
+        if docs.required==path { fail invalid() }
+        return
+    }
     let bytes = std.sys.Fs.read_regular_bounded_fd(fd, FILE_BYTES)?
+    let after = std.sys.Fs.stat_fd(fd)?
+    if after.nlink!=1 || after.len!=bytes.len() || after.len!=st.len { fail invalid() }
+    let previous = docs.files.len()
     append(mut docs, path, bytes)?
+    // Distinguish an in-progress save of the active file from an actual removal.
+    if docs.required==path && previous==docs.files.len() { fail invalid() }
 }
 
 // All names are single components, never paths obtained from Markdown links.
 // Pin each directory and reapply O_NOFOLLOW on open even after a successful lstat.
 priv fn scan(dir: std.os.DirFd, prefix: str, depth: u64, mut docs: Collection)
     needs { std.sys.Fs, std.os.Libc } fails { std.sys.IoError, std.os.Errno } {
-    let entries = dir.list_dir()?
-    docs.entries += entries.len()
-    if docs.entries > 4096 { fail invalid() }
+    // Bound raw entries before allocating a directory-sized list. Windows
+    // reports links as DT_LNK and cloud reparse points as DT_UNKNOWN.
     let names: Vec<str> = []
-    for entry in entries {
-        if !entry.hidden && !entry.name.starts_with(".") && !entry.name.contains("\\") {
-            names.push(entry.name.clone())
-        }
+    let cursor = std.os.DirCursor.new()
+    let buf = std.bytes.Bytes.new()
+    while cursor.next(dir,mut buf,32768)? is .Some(entry) {
+        docs.entries+=1
+        if docs.entries>4096 { fail invalid() }
+        if entry.hidden || (std.os.windows() && entry.dtype!=4 && entry.dtype!=8) { continue }
+        let name = std.text.from_utf8_slice(buf.view_range(entry.name_off,entry.name_off+entry.name_len)) ?? ""
+        if !name.is_empty() && !name.starts_with(".") && !name.contains("\\") { names.push(move name) }
     }
     names.sort()
     for name in names {
+        if std.os.windows() && !windows_component(name) { continue }
         let st = std.sys.stat_meta(dir.fstatat(name, std.os.AT_SYMLINK_NOFOLLOW)?)
         let path = if prefix.is_empty() { name.clone() } else { "$prefix/$name" }
         if st.kind is .Dir && depth < 12 {
             let next = dir.open_dir_at_nofollow(name)?
             defer std.os.DirFd.close_quiet(move next)
             scan(next, path, depth + 1, mut docs)?
-        } else if st.kind is .File {
-            read_one(dir, name, path, mut docs)?
+        } else if st.kind is .File && st.nlink==1 {
+            let lower = std.text.ascii_lower_str(path)
+            if accepts(path) || lower.ends_with(".png") || lower.ends_with(".jpg") || lower.ends_with(".jpeg") {
+                docs.stamps.push(EntryStamp { path: path.clone(), stat: st })
+            }
+            if !docs.metadata_only { read_one(dir, name, path, mut docs)? }
         }
     }
 }
@@ -116,12 +163,16 @@ priv fn components(arg: str) -> Vec<str> fails { std.sys.IoError } {
         if c == 0 { fail invalid() }
     }
     let parts: Vec<str> = []
-    for part in arg.split("/") {
+    let win = std.os.windows() && drive_rooted(arg)
+    let input = if win { arg[3..arg.len()].clone() } else { arg.clone() }
+    if std.os.windows() && arg.starts_with("/") { fail invalid() }
+    for part in input.split("/") {
         if part.is_empty() || part == "." { continue }
-        if part.starts_with(".") || parts.len() >= 64 { fail invalid() }
+        if std.os.windows() && !windows_component(part) { fail invalid() }
+        if part.starts_with(".") || parts.len() >= (if win { 80u64 } else { 64u64 }) { fail invalid() }
         parts.push(part.clone())
     }
-    if parts.is_empty() && arg.starts_with("/") { fail invalid() }
+    if parts.is_empty() && (arg.starts_with("/") || win) { fail invalid() }
     parts
 }
 
@@ -138,7 +189,8 @@ priv fn select(dir: std.os.DirFd, parts: Vec<str>, at: u64, file_only: bool, mut
         let next = dir.open_dir_at_nofollow(name)?
         defer std.os.DirFd.close_quiet(move next)
         select(next, parts, at + 1, file_only, mut docs)?
-    } else if st.kind is .File && at + 1 == parts.len() {
+    } else if !docs.metadata_only && !docs.folder_only && st.kind is .File && at + 1 == parts.len() {
+        docs.single = .Some(st)
         read_one(dir, name, name, mut docs)?
     } else {
         fail invalid()
@@ -155,11 +207,40 @@ pub fn collect(arg: str) -> Vec<File>
 /// A previously opened file must never expand into a tree on reload.
 pub fn collect_as(arg: str, file_only: bool) -> Vec<File>
     needs { std.sys.Fs, std.os.Libc } fails { std.sys.IoError, std.os.Errno } {
-    let parts = components(arg)?
-    let base = std.os.DirFd.open_dir_nofollow(if arg.starts_with("/") { "/" } else { "." })?
-    defer std.os.DirFd.close_quiet(move base)
-    let docs = Collection {}
-    select(base, parts, 0, file_only, mut docs)?
+    collect_for_refresh(arg,file_only,"")?
+}
+
+pub fn collect_for_refresh(arg: str, file_only: bool, required: str) -> Vec<File>
+    needs { std.sys.Fs, std.os.Libc } fails { std.sys.IoError, std.os.Errno } {
+    let snapshot = Snapshot {}
+    collect_snapshot(arg,if file_only { .Some(true) } else { .None },required,mut snapshot)?
+}
+
+// Capture the metadata used by this exact scan, before parsing/indexing.
+pub fn collect_snapshot(arg: str, scope: Option<bool>, required: str, mut snapshot: Snapshot) -> Vec<File>
+    needs { std.sys.Fs, std.os.Libc } fails { std.sys.IoError, std.os.Errno } {
+    let docs = Collection { required: required.clone(), folder_only: scope is .Some(false) }
+    collect_selection(arg,scope is .Some(true),mut docs)?
     if docs.files.is_empty() { fail invalid() }
+    if std.os.windows() { docs.files.sort_by(|a,b| std.text.cmp(a.path,b.path)) }
+    snapshot = Snapshot { single: docs.single, contents: move docs.stamps }
     docs.files
+}
+
+// Share the reader's exact traversal policy and limits with the watcher.
+// No contents are read, including on a failed or incomplete refresh.
+pub fn folder_stamps(arg: str) -> Vec<EntryStamp>
+    needs { std.sys.Fs, std.os.Libc } fails { std.sys.IoError, std.os.Errno } {
+    let docs = Collection { metadata_only: true }
+    collect_selection(arg,false,mut docs)?
+    docs.stamps
+}
+
+priv fn collect_selection(arg: str, file_only: bool, mut docs: Collection)
+    needs { std.sys.Fs, std.os.Libc } fails { std.sys.IoError, std.os.Errno } {
+    let parts = components(arg)?
+    let start = if std.os.windows() && drive_rooted(arg) { arg[0..3].clone() } else if arg.starts_with("/") { "/" } else { "." }
+    let base = std.os.DirFd.open_dir_nofollow(start)?
+    defer std.os.DirFd.close_quiet(move base)
+    select(base, parts, 0, file_only, mut docs)?
 }

@@ -1,0 +1,46 @@
+namespace tools
+
+test "Windows ZIP preserves UTF-8 examples, artwork, licenses and staged CRT" {
+    provide { std.sys.Host, std.os.Libc } {
+        let root = std.os.temp_dir(std.sys.temp_dir(),"bloodslide-zip")?
+        defer { std.os.remove_all(root) ?? () }
+        let stage = "$root/打包 目录"
+        let dest = "$root/便携版 阅读器.zip"
+        let output = "$root/中文 路径"
+        licenses("$stage/Licenses")?
+        std.sys.write_text("$stage/Bloodslide.exe","fixture")?
+        std.sys.write_text("$stage/vcruntime140_1.dll","fixture dll")?
+        std.sys.Fs.make_dir_all("$stage/examples")?
+        std.sys.write_text("$stage/examples/私人笔记.md","should not ship")?
+        windows_zip(stage,dest)?
+        let wire = std.sys.Fs.read(dest)?
+        let package = zip.Archive.from_bytes(wire.view_of())?
+        assert std.bytes.load_u16_le(wire.view_of(),6) & 0x0800 != 0
+        for entry in package.entries() {
+            assert entry.version_made_by == 0x0314 && entry.external_attrs == 0x81a40000
+            assert entry.method is .Deflated
+        }
+        windows_unzip(stage,dest,output)?
+        assert windows_examples().len() == 10
+        assert windows_files(stage)?.len() == 15
+        assert !std.sys.Fs.exists("$output/examples/私人笔记.md")?
+        assert std.sys.Fs.read_text("$output/vcruntime140_1.dll")? == "fixture dll"
+        for path in windows_files(stage)? {
+            assert std.sys.Fs.read("$output/$path")? == std.sys.Fs.read("$stage/$path")?
+        }
+        assert (try windows_unzip(stage,dest,output)).is_err()
+    }
+}
+
+test "Windows ZIP rejects unexpected files and alternative path spellings" {
+    let files: Vec<str> = ["Bloodslide.exe"]
+    let data: Vec<u8> = [1,2,3]
+    for name in ["../Bloodslide.exe","/Bloodslide.exe","C:/Bloodslide.exe","..\\Bloodslide.exe",
+                 "bloodslide.exe","Bloodslide.exe:stream","examples/other.md","vcruntime140_1.dll"] {
+        let package = zip.Archive.new()
+        package.put(name,data.view_of(),.Deflated)?
+        assert (try checked_archive(package.to_bytes().view_of(),files)).is_err()
+        package.put("Bloodslide.exe",data.view_of(),.Deflated)?
+        assert (try checked_archive(package.to_bytes().view_of(),files)).is_err()
+    }
+}

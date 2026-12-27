@@ -1,0 +1,158 @@
+namespace tools
+
+@repr(C) @derive(Copy)
+struct WinClient { left: i32 = 0, top: i32 = 0, right: i32 = 0, bottom: i32 = 0 }
+
+@repr(C) @derive(Copy)
+struct WinOut { raw: u64 = 0 }
+
+extern service WindowsSession {
+    @target(os = "windows")
+    fn owner(hwnd: u64, @ptr mut pid: [u32]) -> u32 = "GetWindowThreadProcessId"
+    @target(os = "windows")
+    fn title(hwnd: u64, @ptr mut text: [u16], cap: i32) -> i32 = "GetWindowTextW"
+    @target(os = "windows")
+    fn visible(hwnd: u64) -> i32 = "IsWindowVisible"
+    @target(os = "windows")
+    fn client(hwnd: u64, mut rect: WinClient) -> i32 = "GetClientRect"
+    @target(os = "windows")
+    fn send(hwnd: u64, msg: u32, key: u64, param: u64, flags: u32, ms: u32, mut result: WinOut) -> i64 = "SendMessageTimeoutW"
+    @target(os = "windows")
+    fn open(path: std.ffi.CStr, mut db: WinOut, flags: i32, vfs: u64) -> i32 = "sqlite3_open_v2"
+    @target(os = "windows")
+    fn prepare(db: u64, query: std.ffi.CStr, len: i32, mut stmt: WinOut, tail: u64) -> i32 = "sqlite3_prepare_v2"
+    @target(os = "windows")
+    fn step(stmt: u64) -> i32 = "sqlite3_step"
+    @target(os = "windows")
+    fn finish(stmt: u64) -> i32 = "sqlite3_finalize"
+    @target(os = "windows")
+    fn close(db: u64) -> i32 = "sqlite3_close_v2"
+}
+
+priv fn owns_reader(hwnd: u64, pid: u32) -> bool needs { WindowsSession } {
+    if std.os.target() is .Windows && pid!=0 && hwnd!=0 {
+        let actual: [u32; 1] = [0u32]
+        return WindowsSession.owner(hwnd,mut actual)!=0 && actual[0]==pid
+    }
+    false
+}
+
+priv fn reader_handle(pid: u32, expected: str) -> u64 needs { WindowsSession, DesktopDriver } {
+    if std.os.target() is .Windows {
+        let hwnd = 0u64
+        for _ in 0..128 {
+            hwnd = DesktopDriver.window(0,hwnd,c"BloodUiWindowClass",0)
+            if hwnd==0 { break }
+            if !owns_reader(hwnd,pid) || WindowsSession.visible(hwnd)==0 { continue }
+            let title: [u16; 256] = [0u16; 256]
+            let n = WindowsSession.title(hwnd,mut title,256)
+            if n>0 && n<256 && std.utf16.utf16_to_utf8_lossy(title[0..n.to_u64()])==expected { return hwnd }
+        }
+    }
+    0
+}
+
+// Never use the foreground window, broadcast keys or manipulate global input.
+priv fn reader_message(hwnd: u64, pid: u32, msg: u32, key: u64, param: u64) -> bool needs { WindowsSession } {
+    if std.os.target() is .Windows && owns_reader(hwnd,pid) {
+        // SMTO_ABORTIFHUNG | SMTO_ERRORONEXIT
+        let result = WinOut {}
+        return WindowsSession.send(hwnd,msg,key,param,0x22,500,mut result)!=0
+    }
+    false
+}
+
+priv fn drive_reader(mut child: std.sys.IoChild, file: str, start: u64)
+    needs { WindowsSession, DesktopDriver, std.sys.Clock, std.sys.Stdio } fails { std.sys.IoError } {
+    if std.os.target() is .Windows {
+        let pid = child.pid()
+        while std.sys.Clock.now()-start<20_000_000_000 {
+            if child.try_wait()? is .Some(status) { fail std.sys.io(.Invalid,"reader $pid exited during startup: $status") }
+            let hwnd = reader_handle(pid,"Bloodslide · $file")
+            let rect = WinClient {}
+            if hwnd!=0 && WindowsSession.client(hwnd,mut rect)!=0 && rect.right>0 && rect.bottom>0 &&
+                reader_message(hwnd,pid,0,0,0) {
+                // First response after document load, not a GPU presentation timestamp.
+                let elapsed = (std.sys.Clock.now()-start)/1000
+                let dpi = DesktopDriver.dpi(hwnd)
+                std.sys.Stdio.eprintln("Windows reader pid=$pid file=$file client_px=${rect.right}x${rect.bottom} dpi=$dpi process_to_responsive_us=$elapsed")
+                // Ask the packaged window, not the executable's resource table.
+                for slot in [0u64,1u64] {
+                    let icon = WinOut {}
+                    if !owns_reader(hwnd,pid) || WindowsSession.send(hwnd,0x7f,slot,0,0x22,500,mut icon)==0 || icon.raw==0 {
+                        fail std.sys.io(.Invalid,"reader $pid missing WM_GETICON slot $slot")
+                    }
+                }
+                std.sys.Stdio.eprintln("Windows reader icons verified at dpi=$dpi")
+                // VK_END reaches the same WM_KEYDOWN route as a physical End key.
+                if !reader_message(hwnd,pid,0x100,0x23,1) || !reader_message(hwnd,pid,0x101,0x23,0xc0000001) {
+                    fail std.sys.io(.Invalid,"reader $pid did not accept End")
+                }
+                std.sys.Clock.sleep(std.time.millis(150))
+                if !reader_message(hwnd,pid,0x10,0,0) { fail std.sys.io(.Invalid,"reader $pid did not accept WM_CLOSE") }
+                if child.wait_within(8_000_000_000)? is .None { fail std.sys.io(.TimedOut,"reader $pid did not quit") }
+                return
+            }
+            std.sys.Clock.sleep(std.time.millis(10))
+        }
+        fail std.sys.io(.TimedOut,"no responsive reader for $file, pid=$pid")
+    }
+}
+
+priv fn finished_book(path: str) -> bool needs { WindowsSession } {
+    if std.os.target() is .Windows {
+        let db = WinOut {}
+        let opened = provide { std.mem.Arena } {
+            let name = std.ffi.CStr.from_str(path) ?? c""
+            WindowsSession.open(name,mut db,1,0) // SQLITE_OPEN_READONLY
+        }
+        if db.raw==0 { return false }
+        defer { let _ = WindowsSession.close(db.raw) }
+        if opened!=0 { return false }
+        let stmt = WinOut {}
+        let query = c"SELECT 1 FROM history h JOIN selection s ON s.root=h.root JOIN pages p ON p.name=lower(h.path) WHERE h.path='中文 阅读.md' AND h.single_file=1 AND h.seen>0 AND h.pct=10000 AND instr(p.body,'winopenmarker')>0 AND (SELECT count(*) FROM pages)=1 AND (SELECT count(*) FROM prefs WHERE key IN ('window-width','window-height','maximized'))=3"
+        if WindowsSession.prepare(db.raw,query,-1,mut stmt,0)!=0 { return false }
+        defer { let _ = WindowsSession.finish(stmt.raw) }
+        return WindowsSession.step(stmt.raw)==100 // SQLITE_ROW
+    }
+    false
+}
+
+priv fn isolated_reader(exe: str, dir: str, system: str) -> std.sys.Command {
+    let cmd = std.sys.command(exe)
+    std.sys.arg(mut cmd,"$dir/中文 阅读.md")
+    std.sys.in_dir(mut cmd,dir)
+    cmd.env = .Some(["SystemRoot=$system","WINDIR=$system","TEMP=$dir","TMP=$dir","LOCALAPPDATA=$dir","APPDATA=$dir","USERPROFILE=$dir"])
+    std.sys.timeout(mut cmd,32_000_000_000)
+    cmd
+}
+
+fn windows_open() needs { WindowsSession, DesktopDriver, std.os.Libc, std.sys.Process, std.sys.Fs,
+                          std.sys.Env, std.sys.Clock, std.sys.Stdio } fails { std.sys.IoError } {
+    if !std.os.windows() || (std.sys.Env.var("GITHUB_ACTIONS") ?? "")!="true" ||
+        (std.sys.Env.var("RUNNER_OS") ?? "")!="Windows" {
+        fail std.sys.io(.Invalid,"windows-open requires a Windows GitHub Actions runner")
+    }
+    let exe = std.sys.Fs.resolve(relocated("dist/中文 路径"))?
+    let base = (std.sys.Env.var("RUNNER_TEMP") ?? "").replace("\\","/")
+    let system = std.sys.Env.var("SystemRoot") ?? ""
+    if base.is_empty() || system.is_empty() { fail std.sys.io(.Invalid,"missing Windows runner environment") }
+    let dir = "$base/bloodslide-open-${std.sys.Process.pid()}"
+    if (try std.os.mkdir(dir,448)).is_err() { fail std.sys.io(.Exists,dir) }
+    defer { std.os.remove_all(dir) ?? () }
+    let file = "中文 阅读.md"
+    let text = "# 发行版验收\n\nwinopenmarker\n\n"
+    for i in 0..160 { text.push("第 $i 段：这是中文阅读文档。\n\n") }
+    std.sys.write_text("$dir/$file",text)?
+    let cmd = isolated_reader(exe,dir,system)
+    let start = std.sys.Clock.now()
+    let child = std.sys.spawn_io(cmd,std.sys.SpawnOptions.piped())?
+    if (try drive_reader(mut child,file,start)) is .Err(err) {
+        child.abort()
+        fail err
+    }
+    let out = child.close()?
+    if !(out.status is .Code(0)) { fail std.sys.io(.Invalid,"Windows reader exited ${out.status}: ${out.stderr}") }
+    if !finished_book("$dir/Leaf/library.sqlite3") { fail std.sys.io(.Invalid,"missing document, saved progress or window preferences") }
+    std.sys.Stdio.eprintln("Windows reader verified the private library, single Chinese document, End key and normal exit")
+}

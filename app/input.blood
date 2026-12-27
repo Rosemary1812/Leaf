@@ -1,0 +1,247 @@
+namespace leaf
+
+fn menu_message(code: u32) -> Option<Msg> {
+    match code {
+        2 => .Some(.Open(false))
+        3 => .Some(.Open(true))
+        4 => .Some(.Search)
+        8 => .Some(.Format(.Night))
+        9 => .Some(.Format(.Size(-1)))
+        10 => .Some(.Format(.Size(1)))
+        11 => .Some(.ToggleShelf)
+        12 => .Some(.ToggleOutline)
+        13 => .Some(.Next(false))
+        14 => .Some(.Next(true))
+        19 => .Some(.Switch(.Documents))
+        20 => .Some(.Switch(.Recent))
+        21 => .Some(.Switch(.Stars))
+        22 => .Some(.ToggleStar)
+        23 => .Some(.FormatSheet)
+        28 => .Some(.Format(.Reset))
+        31 => .Some(.Travel(true))
+        32 => .Some(.Travel(false))
+        35 => .Some(.Find)
+        41 => .Some(.Refresh)
+        _ => .None
+    }
+}
+
+// The host normalizes Command on macOS and Control on Windows/Linux to cmd.
+// Text fields retain their own editing, selection, IME and clipboard chords.
+fn shortcut(key: ui.KeyIn, mods: ui.Mods, editing: bool) -> Option<Msg> {
+    if key is .Escape { return .Some(.Escape) }
+    if key is .F(n) {
+        if n == 11 { return .Some(.ToggleFull) }
+        if n == 3 { return .Some(.Next(mods.shift)) }
+    }
+    if key is .PageUp { return .Some(.Page(-1)) }
+    if key is .PageDown { return .Some(.Page(1)) }
+    if key is .Enter && editing { return .Some(.Next(mods.shift)) }
+    if mods.opt && (key is .Left || key is .Right) { return .Some(.Travel(key is .Left)) }
+    if !editing {
+        if key is .Home { return .Some(.Page(-2)) }
+        if key is .End { return .Some(.Page(2)) }
+        if key is .Space { return .Some(.Page(if mods.shift { -1 } else { 1 })) }
+        if key is .Up { return .Some(.Scroll(-42.0)) }
+        if key is .Down { return .Some(.Scroll(42.0)) }
+        if mods.cmd && (key is .Left || key is .Right) { return .Some(.Neighbour(key is .Left)) }
+    }
+    if !mods.cmd { return .None }
+    let .Char(ch) = key else { return .None }
+    let k = if ch >= 65 && ch <= 90 { ch+32 } else { ch }
+    if !editing && k == 97 { return .Some(.SelectAll) }
+    if !editing && k == 99 { return .Some(.Copy) }
+    match k {
+        43 | 61 => .Some(.Format(.Size(1)))
+        45 => .Some(.Format(.Size(-1)))
+        48 => .Some(.Format(.Reset))
+        49 => .Some(.Switch(.Documents))
+        50 => .Some(.Switch(.Recent))
+        51 => .Some(.Switch(.Stars))
+        91 => .Some(.Travel(true))
+        93 => .Some(.Travel(false))
+        98 => .Some(.ToggleShelf)
+        100 => .Some(.ToggleStar)
+        102 => if mods.ctrl { .Some(.ToggleFull) } else { .Some(.Find) }
+        103 => .Some(.Next(mods.shift))
+        107 => .Some(.Search)
+        111 => .Some(.Open(mods.shift))
+        113 => .Some(.Quit)
+        114 => .Some(.Refresh)
+        116 => .Some(.FormatSheet)
+        _ => .None
+    }
+}
+
+priv fn visible_outline_height(s: App) -> f32 { std.num.max(34.0,s.height-BAR-126.0) }
+
+fn keep_heading_visible(mut s: App) {
+    let top = s.active.to_f32()*34.0
+    let height = visible_outline_height(s)
+    if top < s.outline_y { s.outline_y = top }
+    else if top+34.0 > s.outline_y { s.outline_y = top+34.0-height }
+    s.outline_y = std.num.clamp(s.outline_y,0.0,outline_limit(s))
+}
+
+fn apply_actions(mut s: App, mut win: ui.Window, mut scene: ui.Scene<Msg>)
+    needs { ui.WindowHost, ui.desktop.Host, Sqlite, Files, std.sys.Fs, std.sys.Process, std.os.Libc } {
+    if s.actions.is_empty() { return }
+    let pending = move s.actions
+    s.actions = []
+    for action in pending {
+        let start_find = action is .Next(_) && !s.within && s.query.trim().is_empty()
+        let focus: Option<ui.Id> = if action is .Search { .Some(search_id()) }
+            else if action is .Find || start_find { .Some(find_id()) }
+            else if action is .EndFind || action is .Escape || action is .Show(_) || action is .Jump(_) { .Some(ui.Id.none()) }
+            else { Option<ui.Id>.None }
+        let previous = s.active
+        if start_find {
+            begin_find(mut s, mut win)
+        } else {
+            perform(mut s, mut win, action.clone())
+        }
+        if s.active != previous || action is .Show(_) { keep_heading_visible(mut s) }
+        scene.invalidate()
+        // A field accepts its next edit only after seeing the new value.
+        // Several edits may arrive in a single native event batch.
+        if action is .Input(_,_) { let _ = scene.step_host_with(s, mut win, draw) }
+        if focus is .Some(id) {
+            ui.dispatch_with(mut scene, mut s, .Focus(id), draw, on)
+            if id.is_none() { continue }
+            // Mount the field before the next event, even when empty. The
+            // shortcut and the first characters can arrive in the same poll.
+            if scene.focused() != id || scene.needs_routes_step() {
+                let _ = scene.step_host_with(s, mut win, draw)
+            }
+            let empty = if action is .Search { s.query.is_empty() } else { s.find_text.is_empty() }
+            if !empty && scene.focused() == id {
+                scene.input_with(mut s, .Key { key: .Char('a'), mods: ui.Mods { cmd: true } }, draw, on)
+            }
+        }
+    }
+}
+
+fn send(mut s: App, mut win: ui.Window, mut scene: ui.Scene<Msg>, move msg: Msg)
+    needs { ui.WindowHost, ui.desktop.Host, Sqlite, Files, std.sys.Fs, std.sys.Process, std.os.Libc } {
+    ui.dispatch_with(mut scene, mut s, move msg, draw, on)
+    apply_actions(mut s, mut win, mut scene)
+}
+
+// Windows UI converts a WHEEL_DELTA of 120 into 24 logical points,
+// in sixteenths. Invert that conversion per message, before accumulating:
+// rounded host deltas would otherwise drift on high-resolution wheels.
+priv fn windows_notches(mut zoom: WindowsZoom, b: i32) {
+    let units = (b*5 + if b<0 { -8 } else { 8 })/16
+    if units==0 { return }
+    if (units<0) != (zoom.units<0) { zoom.units = 0 }
+    zoom.units += units
+    zoom.steps += zoom.units/120
+    zoom.units = zoom.units%120
+}
+
+// Merge whole notches for one reflow, without expiring a partial notch.
+// Deadlines use the same monotonic clock as the poll loop, never host event timestamps.
+fn zoom_wait(mut zoom: WindowsZoom, now: u64, wait_ms: u64) -> u64 {
+    if zoom.steps==0 { zoom.due_ns = 0; return wait_ms }
+    if zoom.due_ns==0 { zoom.due_ns = now+30_000_000 }
+    if now>=zoom.due_ns { return 0 }
+    std.num.min(wait_ms,(zoom.due_ns-now+999_999)/1_000_000)
+}
+
+fn apply_zoom(mut s: App, mut win: ui.Window, mut scene: ui.Scene<Msg>, now: u64)
+    needs { ui.WindowHost, Sqlite } {
+    if s.win_zoom.due_ns==0 || now<s.win_zoom.due_ns { return }
+    let steps = s.win_zoom.steps
+    s.win_zoom.due_ns = 0
+    s.win_zoom.steps = 0
+    if steps==0 { return }
+    let old = s.size
+    adjust(mut s,.Size(steps))
+    if s.size!=old {
+        reshape(mut s,mut win)
+        scene.invalidate()
+    }
+}
+
+fn wheel(mut s: App, mut win: ui.Window, mut scene: ui.Scene<Msg>, ev: ui.engine.HostEvent) -> bool
+    needs { ui.WindowHost, Sqlite } {
+    let g = metrics(s)
+    if s.mouse_x < g.left || s.mouse_y < BAR || s.sheet != .Closed { return false }
+    let dy = 0.0 - ev.b.to_f32()/16.0
+    if s.mouse_x >= s.width-g.right {
+        s.outline_y = std.num.clamp(s.outline_y+dy,0.0,outline_limit(s))
+    } else if (ev.mods & 1u32) != 0 {
+        let delta = if ev.t_ns > s.zoom_ns + 250000000 { 0.0 } else { s.zoom_delta }
+        s.zoom_ns = ev.t_ns
+        s.zoom_delta = delta - dy
+        if s.zoom_delta.abs() >= 16.0 {
+            let steps = std.num.clamp((s.zoom_delta/16.0).to_i32(),-1,1)
+            s.zoom_delta = 0.0
+            let old = s.size
+            adjust(mut s, .Size(steps))
+            if s.size != old { reshape(mut s, mut win) }
+        }
+    } else {
+        let previous = s.active
+        let before = s.page.offset()
+        let y = before+ui.engine.units(dy)
+        scroll(mut s,y)
+        if previous != s.active { keep_heading_visible(mut s) }
+        // Scrolling moves the text while the pointer may stay perfectly
+        // still. Re-evaluate only the active article gesture at that point.
+        if before != s.page.offset() && scene.drag_id() == article_id() {
+            s.article.pressed_link = false
+            let point = ui.Input.Move { x:s.mouse_x, y:s.mouse_y }
+            scene.input_with(mut s,point,draw,on)
+        }
+    }
+    scene.invalidate()
+    true
+}
+
+fn route(mut s: App, mut win: ui.Window, mut scene: ui.Scene<Msg>, ev: ui.engine.HostEvent,
+         windows: bool = std.os.windows())
+    needs { ui.WindowHost, ui.desktop.Host, Sqlite, Files, std.sys.Fs, std.sys.Process, std.os.Libc } {
+    if ev.kind == ui.engine.EV_QUIT { s.quit = true; return }
+    if ev.kind == ui.engine.EV_MOVE || ev.kind == ui.engine.EV_DOWN || ev.kind == ui.engine.EV_UP {
+        s.mouse_x = ev.a.to_f32()/16.0
+        s.mouse_y = ev.b.to_f32()/16.0
+    }
+    if ev.kind == ui.engine.EV_RESIZE {
+        // Keep the current heading on screen when changing monitor DPI or
+        // shrinking the window. Respect a manually scrolled-away outline.
+        let row = s.active.to_f32()*34.0-s.outline_y
+        let following = !s.outline || (row>=0.0 && row+34.0<=visible_outline_height(s))
+        resize_window(mut s, mut win, ev.a.to_f32()/16.0, ev.b.to_f32()/16.0)
+        if s.outline && following { keep_heading_visible(mut s) }
+        else { s.outline_y = std.num.min(s.outline_y,outline_limit(s)) }
+        scene.invalidate()
+    }
+    // Win32 Ctrl+wheel belongs to the whole reader, even before the
+    // first pointer move or when the pointer is over a side panel.
+    if windows && ev.kind == ui.engine.EV_SCROLL && ev.b!=0 && (ev.mods & 1u32)!=0 {
+        windows_notches(mut s.win_zoom,ev.b)
+        return
+    }
+    if ev.kind == ui.engine.EV_SCROLL && wheel(mut s, mut win, mut scene, ev) {
+        apply_actions(mut s, mut win, mut scene)
+        return
+    }
+    if ev.kind == ui.engine.EV_KEY {
+        let key = ui.engine.mac_key(ev.a)
+        let searching = scene.focused() == search_id()
+        if key is .Enter && searching {
+            if s.query.trim().is_empty() { return }
+            // Clicking the collection field without editing sends no Input.
+            // Use its results even when the article search bar is still open.
+            end_find(mut s,mut win)
+        }
+        let editing = searching || scene.focused() == find_id()
+        if shortcut(key,ui.engine.mac_mods(ev.mods),editing) is .Some(msg) {
+            send(mut s, mut win, mut scene, move msg)
+            return
+        }
+    }
+    if !win.route_event_with(ev, mut scene, mut s, draw, on) { s.quit = true; return }
+    apply_actions(mut s, mut win, mut scene)
+}

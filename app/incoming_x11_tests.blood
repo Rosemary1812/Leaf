@@ -1,0 +1,161 @@
+namespace leaf
+
+test "X11 tracks both maximize axes and does not replace the normal size during transitions" {
+    let atoms = XStateAtoms { state:1,fullscreen:2,horizontal:3,vertical:4,hidden:5 }
+    let bytes = Vec.filled<u8>(12,0)
+    bytes.put_u32_le(0,99)
+    bytes.put_u32_le(4,4)
+    bytes.put_u32_le(8,3)
+    let maximized = window_mode(atoms,bytes.view_of())
+    assert maximized.horizontal && maximized.vertical && !maximized.fullscreen
+    let bounds = ReaderBounds { width:800.0,height:600.0,maximized:false }
+    let history = XGeometry {}
+    let normal = XMode {}
+    // The resize can precede the WM's acknowledgement.
+    record_x11(mut bounds,mut history,normal,1920.0,1040.0,false)
+    record_x11(mut bounds,mut history,maximized,1920.0,1040.0,false)
+    assert bounds.maximized && bounds.width==800.0 && bounds.height==600.0
+    record_x11(mut bounds,mut history,XMode { fullscreen:true },1920.0,1080.0,false)
+    record_x11(mut bounds,mut history,XMode { hidden:true },1920.0,1080.0,false)
+    assert bounds.maximized && bounds.width==800.0 && bounds.height==600.0
+    // The WM can also remove the state before restoring the old frame.
+    for _ in 0..3 { record_x11(mut bounds,mut history,normal,1920.0,1080.0,false) }
+    assert !bounds.maximized && bounds.width==800.0 && bounds.height==600.0
+    record_x11(mut bounds,mut history,XMode { horizontal:true },1920.0,600.0,false)
+    assert !bounds.maximized && bounds.width==800.0
+    for _ in 0..2 { record_x11(mut bounds,mut history,normal,950.0,720.0,false) }
+    assert !bounds.maximized && bounds.width==950.0 && bounds.height==720.0
+}
+
+// XCB flush only writes to the producer's socket. A round trip on the WM
+// connection cannot order requests made by either of the other two clients.
+priv fn state_request(stage: str, c: u64, target: u32, prop: u32, action: u32, first: u32, second: u32) -> bool
+    needs { Incoming, std.sys.Clock, std.sys.Stdio } {
+    if std.os.target() is .Linux {
+        let end = std.sys.Clock.now()+1_500_000_000
+        let skipped = 0u64
+        while std.sys.Clock.now()<end {
+            let ptr = Incoming.poll(c)
+            if ptr==0 {
+                if Incoming.broken(c)!=0 { break }
+                std.sys.Clock.sleep(std.time.millis(5))
+                continue
+            }
+            let msg = xbytes(ptr,32)
+            Incoming.release(ptr)
+            let kind = msg[0]&127
+            if kind==0 {
+                std.sys.Stdio.eprintln("X11 $stage XCB error ${msg[1]}, opcode ${msg[10]}")
+                return false
+            }
+            if kind!=33 { skipped+=1; continue }
+            let win = std.bytes.load_u32_le(msg.view_of(),4)
+            let atom = std.bytes.load_u32_le(msg.view_of(),8)
+            if win!=target || atom!=prop { skipped+=1; continue }
+            let op = std.bytes.load_u32_le(msg.view_of(),12)
+            let a = std.bytes.load_u32_le(msg.view_of(),16)
+            let b = std.bytes.load_u32_le(msg.view_of(),20)
+            std.sys.Stdio.eprintln("X11 $stage XID $win format ${msg[1]} action $op atoms $a $b, expected 32 $action $first $second")
+            return msg[1]==32 && op==action && a==first && b==second
+        }
+        std.sys.Stdio.eprintln("X11 $stage missing _NET_WM_STATE $prop for XID $target, skipped $skipped, connection ${Incoming.broken(c)}")
+    }
+    false
+}
+
+// No window manager runs on the CI Xvfb. Subscribe on a separate connection
+// to receive actual EWMH client requests and acknowledge them as a WM would.
+test "X11 window state" {
+    // Parsing a disappearing property must clear the previous fullscreen flag.
+    let atoms = XStateAtoms { state:1,fullscreen:2,horizontal:3,vertical:4,hidden:5 }
+    assert window_mode(atoms,[2u8,0,0,0]).fullscreen
+    assert !window_mode(atoms,[]).fullscreen
+    provide { std.sys.Host, std.os.Libc, FontConfig, ui.WindowHost, ui.desktop.DesktopSys, ui.desktop.Host.Live,
+              Sqlite, Files, Incoming, tools.DesktopDriver } {
+        if std.os.target() is .Linux && std.sys.Env.var("BLOODSLIDE_XDND_TEST") is .Some("1") {
+            assert std.sys.Env.var("CI") is .Some("true")
+            assert (std.sys.Env.var("XAUTHORITY") ?? "").contains("xvfb-run.")
+            prefer_cjk()
+            let store = init_store(":memory:")
+            defer close_library(store)
+            let s = new_app(store)
+            let win = reader_window(s)
+            assert win.is_open()
+            defer win.close()
+            let handle = incoming_attach()
+            assert handle!=0
+            defer incoming_close(handle)
+            let target = reader_xid(handle)
+            assert target!=0
+            initial_document(mut s,mut win,"")
+            defer release_article(mut s.article,mut win)
+            let scene = ui.Scene.open<Msg>(512,s.width,s.height)
+            paint(mut s,mut win,mut scene)
+            assert exercise_window(mut s,mut win,mut scene,handle,"",false)
+            assert !s.full && s.shelf && s.outline
+
+            let index = 0i32
+            let c = Incoming.connect(0,mut index)
+            assert c!=0 && Incoming.broken(c)==0
+            defer Incoming.disconnect(c)
+            let screen = Incoming.screens(Incoming.setup(c))
+            assert index==0 && screen.data!=0
+            let root = std.bytes.load_u32_le(xbytes(screen.data,4).view_of(),0)
+            // Use an unmapped private tree. Never replace a real WM's
+            // client list, even if this test is run outside Xvfb.
+            let island = Incoming.generate(c)
+            let other = Incoming.generate(c)
+            let reader = Incoming.generate(c)
+            for child in [island,other,reader] {
+                let parent = if child==island { root } else { island }
+                let _ = Incoming.create(c,0,child,parent,0,0,1,1,0,1,0,0,0)
+            }
+            let listing = xatom(c,c"_NET_CLIENT_LIST")
+            let pid = xatom(c,c"_NET_WM_PID")
+            xset(c,other,pid,6,0)
+            xset(c,island,listing,33,other)
+            assert xwindow(c,island)==0
+            xset(c,reader,pid,6,Incoming.process().to_u32())
+            assert xwindow(c,island)==reader
+            xset(c,island,listing,33,reader)
+            assert xwindow(c,island)==reader
+            assert xwindow(c,root)==target
+
+            let mask = 0x80000u32 // SubstructureNotifyMask
+            let _ = Incoming.events(c,root,0x800,mut mask)
+            let state = xatom(c,c"_NET_WM_STATE")
+            let full = xatom(c,c"_NET_WM_STATE_FULLSCREEN")
+            let horz = xatom(c,c"_NET_WM_STATE_MAXIMIZED_HORZ")
+            let vert = xatom(c,c"_NET_WM_STATE_MAXIMIZED_VERT")
+
+            assert tools.xvfb_key(target,"F11")
+            assert exercise_window(mut s,mut win,mut scene,handle,"",false)
+            assert state_request("F11",c,target,state,2,full,0)
+            xset(c,target,state,4,full)
+            let _ = xatom(c,c"_NET_WM_STATE")
+            assert exercise_window(mut s,mut win,mut scene,handle,"",false)
+            assert s.full && !s.shelf && !s.outline
+            let bounds = ReaderBounds { width:800.0,height:600.0,maximized:false }
+            incoming_record(mut bounds,handle,1920.0,1080.0,s.full)
+            assert bounds.width==800.0 && bounds.height==600.0
+
+            assert exercise_window(mut s,mut win,mut scene,handle,"Escape",false)
+            assert !s.full && s.shelf && s.outline
+            assert state_request("Escape",c,target,state,2,full,0)
+            let empty = 0u32
+            let _ = Incoming.change(c,0,target,state,4,32,0,mut empty)
+            let _ = xatom(c,c"_NET_WM_STATE")
+            assert exercise_window(mut s,mut win,mut scene,handle,"",false)
+            assert !s.full && s.shelf && s.outline
+
+            xset(c,target,state,4,horz)
+            let _ = Incoming.change(c,2,target,state,4,32,1,mut vert)
+            let _ = xatom(c,c"_NET_WM_STATE")
+            assert exercise_window(mut s,mut win,mut scene,handle,"",false)
+            incoming_record(mut bounds,handle,1920.0,1040.0,s.full)
+            assert bounds.maximized && bounds.width==800.0 && bounds.height==600.0
+            incoming_restore(handle,bounds)
+            assert state_request("restore",c,target,state,1,horz,vert)
+        }
+    }
+}

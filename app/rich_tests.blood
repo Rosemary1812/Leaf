@@ -1,0 +1,165 @@
+namespace leaf
+
+test "case folding keeps byte offsets in original Unicode and finds hits across viewport edges" {
+    let text = "甲İI 乙İI 丙"
+    let hits = search_spans(text,"ii",5,13)
+    assert hits.len() == 2
+    for hit in hits { assert text[hit.start..hit.end] == "İI" }
+    assert search_spans(text,"",0,text.len()).is_empty()
+    assert search_spans(text,"乙",0,3).is_empty()
+}
+
+priv struct ArticleFixture {
+    article: Article
+    blocks: Vec<book.Block>
+    copied: u64 = 0
+    links: u64 = 0
+}
+
+priv fn draw_fixture(f: ArticleFixture, mut v: ui.View<Msg>) {
+    let group = v.open_col("doc",ui.Box { h:.Fill })
+    for i in 0..f.blocks.len() {
+        article_block(mut v,f.article,f.blocks[i],i,"代码",true,true,0.0,article_height(f.article,i))
+    }
+    v.end(move group)
+    v.on_drag { ev => .Some(.ArticleDrag(0,ev)) }
+}
+
+test "headless frame lays out rich paragraphs, media and source in one group per block" {
+    provide { ui.WindowHost } {
+        let blocks = book.parse("# 标题\n\n段落 **粗体** *强调* ~~去除~~ [链接](a.md)\n\n> 提示\n\n~~~blood\n// 代码\nlet n = 1\n~~~\n\n~~~mermaid\ngraph LR; A --> B{选择}\n~~~\n\n![图片](x.jpg)")
+        let article = test_article(blocks,600.0)
+        let fixture = ArticleFixture { article:move article, blocks:move blocks }
+        let sh = ui.Window.headless(.Light)
+        let scene = ui.Scene.open<Msg>(128,600.0,960.0)
+        let _ = scene.step_host_with(fixture,mut sh,draw_fixture)
+        assert scene.node_count() >= 9 && scene.node_count() < 28
+    }
+}
+
+priv fn fixture_on(mut f: ArticleFixture, move msg: Msg, move out: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    match msg {
+        .ArticleDrag(i,ev) => if article_drag(mut f.article,i,ev) { f.links += 1 }
+        .CopyCode(i) => f.copied = i
+        _ => ()
+    }
+    out
+}
+
+test "pointer routing distinguishes a copy button from a drag across article blocks" {
+    provide { ui.WindowHost } {
+        let blocks = book.parse("甲[链接](a.md)乙\n\n~~~blood\nlet one = 1\n~~~")
+        let article = test_article(blocks,400.0)
+        let header = article.rows[0].height+article.rows[1].top-18.0
+        let second = article.rows[0].height+article.rows[1].top+5.0
+        let fixture = ArticleFixture { article:move article, blocks:move blocks }
+        let sh = ui.Window.headless(.Light)
+        let scene = ui.Scene.open<Msg>(64,400.0,500.0)
+        scene.prefer(.Instant)
+        let _ = scene.step_host_with(fixture,mut sh,draw_fixture)
+        scene.input_with(mut fixture,.Down { x:376.0, y:header },draw_fixture,fixture_on)
+        scene.input_with(mut fixture,.Up { x:376.0, y:header },draw_fixture,fixture_on)
+        assert fixture.copied == 1
+        let _ = scene.step_host_with(fixture,mut sh,draw_fixture)
+        scene.input_with(mut fixture,.Down { x:20.0, y:45.0 },draw_fixture,fixture_on)
+        scene.input_with(mut fixture,.Up { x:20.0, y:45.0 },draw_fixture,fixture_on)
+        assert fixture.links == 1
+        let _ = scene.step_host_with(fixture,mut sh,draw_fixture)
+        scene.input_with(mut fixture,.Down { x:1.0, y:45.0 },draw_fixture,fixture_on)
+        scene.input_with(mut fixture,.Move { x:380.0, y:second },draw_fixture,fixture_on)
+        scene.input_with(mut fixture,.Up { x:380.0, y:second },draw_fixture,fixture_on)
+        assert article_selection(fixture.article,fixture.blocks) == "甲链接乙\nlet one = 1"
+        assert fixture.links == 1
+    }
+}
+
+priv fn draw_dense_flow(graph: Flow, mut v: ui.View<Msg>) {
+    let group = v.open_col("flow",ui.Box {})
+    v.canvas_static("wires",ui.Size { w:900.0, h:graph.height }) { mut ctx =>
+        graph_edges(mut ctx,graph,palette(false,false))
+    }
+    v.end(move group)
+}
+
+priv fn dense_flow_source() -> str {
+    let source = "graph LR"
+    for i in 0u64..12u64 { source.push("; A$i{A}; B$i{B}") }
+    for i in 0u64..40u64 {
+        let a = i%12
+        let b = (a+i/12+1)%12
+        source.push("; A$a --> B$b")
+    }
+    source
+}
+
+test "dense flowcharts keep every branch and diamond inside the canvas budget" {
+    provide { ui.WindowHost } {
+        let win = ui.Window.headless(.Light)
+        let graph = layout_flow(win,dense_flow_source(),900.0)
+        assert graph.nodes.len() == 24 && graph.edges.len() == 40
+        let scene = ui.Scene.open<Msg>(16,900.0,960.0)
+        let _ = scene.step_host_with(graph,mut win,draw_dense_flow)
+        for finding in ui.lint_layout(scene,ui.LayoutLintConfig {}) {
+            assert finding.rule != .CanvasOverflow
+        }
+    }
+}
+
+test "wide merge labels keep their order after a narrow column switches orientation" {
+    provide { ui.WindowHost } {
+        let win = ui.Window.headless(.Light)
+        let source = "graph LR; A --> B; A --> C; A --> D; B -->|守住边界| E; C -->|匹配正常| E; D -->|跳过空值| E"
+        for width in [900.0f32,350.0] {
+            let graph = layout_flow(win,source,width)
+            assert graph.edges.len()==6 && graph.horizontal==(width==900.0)
+            for i in 3..6 {
+                let r = graph.edges[i].caption
+                assert r.x>=0.0 && r.right()<=width && r.y>=0.0 && r.bottom()<=graph.height
+                assert r.w>=label_width(win,graph.edges[i].label,12.0)
+                if i==3 { continue }
+                let prev = graph.edges[i-1].caption
+                if graph.horizontal { assert prev.bottom()<r.y }
+                else { assert prev.right()<r.x }
+            }
+        }
+    }
+}
+
+test "crossing a caption with an unlabelled wire rearranges the destination nodes" {
+    provide { ui.WindowHost } {
+        let win = ui.Window.headless(.Light)
+        for direction in ["LR","TD"] {
+            for wire in ["B --> C","B -->|右| C","B ==> C","B -.-> C"] {
+                let source = "graph $direction; A; B; C; D; A -->|放行| D; $wire"
+                let g = layout_flow(win,source,600.0)
+                assert g.nodes.len()==4 && g.edges.len()==2 && g.horizontal==(direction=="LR")
+                let (a,d) = edge_ends(g,g.edges[0])
+                let (b,c) = edge_ends(g,g.edges[1])
+                if g.horizontal { assert a.y==d.y && b.y==c.y && g.edges[0].caption.bottom()<b.y }
+                else { assert a.x==d.x && b.x==c.x && g.edges[0].caption.right()<b.x }
+            }
+        }
+    }
+}
+
+test "unavoidable crossing labels fall back to selectable Mermaid source" {
+    let source = "graph LR; A; B; C; D; A -->|甲| D; B -->|乙| C; A -->|丙| C; B -->|丁| D"
+    let blocks = book.parse("~~~mermaid\n$source\n~~~")
+    let a = provide { ui.WindowHost } { test_article(blocks,700.0) }
+    assert a.rows[0].graph.nodes.is_empty() && !a.rows[0].lines.is_empty()
+    select_article(mut a,blocks)
+    assert article_selection(a,blocks)==source
+}
+
+test "unlabelled neighbors of a labelled fork and join still draw as a diagram" {
+    provide { ui.WindowHost } {
+        let win = ui.Window.headless(.Light)
+        for direction in ["LR","TD"] {
+            let simple = "graph $direction; A -->|通过| B; A --> C; B -->|结束| D; C --> D"
+            let middle = "graph $direction; A --> B; A -->|通过| C; A --> D; B --> E; C -->|结束| E; D --> E"
+            let fork = layout_flow(win,simple,600.0)
+            assert fork.nodes.len()==4 && !fork.short_turns
+            assert layout_flow(win,middle,600.0).nodes.len()==5
+        }
+    }
+}

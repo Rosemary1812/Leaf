@@ -1,0 +1,116 @@
+namespace leaf
+
+@repr(C) @derive(Copy)
+struct WorkRect { left: i32 = 0, top: i32 = 0, right: i32 = 0, bottom: i32 = 0 }
+
+@repr(C) @derive(Copy)
+struct ScreenRect { x: f64, y: f64, w: f64, h: f64 }
+
+@derive(Copy)
+struct ReaderBounds { width: f32, height: f32, maximized: bool }
+
+priv fn fit_window(mut bounds: ReaderBounds, work_w: f32, work_h: f32) {
+    if work_w <= 0.0 || work_h <= 0.0 { return }
+    // Reserve room to move the window and reach the title bar. All units
+    // here are points, including on Retina and per-monitor-aware Windows.
+    bounds.width = std.num.clamp(bounds.width,340.0,std.num.max(340.0,work_w-32.0))
+    bounds.height = std.num.clamp(bounds.height,352.0,std.num.max(352.0,work_h-64.0))
+}
+
+fn incoming_bounds(width: f32, height: f32, maximized: bool) -> ReaderBounds needs { Incoming } {
+    let bounds = ReaderBounds { width: width, height: height, maximized: maximized }
+    if std.os.target() is .Windows {
+        let area = WorkRect {}
+        let dpi = Incoming.dpi()
+        if dpi > 0 && Incoming.work_area(48,0,mut area,0) != 0 {
+            let k = 96.0/dpi.to_f32()
+            fit_window(mut bounds,(area.right-area.left).to_f32()*k,(area.bottom-area.top).to_f32()*k)
+        }
+    }
+    if std.os.target() is .MacOs {
+        let pool = Incoming.push()
+        defer Incoming.pop(pool)
+        if Incoming.screen(mac_class(c"NSScreen")) is .Some(screen) {
+            let area = Incoming.visible_frame(screen)
+            fit_window(mut bounds,area.w.to_f32(),area.h.to_f32())
+        }
+    }
+    bounds
+}
+
+fn incoming_restore(handle: u64, bounds: ReaderBounds) needs { Incoming } {
+    if !bounds.maximized { return }
+    if std.os.linux() && handle!=0 { xmaximize(handle) }
+    if std.os.target() is .Windows && handle != 0 {
+        let _ = Incoming.show(handle,3) // SW_MAXIMIZE
+    }
+    if std.os.target() is .MacOs {
+        let pool = Incoming.push()
+        defer Incoming.pop(pool)
+        if reader_mac_window() is .Some(window) && Incoming.zoomed(window) == 0 {
+            Incoming.zoom(window,0)
+        }
+    }
+}
+
+priv fn record_size(mut bounds: ReaderBounds, width: f32, height: f32, maximized: bool) {
+    if width < 340.0 || height < 352.0 { return }
+    bounds.maximized = maximized
+    if !maximized {
+        bounds.width = width
+        bounds.height = height
+    }
+}
+
+// X11 delivers ConfigureNotify and _NET_WM_STATE on separate queues.
+// Commit a new normal size only after it survives another poll. On exit
+// from maximization, ignore the previous frame until the resize arrives.
+@derive(Copy)
+priv struct XGeometry {
+    candidate: Option<(f32,f32)> = .None
+    excluded: Option<(f32,f32)> = .None
+}
+
+priv fn record_x11(mut bounds: ReaderBounds, mut geometry: XGeometry, mode: XMode,
+                   width: f32, height: f32, full: bool) {
+    let size = (width,height)
+    if full || mode.fullscreen || mode.hidden || mode.horizontal || mode.vertical {
+        geometry.candidate = .None
+        geometry.excluded = .Some(size)
+        if !full && !mode.fullscreen && !mode.hidden { bounds.maximized = mode.horizontal && mode.vertical }
+        return
+    }
+    bounds.maximized = false
+    if geometry.excluded == .Some(size) { return }
+    geometry.excluded = .None
+    if geometry.candidate == .Some(size) { record_size(mut bounds,width,height,false) }
+    geometry.candidate = .Some(size)
+}
+
+// Sample before close, while the host still has a window. A minimized or
+// fullscreen surface has no information about the preceding window state.
+fn incoming_record(mut bounds: ReaderBounds, handle: u64, width: f32, height: f32, full: bool) needs { Incoming } {
+    if std.os.linux() && handle!=0 {
+        let d = std.hot.box_take<XDrop>(handle)
+        record_x11(mut bounds,mut d.geometry,d.mode,width,height,full)
+        std.hot.box_put(handle,move d)
+        return
+    }
+    if full { return }
+    if std.os.target() is .Windows {
+        if handle != 0 && Incoming.iconic(handle) == 0 {
+            record_size(mut bounds,width,height,Incoming.maximized(handle) != 0)
+        }
+        return
+    }
+    if std.os.target() is .MacOs {
+        let pool = Incoming.push()
+        defer Incoming.pop(pool)
+        if reader_mac_window() is .Some(window) && Incoming.minimized(window) == 0 &&
+            (Incoming.style(window) & 0x4000) == 0 {
+            record_size(mut bounds,width,height,Incoming.zoomed(window) != 0)
+        }
+        return
+    }
+    record_size(mut bounds,width,height,false)
+}

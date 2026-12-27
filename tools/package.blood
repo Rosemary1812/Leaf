@@ -1,0 +1,27 @@
+Package {
+    name: "tools"
+    entry: "tools.main"
+    deps: [Dep { name: "zip" }]
+    caps: [.Clock, .Env, .Fs, .Process, .Stdio]
+    ffi: Ffi {
+        symbols: ["NSRunningApplication","NSProcessInfo","processInfo","systemUptime","NSRunLoop","NSDate","currentRunLoop","runUntilDate:",
+            "dateWithTimeIntervalSinceNow:", "runningApplicationsWithBundleIdentifier:",
+            "count","objectAtIndex:","executableURL","path","isEqualToString:","processIdentifier",
+            "terminate","forceTerminate",
+            "BeginUpdateResourceA", "UpdateResourceA", "EndUpdateResourceA",
+            "LoadLibraryExA", "FindResourceA", "SizeofResource", "LoadResource",
+            "LockResource", "FreeLibrary", "memcpy",
+            "GetWindowTextW", "GetClientRect", "IsWindowVisible", "SendMessageTimeoutW",
+            "sqlite3_open_v2", "sqlite3_prepare_v2", "sqlite3_step", "sqlite3_finalize", "sqlite3_close_v2",
+            "getpid", "FindWindowExA", "GetWindowThreadProcessId",
+            "GetCurrentThreadId", "GetDpiForWindow", "GetKeyboardState",
+            "SetKeyboardState", "SendMessageW", "objc_autoreleasePoolPush",
+            "objc_autoreleasePoolPop", "NSApplication", "NSString",
+            "NSEvent", "sharedApplication", "orderedWindows",
+            "firstObject", "windowNumber", "backingScaleFactor",
+            "stringWithUTF8String:", "keyEventWithType:location:modifierFlags:timestamp:windowNumber:context:characters:charactersIgnoringModifiers:isARepeat:keyCode:", "postEvent:atStart:"
+        ]
+        macos: Link { frameworks: ["AppKit", "Foundation"] }
+        windows: Link { libs: ["kernel32", "user32", "winsqlite3"] }
+    }
+}

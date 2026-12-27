@@ -1,10 +1,10 @@
 # 在 Mac 上使用 Bloodslide
 
-测试版适用于 **Apple Silicon（M 系列）和 macOS 15 或更高版本**。当前没有 Intel 安装包。应用内含 GTK 3、图标和输入法模块，阅读时无需安装 Homebrew 或 Blood。
+测试版适用于 **Apple Silicon（M 系列）和 macOS 15 或更高版本**。当前没有 Intel 安装包。应用使用系统框架和 SQLite，阅读时无需安装 Homebrew 或 Blood。
 
 ## 打开应用
 
-1. 在 [macOS 构建记录](https://github.com/Rosemary1812/bloodslide/actions/workflows/macos.yml?query=branch%3Afeat%2Fmacos-desktop) 里选一次绿色通过的运行。登录 GitHub 后，在 Artifacts 中下载 `Bloodslide-macos-arm64`。
+1. 在 [macOS 构建记录](https://github.com/Rosemary1812/bloodslide/actions/workflows/desktop.yml) 里选一次绿色通过的运行。登录 GitHub 后，在 Artifacts 中下载 `Bloodslide-macos-15`。
 2. 解压构建产物。如果里面还有 `Bloodslide-macos-arm64.zip`，再解压一次。把 `Bloodslide.app` 拖入「应用程序」。
 3. 双击应用阅读内置指南，或在访达中右键单个 `.md` 或 `.markdown` 文件，用「打开方式」选择 Bloodslide。阅读整个目录时用「文件 → 打开文件夹」。
 
@@ -32,33 +32,21 @@
 
 ## 从源码构建
 
-在 Apple Silicon Mac 上使用原生 arm64 终端、Xcode 命令行工具、Python 3.9+ 和位于 `/opt/homebrew` 的 Homebrew。以下命令从仓库根目录执行，下载并校验 [Blood 0.0.22](https://github.com/anomalyco/blood/releases/tag/v0.0.22)。
+准备 Xcode 命令行工具、Git 和 [Blood 0.0.22 arm64](https://github.com/anomalyco/blood/releases/tag/v0.0.22)。从仓库根目录执行。
 
 ```sh
-set -eu
-brew install gtk+3 adwaita-icon-theme librsvg pkgconf
-sdk="$(mktemp -d)"
-curl -fL --retry 3 -o "$sdk/blood.tgz" https://github.com/anomalyco/blood/releases/download/v0.0.22/blood-0.0.22-macos-arm64.tar.gz
-echo "c25990eff1787df0a1be04a66173f5f46c32d0c9c90766ec3b28a70d6f17d5c4  $sdk/blood.tgz" | shasum -a 256 -c -
-tar -xzf "$sdk/blood.tgz" -C "$sdk"
-export PATH="$sdk:$PATH" BLOOD_OFFLINE=1
-sh build.sh
-blood check
-blood lint app reader book
-blood test --engine native
-sh tests/reader_check.sh
-python3 -B -m unittest discover -s tests/macos -p 'test_bundle.py' -v
-python3 macos/bundle.py
-codesign --verify --deep --strict dist/Bloodslide.app
-open -a "$PWD/dist/Bloodslide.app" "$PWD/examples/技术手记/本地搜索.md"
+export BLOOD_TOOLCHAIN=local
+cd setup
+blood run setup.main
+cd ..
+blood check app reader book tools
+blood run tools.main -- build
+BLOODSLIDE_MEDIA_TEST=1 blood test leaf reader book tools --engine native
+blood run tools.main -- package
+blood run tools.main -- verify
+blood run tools.main -- benchmark
 ```
 
-`dist/Bloodslide` 是开发用的可执行文件，依赖本机的 GTK。打包脚本把依赖、图标和许可说明放进应用，重写动态库路径并临时签名。再次打包前，请先移走已有的 `dist/Bloodslide.app`。在较新系统上本地构建时，以应用内 `Info.plist` 的 `LSMinimumSystemVersion` 为准。
+`dist/Bloodslide` 是可执行文件，`dist/Bloodslide.app` 是临时签名的应用，`dist/Bloodslide-macos-arm64.zip` 用于分发测试。打包会检查系统库路径和实际最低系统版本，生成图标、写入许可声明并检查签名。本机编译所需的最低系统版本可能高于 15，以应用内 `Info.plist` 为准。再次打包前请先移走旧的 `dist/`。
 
-要保留应用目录结构和执行权限，可在 macOS 上压缩。
-
-```sh
-ditto -c -k --keepParent dist/Bloodslide.app dist/Bloodslide-macos-arm64.zip
-```
-
-[测试流程](../.github/workflows/macos.yml) 在 macOS 15 上构建，将同一个压缩包移到 macOS 15 和 26 的新环境中，复验签名，通过系统打开中文文档并验证自动刷新和历史记录。窗口测试使用单独编译的测试模块，截图只包含应用内容。模块和测试数据均不随应用分发。
+[桌面验证](../.github/workflows/desktop.yml) 在 macOS 15 上构建，然后把同一个 ZIP 带到 macOS 26 再验收。常规验证会解压到含中文与空格的目录，检查签名，并通过实际渲染器输出阅读、查找和深色场景。仅在隔离的 macOS CI 中运行 `mac-open`，验证系统首次打开、再次打开其他文件、外部保存与正常退出。

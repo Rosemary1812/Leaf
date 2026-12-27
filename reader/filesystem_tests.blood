@@ -1,0 +1,106 @@
+namespace reader
+
+extern service TestPipe {
+    @target(os = "linux", os = "macos") fn create(path: std.ffi.CStr, mode: u32) -> i32 = "mkfifo"
+}
+
+// The reader rejects dot-prefixed paths. Use a visible sibling of the
+// private temporary directory and create it exclusively before any writes.
+priv fn fixture_dir() -> str needs { std.os.Libc } fails { std.os.Errno } {
+    let base = if std.os.macos() { "/private/tmp" } else { "/tmp" }
+    let tmp = std.os.temp_dir(base,"reader")?
+    defer { std.os.remove_all(tmp) ?? () }
+    let parts = tmp.split("/")
+    let name = parts[parts.len()-1]
+    let root = "$base/shelf$name"
+    std.os.mkdir(root,448)?
+    root
+}
+
+priv fn fixture_file(path: str, contents: [u8]) needs { std.os.Libc } fails { std.os.Errno } {
+    let fd = std.os.open_bytes(path,std.sys.open_flags(.CreateNew),384)?
+    defer std.os.close_quiet(move fd)
+    std.os.write_all(fd,contents)?
+}
+
+test "a real directory scan stays inside its selection and depth budget" {
+    if std.os.target() is .Windows { return }
+    provide { std.sys.Host, std.os.Libc, TestPipe } {
+        let base = fixture_dir()?
+        defer { std.os.remove_all(base) ?? () }
+        let root = "$base/shelf"
+        for dir in [root.clone(),"$root/notes","$root/.drafts","$base/outside"] { std.os.mkdir(dir,448)? }
+        fixture_file("$root/a.md","# First")?
+        fixture_file("$root/notes/中文.MARKDOWN","# 第二篇")?
+        fixture_file("$base/outside/other.md","# Outside")?
+        std.os.symlink("../outside/other.md","$root/link.md")?
+        std.os.symlink("../outside","$root/alias")?
+        std.os.link("$base/outside/other.md","$root/hard.md")?
+        if std.os.target() is .Linux || std.os.target() is .MacOs {
+            provide { std.mem.Arena } {
+                let pipe = std.ffi.CStr.from_str("$root/pipe.md") ?? c""
+                assert TestPipe.create(pipe,384)==0
+            }
+        }
+        for name in [".private.md",".drafts/hidden.md","ignore.txt","bad:name.md","bad\\name.md"] {
+            fixture_file("$root/$name","# Excluded")?
+        }
+        fixture_file("$root/empty.md","")?
+        fixture_file("$root/blank.md"," \n")?
+        fixture_file("$root/broken.md",[255u8])?
+        fixture_file("$root/binary.md",[97u8,0,98])?
+        let large = Vec.filled<u8>(FILE_BYTES+1,97)
+        fixture_file("$root/large.md",large.view_of())?
+        let deep = root.clone()
+        for _ in 0..12 {
+            deep.push("/z")
+            std.os.mkdir(deep,448)?
+        }
+        std.os.mkdir("$deep/z",448)?
+        fixture_file("$deep/ok.md","# At limit")?
+        fixture_file("$deep/z/skip.md","# Too deep")?
+        let docs = collect(root)?
+        assert docs.len()==3
+        assert docs[0].path=="a.md" && docs[0].source=="# First"
+        assert docs[1].path=="notes/中文.MARKDOWN" && docs[1].source=="# 第二篇"
+        assert docs[2].path=="z/z/z/z/z/z/z/z/z/z/z/z/ok.md"
+        let replaced: Option<Vec<File>> = try collect_as(root,true)
+        assert replaced.is_none()
+        let single = collect_as("$root/notes/中文.MARKDOWN",true)?
+        assert single.len()==1 && single[0].path=="中文.MARKDOWN"
+        for bad in ["../outside/other.md","link.md","alias","alias/other.md","hard.md","pipe.md",".private.md",".drafts/hidden.md","ignore.txt","bad:name.md","large.md","broken.md","binary.md","blank.md","empty.md","missing.md"] {
+            let result: Option<Vec<File>> = try collect("$root/$bad")
+            assert result.is_none()
+        }
+    }
+}
+
+test "a real scan accepts each exact budget and rejects the next entry atomically" {
+    if std.os.target() is .Windows { return }
+    provide { std.sys.Host, std.os.Libc } {
+        let base = fixture_dir()?
+        defer { std.os.remove_all(base) ?? () }
+        let body = Vec.filled<u8>(FILE_BYTES,97)
+        for folder in ["files","bytes","entries"] {
+            let root = "$base/$folder"
+            std.os.mkdir(root,448)?
+            if folder=="files" {
+                for i in 0..256 { fixture_file("$root/$i.md","x")? }
+                assert collect(root)?.len()==256
+                fixture_file("$root/extra.md","x")?
+            } else if folder=="bytes" {
+                for i in 0..16 { fixture_file("$root/$i.md",body.view_of())? }
+                let full = collect(root)?
+                assert full.len()==16 && full[0].source.len()==1_048_576
+                fixture_file("$root/extra.md","x")?
+            } else {
+                fixture_file("$root/start.md","# Valid")?
+                for i in 0..4095 { fixture_file("$root/$i.txt","")? }
+                assert collect(root)?.len()==1
+                fixture_file("$root/extra.txt","")?
+            }
+            let result: Option<Vec<File>> = try collect(root)
+            assert result.is_none()
+        }
+    }
+}

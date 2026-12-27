@@ -1,0 +1,111 @@
+namespace leaf
+
+extern service WindowsFixture {
+    @target(os = "windows") fn set_attributes(@ptr path: [u16], flags: u32) -> i32 = "SetFileAttributesW"
+}
+
+// Only used for files created by the test. Use the host's native path spelling,
+// not the reader's own attribute checks, to establish the fixture.
+priv fn fixture_attributes(path: str, flags: u32) needs { WindowsFixture } {
+    if std.os.target() is .Windows {
+        let wide = std.utf16.utf8_to_utf16(path.replace("/","\\"))
+        wide.push(0)
+        assert WindowsFixture.set_attributes(wide.view_of(),flags)!=0
+    }
+}
+
+test "File selection accepts Unicode and spaces and excludes hidden files and directories" {
+    provide { std.sys.Host, std.os.Libc, Files, WindowsFixture } {
+        let base = visible_fixture()?
+        defer { std.os.remove_all(base) ?? () }
+        let root = "$base/中文 示例🍃"
+        let folder = "$root/手 记"
+        let file = "$root/a.md"
+        let child = "$folder/子 文.MARKDOWN"
+        std.os.mkdir(root,448)?
+        std.os.mkdir(folder,448)?
+        std.os.mkdir("$root/.drafts",448)?
+        std.sys.Fs.write(file,std.bytes.of_str("# A"))?
+        std.sys.Fs.write(child,std.bytes.of_str("# 第二篇"))?
+        std.sys.Fs.write("$root/.drafts/草稿.md",std.bytes.of_str("隐藏目录"))?
+        std.sys.Fs.write("$root/.private.md",std.bytes.of_str("隐藏文件"))?
+        std.sys.Fs.write("$root/blank.md",std.bytes.of_str(" \n"))?
+        std.sys.Fs.write("$root/binary.md",[97u8,0,98])?
+        std.sys.Fs.write("$root/broken.md",[255u8])?
+        let raw = if std.os.windows() { child.replace("/","\\") } else { child.clone() }
+        assert absolute_path(raw)==child
+        let single = imported(absolute_path(raw),true,"")
+        assert single.len()==1 && single[0].path=="子 文.MARKDOWN"
+        assert single[0].blocks[0].text=="第二篇"
+        let docs = imported(root,false,"")
+        assert docs.len()==2 && docs[0].path=="a.md" && docs[1].path=="手 记/子 文.MARKDOWN"
+        assert imported(root,true,"").is_empty()
+        assert imported("$root/.private.md",true,"").is_empty()
+        if std.os.windows() {
+            for ambiguous in ["$file.","$file ","$file:extra","$folder/../a.md"] {
+                assert absolute_path(ambiguous).is_empty()
+            }
+            fixture_attributes(file,2)
+            assert imported(file,true,"").is_empty()
+            let remaining = imported(root,false,"")
+            assert remaining.len()==1 && remaining[0].path=="手 记/子 文.MARKDOWN"
+            fixture_attributes(file,128)
+            fixture_attributes(folder,2)
+            assert imported(folder,false,"").is_empty()
+            let visible = imported(root,false,"")
+            assert visible.len()==1 && visible[0].path=="a.md"
+            fixture_attributes(folder,128)
+            assert imported(root,false,"").len()==2
+        }
+    }
+}
+
+test "File selection rechecks hard links after replacement and never follows directory junctions" {
+    provide { std.sys.Host, std.os.Libc, Files, WindowsFixture } {
+        let base = visible_fixture()?
+        defer { std.os.remove_all(base) ?? () }
+        let root = "$base/中文 测试"
+        let outside = "$base/文集外"
+        let file = "$root/手记.md"
+        let link = "$root/目录 联接"
+        let photo = "$root/图 片.jpg"
+        let header: Vec<u8> = [255u8,216,255,194,0,8,8,0,2,0,3,0]
+        std.os.mkdir(root,448)?
+        std.os.mkdir(outside,448)?
+        std.sys.Fs.write(file,std.bytes.of_str("# 原文"))?
+        std.sys.Fs.write("$root/a.md",std.bytes.of_str("# 保留"))?
+        std.sys.Fs.write(photo,header)?
+        std.sys.Fs.write("$outside/其他.md",std.bytes.of_str("# 不应导入"))?
+        std.sys.Fs.write("$outside/照片.jpg",header)?
+        assert imported(file,true,"").len()==1
+        assert asset_bytes(root,"a.md","图 片.jpg")==header
+        if std.os.windows() {
+            fixture_attributes(photo,2)
+            assert asset_bytes(root,"a.md","图 片.jpg").is_empty()
+            fixture_attributes(photo,128)
+        }
+        std.os.rename(file,"$base/original.md")?
+        std.os.rename(photo,"$base/original.jpg")?
+        std.os.link("$base/original.md",file)?
+        std.os.link("$base/original.jpg",photo)?
+        assert imported(file,true,"手记.md").is_empty()
+        assert asset_bytes(root,"a.md","图 片.jpg").is_empty()
+        // A Windows file symlink may require Developer Mode or elevation.
+        // A real NTFS junction exercises reparse handling without either.
+        if std.os.windows() {
+            std.r#test.make_dir_link(link,outside)?
+        } else {
+            std.os.symlink(outside,link)?
+        }
+        assert imported(outside,false,"").len()==1
+        assert asset_bytes(outside,"其他.md","照片.jpg")==header
+        assert std.sys.Fs.read_text("$link/其他.md")?=="# 不应导入"
+        assert imported(link,false,"").is_empty()
+        assert imported("$link/其他.md",true,"").is_empty()
+        assert asset_bytes(root,"a.md","目录 联接/照片.jpg").is_empty()
+        let docs = imported(root,false,"")
+        assert docs.len()==1 && docs[0].path=="a.md"
+        if std.os.windows() { std.os.rmdir(link)? } else { std.os.unlink(link)? }
+        assert std.sys.Fs.read_text("$outside/其他.md")?=="# 不应导入"
+    }
+}
