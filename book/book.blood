@@ -25,6 +25,7 @@ pub const COMMENT: u32 = 2048
 // another script. The renderer scales the second level independently.
 pub const INNER_SUPER: u32 = 4096
 pub const INNER_SUB: u32 = 8192
+pub const RADICAL: u32 = 16384
 
 /// Only Markdown events can apply a style. Raw tags are always plain text.
 pub struct Block {

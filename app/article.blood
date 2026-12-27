@@ -34,7 +34,14 @@ priv struct TextLine {
     y: f32
 }
 
+@derive(Copy)
+priv struct MathBar {
+    end: u64
+    top: f32
+}
+
 priv struct ArticleRow {
+    bars: Vec<MathBar> = []
     height: f32 = 0.0
     top: f32 = 0.0
     bottom: f32 = 0.0
@@ -72,6 +79,39 @@ priv fn script_offset(pt: f32, flags: u32) -> f32 {
     if flags & book.INNER_SUPER != 0 { outer-0.22*pt }
     else if flags & book.INNER_SUB != 0 { outer+0.20*pt }
     else { outer }
+}
+
+// Keep the bar continuous across script, colour and search-highlight
+// boundaries. The tallest glyph sets its height for the entire operand.
+priv fn layout_bars(mut row: ArticleRow, b: book.Block) {
+    for run in b.spans {
+        if run.flags & book.OVERLINE == 0 { continue }
+        let top = script_offset(row.pt,run.flags)-0.60*script_pt(row.pt,run.flags)-1.0
+        let n = row.bars.len()
+        if n>0 && row.bars[n-1].end==run.start {
+            row.bars[n-1].top = std.f32.min(row.bars[n-1].top,top)
+            row.bars[n-1].end = run.end
+        } else {
+            row.bars.push(MathBar { end:run.end, top })
+        }
+        row.step = std.f32.max(row.step,2.0*(1.0-top))
+    }
+}
+
+// A radical is immediately followed by the text covered by its bar.
+priv fn bar_top(row: ArticleRow, at: u64) -> f32 {
+    let lo: u64 = 0
+    let hi = row.bars.len()
+    while lo<hi {
+        let m = (lo+hi)/2
+        if row.bars[m].end<=at { lo = m+1 } else { hi = m }
+    }
+    if lo<row.bars.len() { row.bars[lo].top } else { -0.53*row.pt }
+}
+
+priv fn radical_size(row: ArticleRow, at: u64, flags: u32) -> f32 {
+    let bottom = script_offset(row.pt,flags)+0.47*script_pt(row.pt,flags)
+    bottom-bar_top(row,at)
 }
 
 priv fn run_face(row: ArticleRow, flags: u32) -> u8 {
@@ -248,7 +288,7 @@ priv fn layout_text(mut row: ArticleRow, win: ui.Window, mut cache: Measurements
         }
         while span < b.spans.len() && b.spans[span].end <= at { span += 1 }
         let flags = if span < b.spans.len() && b.spans[span].start <= at { b.spans[span].flags } else { 0u32 }
-        let pt = script_pt(row.pt,flags)
+        let pt = if flags & book.RADICAL != 0 { radical_size(row,at,flags) } else { script_pt(row.pt,flags) }
         let face = run_face(row,flags)
         let w = if cp == 9 {
             4.0 * cluster_width(win,mut cache,b" ",pt,face)
@@ -350,6 +390,7 @@ priv fn layout_block(win: ui.Window, mut cache: Measurements, b: book.Block,
         after = 14.0
         centered = true
     }
+    layout_bars(mut row,b)
     if columns > 0 {
         let slot = width/columns.to_f32()
         let inset = std.f32.min(12.0,(slot-row.pt)*0.5)

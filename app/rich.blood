@@ -97,8 +97,13 @@ priv fn paint_run(mut v: ui.View<Msg>, row: ArticleRow, b: book.Block, style: Ar
     let h = row.step
     let y = line.y
     let pt = script_pt(row.pt,flags)
+    let offset = script_offset(row.pt,flags)
+    if flags & book.RADICAL != 0 {
+        pt = radical_size(row,glyph.start.to_u64(),flags)
+        offset = bar_top(row,glyph.start.to_u64())+0.53*pt
+    }
     let ink = text_ink(b,style,p,flags,linked)
-    let band = std.f32.min(h,1.29*row.pt)
+    let band = if flags & (book.RADICAL | book.OVERLINE) != 0 { h } else { std.f32.min(h,1.29*row.pt) }
     if marked != 0 {
         let color = if marked == 2 { p.hit } else { p.selected }
         paint_box(mut v,x,y+(h-band)*0.5,w,band,1.5,color)
@@ -108,13 +113,14 @@ priv fn paint_run(mut v: ui.View<Msg>, row: ArticleRow, b: book.Block, style: Ar
     }
     if b.text.byte(glyph.start.to_u64()) == 9 { return }
     let center = y+h*0.5
-    let offset = script_offset(row.pt,flags)
     let face = run_face(row,flags)
     let words = b.text[glyph.start.to_u64()..end]
     let rect = ui.Rect.new(x,y+offset,w+pt,h)
     paint_words(mut v,words,rect,ui.Font.sized(pt,face),ink)
     if flags & book.STRIKE != 0 { paint_box(mut v,x,center+offset,w,1.0,0.0,ink) }
-    if flags & book.OVERLINE != 0 { paint_box(mut v,x,center-0.53*row.pt,w,1.0,0.0,ink) }
+    if flags & book.OVERLINE != 0 {
+        paint_box(mut v,x,center+bar_top(row,glyph.start.to_u64()),w,1.0,0.0,ink)
+    }
     if linked && flags & book.LINK != 0 { paint_box(mut v,x,center+offset+0.51*pt,w,1.0,0.0,ink) }
 }
 

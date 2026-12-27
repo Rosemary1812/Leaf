@@ -118,3 +118,23 @@ test "fraction search and copy use the rendered slash and the same byte offsets"
     let _ = article_drag(mut a,0,test_drag(.End,right,row.top+1.0))
     assert a.anchor.byte==start && a.focus.byte==end && article_selection(a,blocks)==term
 }
+
+test "root rules stay with their operand and preserve the visible search range" {
+    let docs = documents([reader.File { path:"root.md", source:r"$$\sqrt{x^{y^2}}+\frac{\sqrt[3]{u}}{\sqrt[3]{v}}$$" }])
+    let blocks = docs[0].blocks
+    let term = "√xy2"
+    assert blocks[0].text == (if std.os.linux() { "√xy2+3√u/3√v" } else { "√xy2+3√u⁄3√v" })
+    assert docs[0].index.contains(term) && find_blocks(docs[0],term)==[0u64]
+    let a = provide { ui.WindowHost } { test_article(blocks,500.0) }
+    let row = a.rows[0]
+    let text = blocks[0].text
+    let hits = search_spans(text,term,0,text.len())
+    assert hits.len()==1 && hits[0].start==0 && hits[0].end==term.len()
+    assert row.bars.len()==3 && row.bars[0].end==term.len()
+    assert row.bars[0].top < row.bars[1].top && row.bars[1].top < row.bars[2].top
+    assert row.bars[0].top > -0.5*row.step
+    let y = row.top+1.0
+    let _ = article_drag(mut a,0,test_drag(.Start,row.glyphs[0].x,y))
+    let _ = article_drag(mut a,0,test_drag(.End,row.glyphs[4].x,y))
+    assert article_selection(a,blocks)==term
+}

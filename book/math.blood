@@ -74,6 +74,12 @@ priv fn command(mut p: Formula, data: [u8], depth: u64, mut b: Block, flags: u32
         atom(mut p,data,depth+1,mut b,bottom)
         return
     }
+    // One span can express a single rule. Flattening nested rules would
+    // make the scope of a radical or overline ambiguous.
+    if flags & OVERLINE != 0 && (cmd=="sqrt" || cmd=="bar" || cmd=="overline") {
+        p.failed = true
+        return
+    }
     if cmd == "sqrt" {
         spaces(mut p,data)
         if p.at < data.len && data[p.at] == '[' {
@@ -85,7 +91,7 @@ priv fn command(mut p: Formula, data: [u8], depth: u64, mut b: Block, flags: u32
             literal(mut b,data[start..p.at],degree)
             p.at += 1
         }
-        append(mut b,"√",flags)
+        append(mut b,"√",flags | RADICAL)
         atom(mut p,data,depth+1,mut b,flags | OVERLINE)
         return
     }

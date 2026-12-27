@@ -1,0 +1,61 @@
+namespace leaf
+
+test "radical and overline rules clear the second exponent" {
+    provide { std.sys.Host, std.os.Libc, FontConfig, ui.WindowHost, Sqlite, Files } {
+        if (std.sys.Env.var("BLOODSLIDE_MEDIA_TEST") ?? "") != "1" { return }
+        prefer_cjk()
+        let root = visible_fixture()?
+        defer { std.os.remove_all(root) ?? () }
+        let store = init_store(":memory:")
+        defer close_library(store)
+        let s = new_app(store)
+        s.offscreen = true
+        s.width = 640.0
+        s.height = 540.0
+        adapt_panels(mut s)
+        let win = ui.Window.open(s.width,s.height,"Bloodslide",.Light,.Headless { scale:.Scale1x })
+        assert win.is_open()
+        defer win.close()
+        defer release_article(mut s.article,mut win)
+        let scene = ui.Scene.open<Msg>(512,s.width,s.height)
+        scene.prefer(.Instant)
+        let source = ""
+        for formula in [r"$$\sqrt{x^{y^2}}+\sqrt{x^2}+\sqrt{x}$$",
+                        r"$$\overline{x^{y^2}}+\overline{x^2}+\overline{x}$$",
+                        r"$$\sqrt{\frac{x^2}{y_2}}+\frac{x^2}{y_2}$$",
+                        r"$$\sqrt[3]{x^2+y^2}+\sqrt[3]{x^{y^2}}$$",
+                        r"$$\frac{\sqrt[3]{x}}{\sqrt[3]{y}}$$"] {
+            source.push(formula)
+            source.push("\n\n")
+        }
+        for size in [26u64,17,14] {
+            s.size = size
+            s.docs = documents([reader.File { path:"math.md", source:source.clone() }])
+            display(mut s,mut win,0,false,false)
+            let frame = media_frame(s,mut win,mut scene,"$root/root.png")?
+            if (std.sys.Env.var("BLOODSLIDE_MEDIA_CAPTURE") ?? "")=="1" {
+                assert win.screenshot("dist/math-root-$size.png")
+            }
+            // The first three displayed letters under the rule are x, y
+            // and its nested exponent. Look for a continuous bar above 2.
+            let row = s.article.rows[0]
+            let g = metrics(s)
+            let left = (g.page-g.column)*0.5
+            let start = (left+row.glyphs[1].x+1.0).to_u64()
+            let end = (left+row.glyphs[4].x-1.0).to_u64()
+            let center = BAR+row.lines[0].y+0.5*row.step
+            let first = (center-row.pt).to_u64()
+            let stop = (center-0.72*row.pt).to_u64()
+            let width = end-start
+            let longest: u64 = 0
+            for y in first..stop {
+                let dark: u64 = 0
+                for x in start..end {
+                    if frame.pixels[4*(y*frame.w.to_u64()+x)]<200 { dark+=1 }
+                }
+                longest = std.num.max(longest,dark)
+            }
+            assert width>10 && longest*10>=width*9
+        }
+    }
+}

@@ -67,3 +67,13 @@ test "unreadably deep scripts keep just that expression as source" {
         assert display.kind == "math" && display.text == raw && display.spans.is_empty()
     }
 }
+
+test "nested bars preserve just the unsupported expression" {
+    for raw in [r"\sqrt{\sqrt{x}+1}",r"\sqrt{\bar{y}}",r"\overline{\sqrt[3]{t}}",r"\bar{\bar{x}}"] {
+        let b = parse("\x24\x24$raw\x24\x24")[0]
+        assert b.kind=="math" && b.text==raw && b.spans.is_empty()
+    }
+    let b = parse(r"前 $\sqrt{x^2}$ 中 $\sqrt{\sqrt{x}}$ 后 $n_k$")[0]
+    assert b.text==r"前 √x2 中 $\sqrt{\sqrt{x}}$ 后 nk"
+    assert has_span(b,"2",SUPER | OVERLINE) && has_span(b,"k",SUB)
+}
