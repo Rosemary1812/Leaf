@@ -9,6 +9,8 @@ extern service Incoming {
     @target(os = "windows")
     fn dpi() -> u32 = "GetDpiForSystem"
     @target(os = "windows")
+    fn window_rect(hwnd: u64, mut rect: WorkRect) -> i32 = "GetWindowRect"
+    @target(os = "windows")
     fn iconic(hwnd: u64) -> i32 = "IsIconic"
     @target(os = "windows")
     fn maximized(hwnd: u64) -> i32 = "IsZoomed"

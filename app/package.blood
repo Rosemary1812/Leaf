@@ -17,7 +17,7 @@ Package {
             "DefSubclassProc", "DragAcceptFiles", "DragFinish", "DragQueryFileW",
             "FcConfigGetCurrent", "FcConfigParseAndLoadFromMemory",
             "FindWindowExA", "GetCurrentThreadId", "GetDpiForSystem", "GetFileAttributesW",
-            "GetWindowLongPtrW", "GetWindowThreadProcessId", "IsIconic", "IsZoomed",
+            "GetWindowLongPtrW", "GetWindowRect", "GetWindowThreadProcessId", "IsIconic", "IsZoomed",
             "RemovePropA", "SetFileAttributesW", "SetPropA", "SetWindowSubclass", "ShowWindow",
             "SystemParametersInfoW", "URLWithString:", "addItemWithTitle:action:keyEquivalent:", "addObject:",
             "alloc", "application:openFiles:", "array", "arrayWithObject:",

@@ -1,0 +1,40 @@
+namespace leaf
+
+test "Windows centering includes borders and a secondary display origin at fractional DPI" {
+    let work = ui.Rect.new(-1280.0,-100.0,1280.0,720.0)
+    for scale in [1.0f32,1.25,1.5,2.0] {
+        let frame = WorkRect { left:10, top:20, right:10+(640.0*scale).to_i32(), bottom:20+(400.0*scale).to_i32() }
+        let (x,y) = centered_origin(work,frame,scale)
+        assert x== -960.0 && y==60.0
+    }
+}
+
+test "Native Windows first launch centered" {
+    provide { std.sys.Host, ui.WindowHost, Incoming, Sqlite } {
+        if !(std.os.target() is .Windows) || (std.sys.Env.var("BLOODSLIDE_WINDOW_TEST") ?? "")!="1" { return }
+        let store = init_store(":memory:")
+        defer close_library(store)
+        let s = new_app(store)
+        let bounds = incoming_bounds(s.width,s.height,false)
+        s.width = bounds.width
+        s.height = bounds.height
+        let win = reader_window(s)
+        assert win.is_open()
+        defer win.close()
+        let handle = incoming_attach()
+        defer incoming_close(handle)
+        assert handle!=0
+        position_reader(mut win,handle,bounds,true)
+        if std.os.target() is .Windows {
+            let outer = WorkRect {}
+            assert Incoming.window_rect(handle,mut outer)!=0
+            let .Some(display) = win.window_display() else { assert false; return }
+            let work = display.visible_rect()
+            let expected_x = (work.x+work.w*0.5)*display.scale
+            let expected_y = (work.y+work.h*0.5)*display.scale
+            let actual_x = (outer.left+outer.right).to_f32()*0.5
+            let actual_y = (outer.top+outer.bottom).to_f32()*0.5
+            assert (expected_x-actual_x).abs()<=1.0 && (expected_y-actual_y).abs()<=1.0
+        }
+    }
+}

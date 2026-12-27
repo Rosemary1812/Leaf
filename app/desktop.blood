@@ -74,6 +74,20 @@ fn reader_window(s: App) -> ui.Window needs { Incoming, ui.WindowHost } {
                    .Standard { min_w_pt: 340.0, min_h_pt: 352.0 })
 }
 
+fn position_reader(mut win: ui.Window, handle: u64, bounds: ReaderBounds, first: bool)
+    needs { Incoming, ui.WindowHost } {
+    if std.os.target() is .Windows && first && !bounds.maximized && handle!=0 {
+        let outer = WorkRect {}
+        if Incoming.window_rect(handle,mut outer)!=0 && Incoming.iconic(handle)==0 && Incoming.maximized(handle)==0 {
+            if win.window_display() is .Some(display) && display.scale>0.0 {
+                let (x,y) = centered_origin(display.visible_rect(),outer,display.scale)
+                let _ = win.set_panel_origin(x,y)
+            }
+        }
+    }
+    incoming_restore(handle,bounds)
+}
+
 fn desktop(path: str) -> u8
     needs { Incoming, ui.WindowHost, ui.desktop.Host, Sqlite, Files, std.sys.Fs, std.sys.Process, std.os.Libc,
             std.sys.Clock, std.sys.Env, std.sys.Stdio } {
@@ -90,7 +104,7 @@ fn desktop(path: str) -> u8
     defer win.close()
     let drops = incoming_attach()
     defer incoming_close(drops)
-    incoming_restore(drops,bounds)
+    position_reader(mut win,drops,bounds,setting(store,"window-width",0)==0)
     let opened = incoming_take(drops)
     initial_document(mut s, mut win, if opened.is_empty() { path } else { opened })
     defer release_article(mut s.article, mut win)

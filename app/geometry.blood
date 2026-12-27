@@ -38,3 +38,11 @@ test "compact window panels take turns with the article" {
     assert wide.column == 700.0 && wide.body == 760.0
     assert wide.page + wide.left + wide.right == wide.width
 }
+
+// UI display metrics and panel origins use logical points, whereas
+// GetWindowRect includes the title bar and borders in physical pixels.
+fn centered_origin(work: ui.Rect, outer: WorkRect, scale: f32) -> (f32,f32) {
+    let width = (outer.right-outer.left).to_f32()/scale
+    let height = (outer.bottom-outer.top).to_f32()/scale
+    (work.x+std.num.max(0.0,work.w-width)*0.5,work.y+std.num.max(0.0,work.h-height)*0.5)
+}
