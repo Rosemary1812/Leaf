@@ -26,10 +26,10 @@ fn matches_in_article(mut s: App, hit: u64) {
     s.hit = valid_hit(hit, s.found.len())
 }
 
-fn reveal_match(mut s: App) {
+fn reveal_match(mut s: App, win: ui.Window) needs { ui.WindowHost } {
     if s.hit < s.found.len() {
         let i = s.found[s.hit]
-        reveal(mut s, i)
+        reveal(mut s,win,i)
     }
 }
 
@@ -48,7 +48,7 @@ fn begin_find(mut s: App, mut win: ui.Window) needs { ui.WindowHost } {
         let preferred = s.find_hit
         matches_in_article(mut s, preferred)
         reshape(mut s, mut win)
-        reveal_match(mut s)
+        reveal_match(mut s,win)
     }
 }
 
@@ -64,7 +64,7 @@ fn edit_query(mut s: App, mut win: ui.Window, local: bool, move value: str) need
         update_shelf(mut s)
     }
     matches_in_article(mut s, 0)
-    reveal_match(mut s)
+    reveal_match(mut s,win)
 }
 
 fn next_match(mut s: App, mut win: ui.Window, back: bool)
@@ -83,7 +83,7 @@ fn next_match(mut s: App, mut win: ui.Window, back: bool)
     } else {
         s.hit = if back { (s.hit + count - 1) % count } else { (s.hit + 1) % count }
     }
-    reveal_match(mut s)
+    reveal_match(mut s,win)
 }
 
 // Search and navigation can reveal the shelf without changing its saved preference.

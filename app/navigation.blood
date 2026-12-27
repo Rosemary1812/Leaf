@@ -31,7 +31,7 @@ fn travel(mut s: App, mut win: ui.Window, back: bool)
     if shelf_key(s) == dest.root && s.docs[s.doc].path == dest.path {
         if back { push_place(mut s.ahead, move previous) }
         else { push_place(mut s.trail, move previous) }
-        restore_progress(mut s, dest.pct)
+        restore_progress(mut s,win,dest.pct)
     }
 }
 
@@ -44,5 +44,5 @@ fn follow(mut s: App, mut win: ui.Window, row: u64)
     let dest = anchor(s.docs[i], link)
     if i != s.doc { show_doc(mut s, mut win, i) }
     else if dest < s.page.len() { remember_jump(mut s) }
-    reveal(mut s, dest)
+    reveal(mut s,win,dest)
 }

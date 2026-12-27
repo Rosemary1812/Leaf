@@ -46,14 +46,14 @@ test "Reader jump holds the destination after long text expands" {
         let row = s.headings[1]
         assert row>=94 && s.docs[0].blocks[row].text=="Destination heading"
         show_anchor(s,mut win,mut scene,"start")
-        reveal(mut s,row)
-        let before = s.tops[row]
+        reveal(mut s,win,row)
+        let before = s.page.rows.top(row)
         let pos = ui.engine.units(20.0)
         assert before-s.page.offset()==pos
         s.size = 21
         reshape(mut s,mut win)
-        assert s.tops[row]>before+ui.engine.units(300.0)
-        assert s.tops[row]-s.page.offset()==pos && s.active==1
+        assert s.page.rows.top(row)>before+ui.engine.units(300.0)
+        assert s.page.rows.top(row)-s.page.offset()==pos && s.active==1
         show_anchor(s,mut win,mut scene,"end")
         let box = scene.rect_of(page_id().index(row)) ?? ui.Rect.zero()
         assert (box.y-BAR-20.0).abs()<=1.0 && box.h>0.0

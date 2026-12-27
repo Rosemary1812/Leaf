@@ -1,0 +1,51 @@
+namespace leaf
+
+test "Unread estimates preserve the paragraph on Back and reopen" {
+    provide { std.sys.Host, std.os.Libc, ui.WindowHost, ui.desktop.Host.Memory, Sqlite, Files } {
+        let root = visible_fixture()?
+        defer { std.os.remove_all(root) ?? () }
+        let path = "$root/长文.md"
+        // These monospace lines wrap differently from the initial width estimate.
+        let code = std.text.repeat("let variable_name = 1 + 2 + 3 + 4 + 5 + 6 + 7 + 8 + 9 + 10\n",4)
+        let source = std.text.repeat("~~~\n${code}~~~\n\n",64)
+        for i in 0..192 { source.push("正文第 $i 段。\n\n") }
+        std.sys.Fs.write(path,std.bytes.of_str(source))?
+        let db = checked_database_path("$root/leaf")
+        let store = init_store(db)
+        assert library_persistent(store)
+        set_pref(store,"window-width",992)
+        let w = workflow(store,path)
+        defer { release_article(mut w.app.article,mut w.win); w.win.close() }
+        assert w.app.page.len()==256
+        for _ in 0..128 {
+            if w.app.page.shown().anchor>=64 { break }
+            perform(mut w.app,mut w.win,.Page(1))
+        }
+        let row = w.app.page.shown().anchor
+        assert row>=64 && row<96
+        // Move to the middle of a paragraph, clear of rounding boundaries.
+        let middle = (w.app.page.rows.top(row)+w.app.page.rows.top(row+1))/2
+        let delta = ui.engine.points(middle-w.app.page.offset())
+        perform(mut w.app,mut w.win,.Scroll(delta))
+        let within = w.app.page.offset()-w.app.page.rows.top(row)
+        let span = extent(w.app)
+        bookmark(w.app)
+        perform(mut w.app,mut w.win,.Jump(224))
+        assert !w.app.article.rows[224].lines.is_empty() && w.app.article.rows[160].lines.is_empty()
+        perform(mut w.app,mut w.win,.Travel(true))
+        let returned = w.app.page.shown().anchor
+        let back = w.app.page.offset()-w.app.page.rows.top(row)-within
+        close_library(store)
+
+        let reopened = init_store(db)
+        defer close_library(reopened)
+        let next = workflow(reopened,path)
+        defer { release_article(mut next.app.article,mut next.win); next.win.close() }
+        // Half of one stored ten-thousandth, plus two subpixel conversions.
+        let tolerance = std.num.max(span,extent(next.app))/20000+2
+        let restored = next.app.page.offset()-next.app.page.rows.top(row)-within
+        assert returned==row && next.app.page.shown().anchor==row
+        assert back>= -tolerance && back<=tolerance && restored>= -tolerance && restored<=tolerance
+        assert next.app.article.rows[160].lines.is_empty()
+    }
+}

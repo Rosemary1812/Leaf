@@ -42,7 +42,7 @@ priv fn chooser_navigation(mut s: App, mut win: ui.Window, mut scene: ui.Scene<M
     let row = s.article.rows[1]
     let glyph = row.glyphs[0]
     let x = g.left+(g.page-g.column)*0.5+glyph.x+glyph.w*0.5
-    let y = BAR+ui.engine.points(s.tops[1])+row.lines[0].y+row.step*0.5
+    let y = BAR+ui.engine.points(s.page.rows.top(1))+row.lines[0].y+row.step*0.5
     chooser_click(mut s,mut win,mut scene,x,y)
     assert s.docs[s.doc].path == "notes/Birch.md"
     // First document row below the search box, tabs and collection title.

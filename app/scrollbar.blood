@@ -1,38 +1,42 @@
 namespace leaf
 
-// Layout and hit testing share the exact scroll offset. Rounding progress to
-// ten-thousandths is only appropriate for the label and the saved position.
-fn reader_thumb(height: f32, span: i64, offset: i64) -> (f32, f32) {
+// Keep the thumb's travel stable during a drag, even as the reader
+// measures more paragraphs. Only saved progress rounds to ten-thousandths.
+fn reader_thumb(s: App, height: f32) -> (f32, f32) {
+    let span = extent(s)
     if span<=0 || height<=24.0 { return (0.0,height) }
-    let size = std.num.max(24.0,height*height/(height+ui.engine.points(span)))
-    let y = ((height-size).to_f64()*offset.to_f64()/span.to_f64()).to_f32()
+    // When the estimate fits within the initial viewport and overscan,
+    // every row has already been measured. A tall window can still scroll.
+    let total = if s.estimates.is_empty() || s.estimates[s.page.len()]<=s.page.view+s.page.over {
+        span+s.page.view
+    } else { s.estimates[s.page.len()] }
+    let size = std.num.max(24.0,height*height/ui.engine.points(total))
+    let y = ((height-size).to_f64()*reading_fraction(s,s.page.offset())).to_f32()
     (y,size)
 }
 
-fn drag_scrollbar(mut s: App, ev: ui.DragEvent) {
-    let span = extent(s)
-    let (top,size) = reader_thumb(ev.rect.h,span,s.page.offset())
+fn drag_scrollbar(mut s: App, win: ui.Window, ev: ui.DragEvent) needs { ui.WindowHost } {
+    let (top,size) = reader_thumb(s,ev.rect.h)
     let travel = ev.rect.h-size
     if ev.kind is .Cancel || travel<=0.0 {
         s.thumb_origin = .None
         return
     }
-    let scale = span.to_f64()/travel.to_f64()
     if ev.kind is .Start {
         let y = ev.y-ev.rect.y
         if y<top || y>top+size {
             // A track press centres the thumb on the pointer.
             let at = std.num.clamp(y-size*0.5,0.0,travel)
-            scroll(mut s,if at==travel { span } else { (at.to_f64()*scale).to_i64() })
+            position_page(mut s,win,.Fraction(at.to_f64()/travel.to_f64()))
         }
-        s.thumb_origin = .Some(s.page.offset())
+        s.thumb_origin = .Some(reading_fraction(s,s.page.offset()))
         return
     }
     // dy is relative to the original pointer down, including releases
     // outside the track. Keep a stationary click from clearing a jump pin.
     if s.thumb_origin is .Some(origin) {
-        let target = std.num.clamp(origin+(ev.dy.to_f64()*scale).to_i64(),0,span)
-        if target!=s.page.offset() { scroll(mut s,target) }
+        let target = std.num.clamp(origin+ev.dy.to_f64()/travel.to_f64(),0.0,1.0)
+        if target!=reading_fraction(s,s.page.offset()) { position_page(mut s,win,.Fraction(target)) }
     }
     if ev.kind is .End { s.thumb_origin = .None }
 }

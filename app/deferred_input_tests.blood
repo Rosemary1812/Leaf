@@ -1,0 +1,128 @@
+namespace leaf
+
+priv fn article_event(mut w: Workflow, ev: ui.engine.HostEvent)
+    needs { ui.WindowHost, ui.desktop.Host, Sqlite, Files, std.sys.Fs, std.sys.Process, std.os.Libc } {
+    route(mut w.app,mut w.win,mut w.scene,ev)
+    frame(w.app,mut w.win,mut w.scene)
+}
+
+test "Drag selection and find skip unvisited paragraphs in a long article" {
+    provide { std.sys.Host, std.os.Libc, ui.WindowHost, ui.desktop.Host.Memory, Sqlite, Files } {
+        let root = visible_fixture()?
+        defer { std.os.remove_all(root) ?? () }
+        let source = ""
+        for i in 0..640 { source.push(if i==512 { "针叶树\n\n" } else { "第 $i 行\n\n" }) }
+        let path = "$root/长文.md"
+        std.sys.Fs.write(path,std.bytes.of_str(source))?
+        let store = init_store(":memory:")
+        defer close_library(store)
+        let w = workflow(store,path)
+        defer { release_article(mut w.app.article,mut w.win); w.win.close() }
+        assert w.app.page.len()==640
+        let box = w.scene.rect_of(page_id().index(2)) ?? ui.Rect.zero()
+        let right = box.x+200.0
+        let y = box.y+w.app.article.rows[2].top+5.0
+        article_event(mut w,article_pointer(ui.engine.EV_DOWN,box.x+1.0,y))
+        article_event(mut w,article_pointer(ui.engine.EV_MOVE,right,y))
+        let delta = ui.engine.points(w.app.page.rows.top(256)-w.app.page.rows.top(2))
+        article_event(mut w,article_pointer(ui.engine.EV_SCROLL,0.0,-delta))
+        assert w.app.article.anchor.block==2 && w.app.article.focus.block==256
+        article_event(mut w,article_pointer(ui.engine.EV_UP,right,y))
+        let expected = "第 2 行"
+        for i in 3..257 { expected.push("\n第 $i 行") }
+        assert article_selection(w.app.article,w.app.docs[0].blocks)==expected
+        assert w.app.article.rows[128].lines.is_empty() && w.app.article.rows[512].lines.is_empty()
+
+        article_event(mut w,key_event(102,1))
+        for ch in "针叶树".chars() {
+            article_event(mut w,ui.engine.HostEvent { kind:ui.engine.EV_TEXT, a:0, b:ch.to_i32(), mods:0, t_ns:6_000_000 })
+        }
+        assert w.app.found.len()==1 && w.app.found[w.app.hit]==512
+        let hit = w.scene.rect_of(page_id().index(512)) ?? ui.Rect.zero()
+        assert hit.h>0.0 && (hit.y-BAR-FIND_BAR-20.0).abs()<=1.0
+        assert !w.app.article.rows[512].lines.is_empty()
+        assert w.app.article.rows[384].lines.is_empty()
+    }
+}
+
+test "Dragging a thumb across deferred paragraphs keeps its grip" {
+    provide { std.sys.Host, std.os.Libc, ui.WindowHost, ui.desktop.Host.Memory, Sqlite, Files } {
+        let root = visible_fixture()?
+        defer { std.os.remove_all(root) ?? () }
+        let path = "$root/长文.md"
+        let paragraph = std.text.repeat("W",512)
+        std.sys.Fs.write(path,std.bytes.of_str(std.text.repeat("$paragraph\n\n",256)))?
+        let store = init_store(":memory:")
+        defer close_library(store)
+        let w = workflow(store,path)
+        defer { release_article(mut w.app.article,mut w.win); w.win.close() }
+        let id = panes_id().child("center").child("body").child("rail")
+        let rail = w.scene.rect_of(id) ?? ui.Rect.zero()
+        let x = rail.x+rail.w*0.5
+        let from = rail.y+5.0
+        let (_,size) = reader_thumb(w.app,rail.h)
+        let mid = from+(rail.h-size)*0.5
+        article_event(mut w,article_pointer(ui.engine.EV_MOVE,x,from))
+        article_event(mut w,article_pointer(ui.engine.EV_DOWN,x,from))
+        article_event(mut w,article_pointer(ui.engine.EV_MOVE,x,mid))
+        let held = w.app.page.offset()
+        assert held>0 && held<extent(w.app)
+        article_event(mut w,article_pointer(ui.engine.EV_UP,x,mid))
+        assert w.app.page.offset()==held
+        assert w.app.pct>=4997 && w.app.pct<=5003
+
+        // New measurements above the starting row change its absolute offset.
+        let anchor = w.app.page.shown().anchor
+        let within = w.app.page.offset()-w.app.page.rows.top(anchor)
+        article_event(mut w,article_pointer(ui.engine.EV_DOWN,x,mid))
+        article_event(mut w,article_pointer(ui.engine.EV_MOVE,x,mid-128.0))
+        assert w.app.page.shown().anchor<anchor
+        article_event(mut w,article_pointer(ui.engine.EV_UP,x,mid))
+        assert w.app.page.shown().anchor==anchor
+        assert w.app.page.offset()-w.app.page.rows.top(anchor)==within
+
+        let track = rail.y+rail.h*0.75
+        article_event(mut w,article_pointer(ui.engine.EV_MOVE,x,track))
+        article_event(mut w,article_pointer(ui.engine.EV_DOWN,x,track))
+        let sought = w.app.page.offset()
+        let (y,h) = reader_thumb(w.app,rail.h)
+        assert (rail.y+y+h*0.5-track).abs()<=0.1
+        article_event(mut w,article_pointer(ui.engine.EV_UP,x,track))
+        assert w.app.page.offset()==sought
+
+        let bottom = rail.y+rail.h+8.0
+        article_event(mut w,article_pointer(ui.engine.EV_DOWN,x,track))
+        article_event(mut w,article_pointer(ui.engine.EV_MOVE,x,bottom))
+        article_event(mut w,article_pointer(ui.engine.EV_UP,x,bottom))
+        assert w.app.page.offset()==extent(w.app) && w.app.pct==10000
+    }
+}
+
+test "A tall viewport keeps a scrollbar when text outgrows its estimate" {
+    provide { std.sys.Host, std.os.Libc, ui.WindowHost, ui.desktop.Host.Memory, Sqlite, Files } {
+        let root = visible_fixture()?
+        defer { std.os.remove_all(root) ?? () }
+        let path = "$root/tall.md"
+        let paragraph = std.text.repeat("W",54)
+        std.sys.Fs.write(path,std.bytes.of_str(std.text.repeat("$paragraph\n\n",33)))?
+        let store = init_store(":memory:")
+        defer close_library(store)
+        set_pref(store,"window-width",992)
+        set_pref(store,"window-height",1800)
+        let w = workflow(store,path)
+        defer { release_article(mut w.app.article,mut w.win); w.win.close() }
+        let rail = w.scene.rect_of(panes_id().child("center").child("body").child("rail")) ?? ui.Rect.zero()
+        let span = extent(w.app)
+        let h = metrics(w.app).body
+        let (_,thumb) = reader_thumb(w.app,h)
+        assert span>0 && rail.h>thumb && thumb>0.0
+        let x = rail.x+rail.w*0.5
+        let top = rail.y+10.0
+        let to = rail.y+rail.h-1.0
+        article_event(mut w,article_pointer(ui.engine.EV_MOVE,x,top))
+        article_event(mut w,article_pointer(ui.engine.EV_DOWN,x,top))
+        article_event(mut w,article_pointer(ui.engine.EV_MOVE,x,to))
+        article_event(mut w,article_pointer(ui.engine.EV_UP,x,to))
+        assert w.app.page.offset()==span && w.app.pct==10000
+    }
+}

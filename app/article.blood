@@ -41,6 +41,7 @@ priv struct MathBar {
 }
 
 priv struct ArticleRow {
+    pending: bool = false
     bars: Vec<MathBar> = []
     height: f32 = 0.0
     top: f32 = 0.0
@@ -61,6 +62,8 @@ priv struct ArticleRow {
 struct Article {
     style: ArticleStyle = ArticleStyle {}
     rows: Vec<ArticleRow> = []
+    measurements: Measurements = Measurements {}
+    media_end: u64 = 0
     photos: Vec<Photo> = []
     anchor: Position = Position {}
     focus: Position = Position {}
@@ -302,8 +305,30 @@ priv fn layout_text(mut row: ArticleRow, win: ui.Window, mut cache: Measurements
     wrap_lines(mut row,win,mut cache,b.text,first,end,left,y,width,center)
 }
 
+// Count half-width cells, respecting hard breaks. No font lookups, glyphs
+// or line buffers are needed for paragraphs outside the reading window.
+priv fn estimated_lines(text: str, width: f32, pt: f32) -> u64 {
+    let capacity = std.num.max(1u64,(2.0*std.f32.max(width,1.0)/pt).to_u64())
+    let cells = 0u64
+    let lines = 1u64
+    for c in text.chars() {
+        if c == 10 {
+            lines += 1
+            cells = 0
+        } else {
+            cells += if c == 9 { 4u64 } else if c >= 0x2e80 { 2u64 } else { 1u64 }
+            if cells > capacity {
+                lines += 1
+                cells = std.num.min(cells-capacity,capacity)
+            }
+        }
+    }
+    lines
+}
+
 priv fn layout_block(win: ui.Window, mut cache: Measurements, b: book.Block,
-                     style: ArticleStyle, i: u64, media: bool, photos: Vec<Photo>, keyword_face: u8) -> ArticleRow needs { ui.WindowHost } {
+                     style: ArticleStyle, i: u64, media: bool, photos: Vec<Photo>, keyword_face: u8,
+                     estimate: bool) -> ArticleRow needs { ui.WindowHost } {
     let size = style.size.to_f32()
     let width = style.width
     let above: f32 = if i == 0 { 34.0 } else { 0.0 }
@@ -360,7 +385,7 @@ priv fn layout_block(win: ui.Window, mut cache: Measurements, b: book.Block,
         if b.kind == "th" { row.face = ui.FACE_SEMIBOLD }
         if b.cells.len() <= 8 && b.cells.len().to_f32()*(row.pt+12.0) <= width { columns = b.cells.len() }
     } else if b.kind == "code" {
-        if media && b.lang == "mermaid" {
+        if !estimate && media && b.lang == "mermaid" {
             row.graph = layout_flow(win,b.text,width)
             if !row.graph.nodes.is_empty() {
                 row.top = above+12.0
@@ -390,6 +415,12 @@ priv fn layout_block(win: ui.Window, mut cache: Measurements, b: book.Block,
         after = 14.0
         centered = true
     }
+    if estimate {
+        row.pending = true
+        let lines = estimated_lines(b.text,width-left-right,row.pt)
+        row.height = row.top+lines.to_f32()*row.step+after
+        return row
+    }
     layout_bars(mut row,b)
     if columns > 0 {
         let slot = width/columns.to_f32()
@@ -409,20 +440,31 @@ priv fn layout_block(win: ui.Window, mut cache: Measurements, b: book.Block,
     row
 }
 
+priv fn make_row(mut a: Article, win: ui.Window, blocks: Vec<book.Block>, i: u64, estimate: bool)
+    -> ArticleRow needs { ui.WindowHost } {
+    let row = layout_block(win,mut a.measurements,blocks[i],a.style,i,i<a.media_end,a.photos,a.keyword_face,estimate)
+    if i+1 == blocks.len() { row.height += 74.0 }
+    row
+}
+
 fn reflow_article(mut a: Article, mut win: ui.Window, blocks: Vec<book.Block>, style: ArticleStyle) needs { ui.WindowHost } {
     a.style = style
     a.rows.clear()
-    let cache = Measurements {}
+    a.measurements = Measurements {}
     if !a.fonts_ready && (blocks.any { b => b.kind == "code" }) {
         let family = if std.os.macos() { "Menlo" } else if std.os.windows() { "Consolas" } else { "DejaVu Sans Mono" }
         if win.font(ui.FACE_USER,family,ui.FACE_BOLD) { a.keyword_face = ui.FACE_USER }
         a.fonts_ready = true
     }
+    // The media budget belongs to document order, independent of which
+    // chapter is visited first. Small articles keep the direct layout path.
+    let estimate = blocks.len()>32 || style.chars>32768
+    a.media_end = blocks.len()
     let figures: u64 = 0
     for i in 0..blocks.len() {
         if !blocks[i].image.is_empty() || blocks[i].lang == "mermaid" { figures += 1 }
-        let row = layout_block(win,mut cache,blocks[i],style,i,figures <= 12,a.photos,a.keyword_face)
-        if i+1 == blocks.len() { row.height += 74.0 }
+        if figures>12 && i<a.media_end { a.media_end = i }
+        let row = make_row(mut a,win,blocks,i,estimate)
         a.rows.push(move row)
     }
 }
@@ -431,6 +473,7 @@ fn release_article(mut a: Article, mut win: ui.Window) needs { ui.WindowHost } {
     for photo in a.photos { win.release_image(photo.id) }
     a.photos.clear()
     a.rows.clear()
+    a.measurements = Measurements {}
     clear_selection(mut a)
 }
 
