@@ -228,7 +228,7 @@ test "Offscreen reader media" {
         let source = dense_flow_source()
         std.sys.Fs.write("$shelf/sub/C.md",std.bytes.of_str("~~~mermaid\n$source\n~~~"))?
         refresh_media(mut s,mut win,mut monitor)
-        scroll(mut s,extent(s))
+        scroll(mut s,win,extent(s))
         let graph = s.article.rows[0].graph
         assert graph.nodes.len() == 24 && graph.edges.len() == 40
         let r = graph.nodes[23].box

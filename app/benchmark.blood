@@ -59,14 +59,14 @@ fn benchmark_reader() -> bool
     for i in 0..120 {
         let t = std.sys.Clock.now()
         let y = s.page.offset()+ui.engine.units(64.0)
-        scroll(mut s,y)
+        scroll(mut s,win,y)
         if !measured_frame(s,mut win,mut scene,mut pixels) { return false }
         times.push((std.sys.Clock.now()-t)/1000)
         for j in 0..256 { checksum += pixels[(j*12013+i*271)%bytes].to_u64() }
     }
     times.sort()
     let at = s.headings[88]
-    reveal(mut s,at)
+    reveal(mut s,win,at)
     if s.tops[at]-s.page.offset() != ui.engine.units(20.0) { return false }
     resize_window(mut s,mut win,852.0,621.0)
     if s.tops[at]-s.page.offset() != ui.engine.units(20.0) { return false }

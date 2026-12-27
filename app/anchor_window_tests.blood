@@ -46,7 +46,7 @@ test "Reader jump holds the destination after long text expands" {
         let row = s.headings[1]
         assert row>=94 && s.docs[0].blocks[row].text=="Destination heading"
         show_anchor(s,mut win,mut scene,"start")
-        reveal(mut s,row)
+        reveal(mut s,win,row)
         let before = s.tops[row]
         let pos = ui.engine.units(20.0)
         assert before-s.page.offset()==pos

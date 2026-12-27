@@ -1,0 +1,46 @@
+namespace leaf
+
+priv fn article_event(mut w: Workflow, ev: ui.engine.HostEvent)
+    needs { ui.WindowHost, ui.desktop.Host, Sqlite, Files, std.sys.Fs, std.sys.Process, std.os.Libc } {
+    route(mut w.app,mut w.win,mut w.scene,ev)
+    frame(w.app,mut w.win,mut w.scene)
+}
+
+test "Drag selection and find skip unvisited paragraphs in a long article" {
+    provide { std.sys.Host, std.os.Libc, ui.WindowHost, ui.desktop.Host.Memory, Sqlite, Files } {
+        let root = visible_fixture()?
+        defer { std.os.remove_all(root) ?? () }
+        let source = ""
+        for i in 0..640 { source.push(if i==512 { "针叶树\n\n" } else { "第 $i 行\n\n" }) }
+        let path = "$root/长文.md"
+        std.sys.Fs.write(path,std.bytes.of_str(source))?
+        let store = init_store(":memory:")
+        defer close_library(store)
+        let w = workflow(store,path)
+        defer { release_article(mut w.app.article,mut w.win); w.win.close() }
+        assert w.app.page.len()==640
+        let box = w.scene.rect_of(page_id().index(2)) ?? ui.Rect.zero()
+        let right = box.x+200.0
+        let y = box.y+w.app.article.rows[2].top+5.0
+        article_event(mut w,article_pointer(ui.engine.EV_DOWN,box.x+1.0,y))
+        article_event(mut w,article_pointer(ui.engine.EV_MOVE,right,y))
+        let delta = ui.engine.points(w.app.tops[256]-w.app.tops[2])
+        article_event(mut w,article_pointer(ui.engine.EV_SCROLL,0.0,-delta))
+        assert w.app.article.anchor.block==2 && w.app.article.focus.block==256
+        article_event(mut w,article_pointer(ui.engine.EV_UP,right,y))
+        let expected = "第 2 行"
+        for i in 3..257 { expected.push("\n第 $i 行") }
+        assert article_selection(w.app.article,w.app.docs[0].blocks)==expected
+        assert w.app.article.rows[128].lines.is_empty() && w.app.article.rows[512].lines.is_empty()
+
+        article_event(mut w,key_event(102,1))
+        for ch in "针叶树".chars() {
+            article_event(mut w,ui.engine.HostEvent { kind:ui.engine.EV_TEXT, a:0, b:ch.to_i32(), mods:0, t_ns:6_000_000 })
+        }
+        assert w.app.found.len()==1 && w.app.found[w.app.hit]==512
+        let hit = w.scene.rect_of(page_id().index(512)) ?? ui.Rect.zero()
+        assert hit.h>0.0 && (hit.y-BAR-FIND_BAR-20.0).abs()<=1.0
+        assert !w.app.article.rows[512].lines.is_empty()
+        assert w.app.article.rows[384].lines.is_empty()
+    }
+}

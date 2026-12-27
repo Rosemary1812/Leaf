@@ -72,7 +72,7 @@ fn perform(mut s: App, mut win: ui.Window, move msg: Msg)
         .Jump(i) => {
             remember_jump(mut s)
             if metrics(s).page == 0.0 { read_page(mut s); reshape(mut s, mut win) }
-            reveal(mut s, i)
+            reveal(mut s,win,i)
         }
         .Neighbour(back) => {
             let i = s.doc
@@ -122,13 +122,13 @@ fn perform(mut s: App, mut win: ui.Window, move msg: Msg)
             let step = ui.engine.units(metrics(s).body * 0.86)
             let y = if which == -2 { 0i64 } else if which == 2 { extent(s) }
                 else { s.page.offset() + which.to_i64() * step }
-            scroll(mut s, y)
+            scroll(mut s,win,y)
         }
         .Scroll(delta) => {
             let y = s.page.offset() + ui.engine.units(delta)
-            scroll(mut s, y)
+            scroll(mut s,win,y)
         }
-        .Scrollbar(ev) => drag_scrollbar(mut s,ev)
+        .Scrollbar(ev) => drag_scrollbar(mut s,win,ev)
         .ArticleDrag(i, ev) => {
             if article_drag(mut s.article, i, ev) {
                 let target = s.article.focus.block

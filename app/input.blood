@@ -185,7 +185,7 @@ fn wheel(mut s: App, mut win: ui.Window, mut scene: ui.Scene<Msg>, ev: ui.engine
         let previous = s.active
         let before = s.page.offset()
         let y = before+ui.engine.units(dy)
-        scroll(mut s,y)
+        scroll(mut s,win,y)
         if previous != s.active { keep_heading_visible(mut s) }
         // Scrolling moves the text while the pointer may stay perfectly
         // still. Re-evaluate only the active article gesture at that point.

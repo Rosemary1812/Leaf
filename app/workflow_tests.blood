@@ -554,7 +554,7 @@ test "Minimum thumb and hidden column preserve exact long article jumps" {
         let x = ((rail.x+rail.w*0.5)*16.0).to_i32()
         // Press one point below the top of a minimum-sized thumb.
         for block in [0u64,279,750,1199] {
-            reveal(mut w.app,block)
+            reveal(mut w.app,w.win,block)
             frame(w.app,mut w.win,mut w.scene)
             let offset = w.app.page.offset()
             let y = ((rail.y+(rail.h-24.0)*offset.to_f32()/span.to_f32()+1.0)*16.0).to_i32()
@@ -563,7 +563,7 @@ test "Minimum thumb and hidden column preserve exact long article jumps" {
             w.event(ui.engine.EV_UP,x,y)
             assert w.app.page.offset()==offset && w.app.pinned==.Some(block)
         }
-        reveal(mut w.app,397)
+        reveal(mut w.app,w.win,397)
         w.key(98)
         for width in [510i32,350,602,436,550,480] {
             w.event(ui.engine.EV_RESIZE,width*16,650*16)

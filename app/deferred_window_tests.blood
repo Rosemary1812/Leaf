@@ -1,0 +1,69 @@
+namespace leaf
+
+// Every block in long_sample() has text. The first frame after a jump or
+// reflow must contain the whole visible passage, even after height corrections.
+priv fn check_article_frame(s: App, mut win: ui.Window, mut scene: ui.Scene<Msg>, mut pixels: Vec<u8>)
+    needs { ui.WindowHost } {
+    assert measured_frame(s,mut win,mut scene,mut pixels)
+    let at = s.page.shown()
+    assert at.first < at.end
+    for i in at.first..at.end {
+        let row = s.article.rows[i]
+        assert !row.lines.is_empty() && !row.glyphs.is_empty()
+        assert row.lines[row.lines.len()-1].end==s.docs[s.doc].blocks[i].text.len()
+        let box = scene.rect_of(page_id().index(i)) ?? ui.Rect.zero()
+        assert box.h>0.0 && (box.y-BAR-ui.engine.points(s.tops[i]-s.page.offset())).abs()<=1.0
+    }
+}
+
+test "Long articles lay out nearby text on demand and keep jump and end positions" {
+    provide { std.sys.Host, std.os.Libc, FontConfig, ui.WindowHost, ui.desktop.Host.Memory, Sqlite, Files } {
+        if (std.sys.Env.var("BLOODSLIDE_MEDIA_TEST") ?? "")!="1" { return }
+        prefer_cjk()
+        let store = init_store(":memory:")
+        defer close_library(store)
+        let s = new_app(store)
+        s.width = 992.0
+        s.height = 621.0
+        s.offscreen = true
+        s.docs = documents([reader.File { path:"长文.md", source:long_sample() }])
+        let win = ui.Window.open(s.width,s.height,"Bloodslide",.Light,.Headless { scale:.Scale1x })
+        assert win.is_open()
+        defer win.close()
+        let scene = ui.Scene.open<Msg>(1024,s.width,s.height)
+        scene.prefer(.Instant)
+        let pixels = Vec.filled<u8>(s.width.to_u64()*s.height.to_u64()*4,0)
+        display(mut s,mut win,0,false,false)
+        defer release_article(mut s.article,mut win)
+        let middle = s.headings.len()/2
+        let target = s.headings[middle]
+        let last = s.page.len()-1
+        assert s.article.rows[target+1].lines.is_empty() && s.article.rows[last].lines.is_empty()
+        check_article_frame(s,mut win,mut scene,mut pixels)
+        assert s.article.rows[target+1].glyphs.is_empty() && s.article.rows[last].lines.is_empty()
+
+        // A large scroll lands on an estimated paragraph. Measuring the
+        // preceding paragraphs must not displace the new top row.
+        let first = s.headings[middle/2]+1
+        assert s.article.rows[first].lines.is_empty()
+        let delta = ui.engine.points(s.tops[first]-s.page.offset())
+        perform(mut s,mut win,.Scroll(delta))
+        check_article_frame(s,mut win,mut scene,mut pixels)
+        assert s.page.shown().anchor==first && s.article.rows[target+1].lines.is_empty()
+
+        perform(mut s,mut win,.Jump(target))
+        for zoom in [false,true] {
+            if zoom { perform(mut s,mut win,.Format(.Size(4))) }
+            check_article_frame(s,mut win,mut scene,mut pixels)
+            assert s.active==middle && s.tops[target]-s.page.offset()==ui.engine.units(20.0)
+            assert !s.article.rows[target+1].lines.is_empty() && s.article.rows[last].lines.is_empty()
+        }
+
+        perform(mut s,mut win,.Page(2))
+        for reset in [false,true] {
+            if reset { perform(mut s,mut win,.Format(.Reset)) }
+            check_article_frame(s,mut win,mut scene,mut pixels)
+            assert s.pct==10000 && s.page.offset()==extent(s) && s.page.shown().end==last+1
+        }
+    }
+}

@@ -2,7 +2,9 @@ namespace leaf
 
 fn extent(s: App) -> i64 {
     if s.tops.is_empty() { return 0 }
-    std.num.max(0, s.tops[s.tops.len()-1] - ui.engine.units(metrics(s).body))
+    // A resize updates window metrics before reflow. Use the height of
+    // the currently arranged list when checking its previous end.
+    std.num.max(0, s.tops[s.tops.len()-1] - s.page.view)
 }
 
 fn progress(mut s: App) {
@@ -22,18 +24,72 @@ fn progress(mut s: App) {
     s.active = if lo == 0 { 0u64 } else { lo-1 }
 }
 
-fn scroll(mut s: App, y: i64) {
+// Measuring a row can expose another one at either edge. Each pass
+// consumes pending rows and updates the prefix sums once per batch.
+priv fn measure_view(mut s: App, win: ui.Window) -> bool needs { ui.WindowHost } {
+    let at = s.page.shown()
+    let first = if at.first>0 { at.first-1 } else { 0u64 }
+    let end = std.num.min(s.page.len(),at.end+1)
+    let changed = false
+    for i in first..end {
+        if !s.article.rows[i].pending { continue }
+        let row = make_row(mut s.article,win,s.docs[s.doc].blocks,i,false)
+        if s.page.resize(i,row.height) { changed = true }
+        s.article.rows[i] = move row
+    }
+    if changed {
+        for i in first..s.page.len() {
+            s.tops[i+1] = s.tops[i]+ui.engine.height_units(s.article.rows[i].height)
+        }
+    }
+    changed
+}
+
+// Keep the first visible paragraph and its fractional offset while
+// heights settle. An explicit destination or the end takes precedence.
+@derive(Copy)
+priv enum ReadingPoint {
+    Paragraph(u64,i64,i64)
+    Jump(u64)
+    Progress(u64)
+}
+
+priv fn reading_point(s: App) -> ReadingPoint {
+    let first = s.page.shown().anchor
+    let y = s.page.offset()
+    if first>=s.page.len() || extent(s)==0 { return .Progress(s.pct) }
+    if y==extent(s) { return .Progress(10000) }
+    .Paragraph(first,y-s.tops[first],s.tops[first+1]-s.tops[first])
+}
+
+priv fn position_page(mut s: App, win: ui.Window, point: ReadingPoint) needs { ui.WindowHost } {
     s.pinned = .None
-    let _ = s.page.scroll_to(y)
+    loop {
+        let y = match point {
+            .Jump(i) => s.tops[i]-ui.engine.units(20.0)
+            .Progress(pct) => progress_offset(pct,extent(s))
+            .Paragraph(i,within,height) => {
+                let h = s.tops[i+1]-s.tops[i]
+                s.tops[i]+((within.to_f64()/height.to_f64())*h.to_f64()).to_i64()
+            }
+        }
+        let _ = s.page.scroll_to(y)
+        if !measure_view(mut s,win) { break }
+    }
     progress(mut s)
+}
+
+fn scroll(mut s: App, win: ui.Window, y: i64) needs { ui.WindowHost } {
+    let _ = s.page.scroll_to(y)
+    let point = reading_point(s)
+    position_page(mut s,win,point)
 }
 
 // Sizes and prefix sums use the same 1/64 logical point unit as VList.
 // Explicit outline/search jumps outrank a previous position during reflow.
-fn reveal(mut s: App, i: u64) {
+fn reveal(mut s: App, win: ui.Window, i: u64) needs { ui.WindowHost } {
     if i >= s.page.len() { return }
-    let y = s.tops[i] - ui.engine.units(20.0)
-    scroll(mut s, y)
+    position_page(mut s,win,.Jump(i))
     s.pinned = .Some(i)
     for j in 0..s.headings.len() {
         if s.headings[j] == i { s.active = j; break }
@@ -60,30 +116,20 @@ fn arrange(mut s: App) {
     s.page = ui.VList.from(n, 0, heights, heads, metrics(s).body, 16.0)
 }
 
-fn restore_progress(mut s: App, pct: u64) {
+fn restore_progress(mut s: App, win: ui.Window, pct: u64) needs { ui.WindowHost } {
     s.pct = pct
-    let offset = progress_offset(pct, extent(s))
-    scroll(mut s, offset)
+    position_page(mut s,win,.Progress(pct))
 }
 
 fn reshape(mut s: App, mut win: ui.Window) needs { ui.WindowHost } {
     if !s.loaded { return }
     let style = article_style(s)
     let pin = s.pinned
-    let first = s.page.shown().anchor
-    let offset = s.page.offset()
-    let within = if first < s.page.len() { offset-s.tops[first] } else { 0i64 }
-    let old_height = if first < s.page.len() { s.tops[first+1]-s.tops[first] } else { 1i64 }
-    let previous = s.pct
+    let point = reading_point(s)
     reflow_article(mut s.article, mut win, s.docs[s.doc].blocks, style)
     arrange(mut s)
-    if pin is .Some(i) { reveal(mut s, i) }
-    else if offset == 0 || previous == 10000 || first >= s.page.len() { restore_progress(mut s, previous) }
-    else {
-        let h = s.tops[first+1]-s.tops[first]
-        let y = s.tops[first] + ((within.to_f64()/old_height.to_f64())*h.to_f64()).to_i64()
-        scroll(mut s, y)
-    }
+    if pin is .Some(i) { reveal(mut s,win,i) }
+    else { position_page(mut s,win,point) }
 }
 
 fn resize_window(mut s: App, mut win: ui.Window, width: f32, height: f32) needs { ui.WindowHost } {
@@ -124,10 +170,10 @@ priv fn display(mut s: App, mut win: ui.Window, index: u64, same: bool, cleared:
     // A refresh updates highlights without undoing a later manual page turn.
     if !same && !s.found.is_empty() {
         let at = s.found[s.hit]
-        reveal(mut s, at)
+        reveal(mut s,win,at)
     } else {
         let pct = s.pct
-        restore_progress(mut s, pct)
+        restore_progress(mut s,win,pct)
     }
     if !s.offscreen {
         let file = basename(s.docs[index].path)

@@ -145,7 +145,7 @@ priv fn drag_article_between(start: u64, target: u64)
     scene.prefer(.Instant)
     display(mut s,mut win,0,false,false)
     let offset = s.tops[start]-s.tops[2]
-    scroll(mut s,offset)
+    scroll(mut s,win,offset)
     frame(s,mut win,mut scene)
     let g = metrics(s)
     let x = g.left+(g.page-g.column)*0.5
