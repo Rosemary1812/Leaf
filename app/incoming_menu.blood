@@ -92,10 +92,8 @@ fn incoming_command() -> u32 needs { Incoming } {
     0
 }
 
-fn incoming_fullscreen() -> Option<bool> needs { Incoming } {
+priv fn reader_mac_window() -> Option<DropObject> needs { Incoming } {
     if std.os.target() is .MacOs {
-        let pool = Incoming.push()
-        defer Incoming.pop(pool)
         let windows = Incoming.windows(Incoming.app(mac_class(c"NSApplication")))
         let view = mac_class(c"UiMetalView")
         if view.word != 0 {
@@ -106,10 +104,27 @@ fn incoming_fullscreen() -> Option<bool> needs { Incoming } {
                 let children = Incoming.views(content)
                 for j in 0..Incoming.count(children) {
                     if Incoming.instance(Incoming.at(children,j),view) != 0 {
-                        return .Some((Incoming.style(window) & 0x4000) != 0)
+                        return .Some(window)
                     }
                 }
             }
+        }
+    }
+    .None
+}
+
+fn incoming_fullscreen(handle: u64) -> Option<bool> needs { Incoming } {
+    // Win32 consumes F11 in WndProc and drops WS_OVERLAPPEDWINDOW.
+    // A maximized window retains WS_CAPTION, unlike a fullscreen one.
+    if std.os.target() is .Windows && handle != 0 {
+        let style = Incoming.window_style(handle,-16)
+        if style != 0 { return .Some((style & 0xc00000) == 0) }
+    }
+    if std.os.target() is .MacOs {
+        let pool = Incoming.push()
+        defer Incoming.pop(pool)
+        if reader_mac_window() is .Some(window) {
+            return .Some((Incoming.style(window) & 0x4000) != 0)
         }
     }
     .None

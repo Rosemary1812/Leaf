@@ -4,6 +4,24 @@ namespace leaf
 struct DropObject { priv word: u64 = 0 }
 
 extern service Incoming {
+    @target(os = "windows")
+    fn work_area(action: u32, param: u32, mut rect: WorkRect, flags: u32) -> i32 = "SystemParametersInfoW"
+    @target(os = "windows")
+    fn dpi() -> u32 = "GetDpiForSystem"
+    @target(os = "windows")
+    fn iconic(hwnd: u64) -> i32 = "IsIconic"
+    @target(os = "windows")
+    fn maximized(hwnd: u64) -> i32 = "IsZoomed"
+    @target(os = "windows")
+    fn show(hwnd: u64, mode: i32) -> i32 = "ShowWindow"
+    @target(os = "windows")
+    fn window_style(hwnd: u64, index: i32) -> u64 = "GetWindowLongPtrW"
+    @objc("mainScreen") fn screen(cls: DropObject) -> Option<DropObject>
+    @objc("visibleFrame") fn visible_frame(screen: DropObject) -> ScreenRect
+    @objc("isZoomed") fn zoomed(window: DropObject) -> u8
+    @objc("zoom:") fn zoom(window: DropObject, sender: u64)
+    @objc("isMiniaturized") fn minimized(window: DropObject) -> u8
+
     @target(os = "linux")
     fn process() -> i32 = "getpid"
     @target(os = "linux")
@@ -95,7 +113,7 @@ extern service Incoming {
     @target(os = "macos")
     fn pop(pool: u64) = "objc_autoreleasePoolPop"
     @c_symbol("bloodslide_open_files")
-    fn open_cb() -> std.ffi.CFn<fn(DropObject,u64,DropObject,DropObject) -> ()>
+    fn open_cb() -> std.ffi.CFn<fn(DropObject,u64,u64,DropObject) -> ()>
     @c_symbol("bloodslide_drag_enter")
     fn enter_cb() -> std.ffi.CFn<fn(DropObject,u64,DropObject) -> u64>
     @c_symbol("bloodslide_drag_receive")

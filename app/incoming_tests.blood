@@ -16,7 +16,7 @@ test "Finder delivers one local selection and never replays a stale selection" {
             defer Incoming.pop(pool)
             let path = Incoming.string(mac_class(c"NSString"),c"/private/tmp/中文 File.md")
             let files = Incoming.array(mac_class(c"NSArray"),path)
-            open_files_cb(DropObject {},0,DropObject {},files)
+            open_files_cb(DropObject {},0,0,files)
             assert !save_mac_path(path)
             assert incoming_take(0) == "/private/tmp/中文 File.md"
             assert incoming_take(0) == ""
@@ -119,6 +119,46 @@ test "XDND proxy delivery" {
             let _ = xatom(c,c"XdndProxy")
             assert incoming_take(handle) == "/tmp/中 +a.md"
             assert incoming_take(handle).is_empty()
+        }
+    }
+}
+
+test "Restore fits smaller displays and keeps the last normal size across maximization" {
+    let bounds = ReaderBounds { width: 16384.0, height: 16384.0, maximized: true }
+    fit_window(mut bounds,1280.0,720.0)
+    assert bounds.width == 1248.0 && bounds.height == 656.0 && bounds.maximized
+    record_size(mut bounds,1280.0,720.0,true)
+    assert bounds.width == 1248.0 && bounds.height == 656.0 && bounds.maximized
+    record_size(mut bounds,940.0,580.0,false)
+    assert !bounds.maximized
+    record_size(mut bounds,1900.0,1024.0,true)
+    record_size(mut bounds,0.0,0.0,false)
+    provide { Incoming } { incoming_record(mut bounds,0,1920.0,1080.0,true) }
+    assert bounds.width == 940.0 && bounds.height == 580.0 && bounds.maximized
+    fit_window(mut bounds,320.0,320.0)
+    assert bounds.width == 340.0 && bounds.height == 352.0
+}
+
+extern service DelegateFixture {
+    @objc("new") fn create(cls: DropObject) -> DropObject
+    @objc("application:openFiles:") fn open(delegate: DropObject, app: u64, files: DropObject)
+}
+
+test "Finder selector reaches the host delegate before NSApplication startup" {
+    provide { Incoming } { assert incoming_take(0).is_empty() }
+    if std.os.target() is .MacOs {
+        provide { Incoming, DelegateFixture } {
+            incoming_prepare()
+            let pool = Incoming.push()
+            defer Incoming.pop(pool)
+            let cls = mac_class(c"UiAppDelegate")
+            assert cls.word != 0
+            let delegate = Incoming.autorelease(DelegateFixture.create(cls))
+            let file = Incoming.string(mac_class(c"NSString"),c"/tmp/中文 文件.md")
+            let files = Incoming.array(mac_class(c"NSArray"),file)
+            DelegateFixture.open(delegate,0,files)
+            assert incoming_take(0) == "/tmp/中文 文件.md"
+            assert incoming_take(0).is_empty()
         }
     }
 }

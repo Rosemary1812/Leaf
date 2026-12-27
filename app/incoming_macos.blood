@@ -78,11 +78,11 @@ priv fn take_mac_selection() -> str needs { Incoming } {
 }
 
 @c_fn("bloodslide_open_files")
-pub fn open_files_cb(_delegate: DropObject, _cmd: u64, app: DropObject, paths: DropObject) {
+pub fn open_files_cb(_delegate: DropObject, _cmd: u64, app: u64, paths: DropObject) {
     if std.os.target() is .MacOs {
         provide { Incoming } {
             let ok = Incoming.count(paths) == 1 && save_mac_path(Incoming.at(paths,0))
-            if app.word != 0 { Incoming.reply(app,if ok { 0 } else { 2 }) }
+            if app != 0 { Incoming.reply(DropObject { word: app },if ok { 0 } else { 2 }) }
         }
     }
 }
