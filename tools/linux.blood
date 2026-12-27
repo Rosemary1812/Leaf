@@ -13,6 +13,7 @@ fn bundle_gpu(stage: str) needs { std.sys.Stdio, std.sys.Process, std.sys.Fs } f
     let path = std.sys.Fs.resolve("/usr/local/lib/libwgpu_native.so")?
     let _ = std.sys.Fs.copy_file(path,"${lib}/libwgpu_native.so")?
     let _ = std.sys.Fs.copy_file("linux/wgpu-native.LICENSE","${stage}/Licenses/wgpu-native.LICENSE")?
+    let _ = std.sys.Fs.copy_file("linux/wlr-layer-shell.LICENSE","${stage}/Licenses/wlr-layer-shell.LICENSE")?
     run(["patchelf","--set-rpath","$$ORIGIN/lib",binary])?
 }
 
