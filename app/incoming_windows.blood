@@ -1,5 +1,24 @@
 namespace leaf
 
+// The portable build embeds RT_GROUP_ICON 1 in the executable. Load each
+// size at the window's DPI and retain only handles that this window owns.
+priv fn win_icon(hwnd: u64, slot: u64, metric: i32, key: std.ffi.CStr) needs { Incoming } {
+    if std.os.target() is .Windows {
+        let module = Incoming.window_long(hwnd,-6) // GWLP_HINSTANCE
+        if module==0 { return }
+        let dpi = Incoming.window_dpi(hwnd)
+        let width = Incoming.metric(metric,dpi)
+        let height = Incoming.metric(metric+1,dpi)
+        let icon = Incoming.load_icon(module,1,1,width,height,0) // IMAGE_ICON
+        if icon==0 { return }
+        if Incoming.save(hwnd,key,icon)==0 {
+            let _ = Incoming.destroy_icon(icon)
+            return
+        }
+        let _ = Incoming.win_send(hwnd,0x80,slot,icon) // WM_SETICON
+    }
+}
+
 // Only accept a drop on the window owned by this UI thread, even if another
 // application also uses Blood. SetWindowSubclass preserves the toolkit's WndProc.
 priv fn win_attach() -> u64 needs { Incoming } {
@@ -11,6 +30,8 @@ priv fn win_attach() -> u64 needs { Incoming } {
             if Incoming.owner(hwnd,0) == Incoming.thread() { break }
         }
         if Incoming.subclass(hwnd,Incoming.win_proc().raw(),1,0) != 0 {
+            win_icon(hwnd,0,49,c"Bloodslide.SmallIcon") // SM_CXSMICON
+            win_icon(hwnd,1,11,c"Bloodslide.LargeIcon") // SM_CXICON
             Incoming.accept(hwnd,1)
             return hwnd
         }
@@ -29,6 +50,12 @@ pub fn drop_window(hwnd: u64, msg: u32, w: u64, l: u64, _id: u64, _data: u64) ->
                     if Incoming.save(hwnd,c"Bloodslide.PendingDrop",w) == 0 { Incoming.finish(w) }
                     return 0
                 }
+                let small = Incoming.take(hwnd,c"Bloodslide.SmallIcon")
+                let large = Incoming.take(hwnd,c"Bloodslide.LargeIcon")
+                let result = Incoming.forward(hwnd,msg,w,l)
+                if small!=0 { let _ = Incoming.destroy_icon(small) }
+                if large!=0 { let _ = Incoming.destroy_icon(large) }
+                return result
             }
             return Incoming.forward(hwnd,msg,w,l)
         }

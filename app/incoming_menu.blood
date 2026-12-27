@@ -161,7 +161,7 @@ fn incoming_fullscreen(handle: u64) -> Option<bool> needs { Incoming } {
     // Win32 consumes F11 in WndProc and drops WS_OVERLAPPEDWINDOW.
     // A maximized window retains WS_CAPTION, unlike a fullscreen one.
     if std.os.target() is .Windows && handle != 0 {
-        let style = Incoming.window_style(handle,-16)
+        let style = Incoming.window_long(handle,-16)
         if style != 0 { return .Some((style & 0xc00000) == 0) }
     }
     if std.os.target() is .MacOs {

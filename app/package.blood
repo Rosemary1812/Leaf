@@ -14,12 +14,12 @@ Package {
     caps: [.Fs, .Stdio, .Env, .Clock, .Process]
     ffi: Ffi {
         symbols: [
-            "DefSubclassProc", "DragAcceptFiles", "DragFinish", "DragQueryFileW",
+            "DefSubclassProc", "DestroyIcon", "DragAcceptFiles", "DragFinish", "DragQueryFileW",
             "FcConfigGetCurrent", "FcConfigParseAndLoadFromMemory",
-            "FindWindowExA", "GetCurrentThreadId", "GetDpiForSystem", "GetFileAttributesW",
-            "GetWindowLongPtrW", "GetWindowRect", "GetWindowThreadProcessId", "IsIconic", "IsZoomed",
+            "FindWindowExA", "GetCurrentThreadId", "GetDpiForSystem", "GetDpiForWindow", "GetFileAttributesW",
+            "GetSystemMetricsForDpi", "GetWindowLongPtrW", "GetWindowRect", "GetWindowThreadProcessId", "IsIconic", "IsZoomed",
             "GlobalAlloc",
-            "RemovePropA", "SetFileAttributesW", "SetPropA", "SetWindowSubclass", "ShowWindow",
+            "LoadImageW", "RemovePropA", "SendMessageW", "SetFileAttributesW", "SetPropA", "SetWindowSubclass", "ShowWindow",
             "SystemParametersInfoW", "addItemWithTitle:action:keyEquivalent:", "addObject:",
             "alloc", "application:openFiles:", "array", "arrayWithObject:",
             "autorelease", "bloodslide_drag_enter", "bloodslide_drag_receive", "bloodslide_drop_window",

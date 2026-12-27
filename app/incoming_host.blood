@@ -17,7 +17,17 @@ extern service Incoming {
     @target(os = "windows")
     fn show(hwnd: u64, mode: i32) -> i32 = "ShowWindow"
     @target(os = "windows")
-    fn window_style(hwnd: u64, index: i32) -> u64 = "GetWindowLongPtrW"
+    fn window_long(hwnd: u64, index: i32) -> u64 = "GetWindowLongPtrW"
+    @target(os = "windows")
+    fn window_dpi(hwnd: u64) -> u32 = "GetDpiForWindow"
+    @target(os = "windows")
+    fn metric(index: i32, dpi: u32) -> i32 = "GetSystemMetricsForDpi"
+    @target(os = "windows")
+    fn load_icon(module: u64, name: u64, kind: u32, width: i32, height: i32, flags: u32) -> u64 = "LoadImageW"
+    @target(os = "windows")
+    fn destroy_icon(icon: u64) -> i32 = "DestroyIcon"
+    @target(os = "windows")
+    fn win_send(hwnd: u64, msg: u32, key: u64, param: u64) -> u64 = "SendMessageW"
     @objc("mainScreen") fn screen(cls: DropObject) -> Option<DropObject>
     @objc("visibleFrame") fn visible_frame(screen: DropObject) -> ScreenRect
     @objc("isZoomed") fn zoomed(window: DropObject) -> u8
