@@ -3,7 +3,11 @@ Package {
     entry: "tools.main"
     caps: [.Env, .Fs, .Process, .Stdio]
     ffi: Ffi {
-        symbols: ["BeginUpdateResourceA", "UpdateResourceA", "EndUpdateResourceA",
+        symbols: ["NSRunningApplication","NSProcessInfo","processInfo","systemUptime","NSRunLoop","NSDate","currentRunLoop","runUntilDate:",
+            "dateWithTimeIntervalSinceNow:", "runningApplicationsWithBundleIdentifier:",
+            "count","objectAtIndex:","executableURL","path","isEqualToString:","processIdentifier",
+            "terminate","forceTerminate",
+            "BeginUpdateResourceA", "UpdateResourceA", "EndUpdateResourceA",
             "LoadLibraryExA", "FindResourceA", "SizeofResource", "LoadResource",
             "LockResource", "FreeLibrary", "memcpy",
             "getpid", "FindWindowExA", "GetWindowThreadProcessId",

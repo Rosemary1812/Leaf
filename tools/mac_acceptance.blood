@@ -1,0 +1,150 @@
+namespace tools
+
+// LaunchServices passes the document as an Apple event. No --args, AppleScript,
+// Accessibility access, simulated keystrokes or changes to file associations.
+extern service MacSession {
+    @objc_class("NSRunningApplication") fn running() -> DesktopObject
+    @objc_class("NSRunLoop") fn loops() -> DesktopObject
+    @objc_class("NSProcessInfo") fn infos() -> DesktopObject
+    @objc("processInfo") fn info(cls: DesktopObject) -> DesktopObject
+    @objc("systemUptime") fn uptime(info: DesktopObject) -> f64
+    @objc_class("NSDate") fn dates() -> DesktopObject
+    @objc("currentRunLoop") fn current(cls: DesktopObject) -> DesktopObject
+    @objc("dateWithTimeIntervalSinceNow:") fn later(cls: DesktopObject, delay: f64) -> DesktopObject
+    @objc("runUntilDate:") fn pump(loop_obj: DesktopObject, until: DesktopObject)
+    @objc("runningApplicationsWithBundleIdentifier:") fn apps(cls: DesktopObject, id: DesktopObject) -> DesktopObject
+    @objc("count") fn count(list: DesktopObject) -> u64
+    @objc("objectAtIndex:") fn at(list: DesktopObject, i: u64) -> DesktopObject
+    @objc("executableURL") fn executable(app: DesktopObject) -> Option<DesktopObject>
+    @objc("path") fn path(url: DesktopObject) -> Option<DesktopObject>
+    @objc("isEqualToString:") fn equal(path: DesktopObject, expected: DesktopObject) -> u8
+    @objc("processIdentifier") fn pid(app: DesktopObject) -> i32
+    @objc("terminate") fn quit(app: DesktopObject) -> u8
+    @objc("forceTerminate") fn stop(app: DesktopObject) -> u8
+}
+
+priv fn open_command(argv: Vec<str>) -> std.sys.Output needs { std.sys.Process } fails { std.sys.IoError } {
+    let cmd = std.sys.command(argv[0])
+    for i in 1..argv.len() { std.sys.arg(mut cmd,argv[i]) }
+    std.sys.timeout(mut cmd,5_000_000_000)
+    std.sys.Process.run_status(cmd)?
+}
+
+priv fn open_checked(argv: Vec<str>) needs { std.sys.Process } fails { std.sys.IoError } {
+    let out = open_command(argv)?
+    if !(out.status is .Code(0)) { fail std.sys.io(.Invalid,"${argv[0]}: ${out.stderr}") }
+}
+
+// NSRunningApplication delivers state changes on the main run loop. Always
+// match the executable of this private copy, even on a failed launch.
+priv fn mac_instances(binary: DesktopObject, action: u8) -> i32 needs { MacSession, DesktopDriver } {
+    if std.os.target() is .MacOs {
+        let loop_obj = MacSession.current(MacSession.loops())
+        MacSession.pump(loop_obj,MacSession.later(MacSession.dates(),0.15))
+        let id = DesktopDriver.string(DesktopDriver.ns_string(),c"org.rosemary1812.Bloodslide")
+        let apps = MacSession.apps(MacSession.running(),id)
+        let pid: i32 = 0
+        for i in 0..MacSession.count(apps) {
+            let app = MacSession.at(apps,i)
+            let url = MacSession.executable(app) ?? DesktopObject {}
+            if url.word == 0 { continue }
+            let path = MacSession.path(url) ?? DesktopObject {}
+            if path.word == 0 || MacSession.equal(path,binary) == 0 { continue }
+            pid = if pid == 0 { MacSession.pid(app) } else { -1 }
+            if action == 1 { let _ = MacSession.quit(app) }
+            if action == 2 { let _ = MacSession.stop(app) }
+        }
+        return pid
+    }
+    0
+}
+
+priv fn session_seconds() -> f64 needs { MacSession } {
+    if std.os.target() is .MacOs { return MacSession.uptime(MacSession.info(MacSession.infos())) }
+    0.0
+}
+
+priv fn close_copy(binary: DesktopObject) -> bool needs { MacSession, DesktopDriver } {
+    if mac_instances(binary,1) == 0 { return true }
+    let deadline = session_seconds()+6.0
+    while session_seconds() < deadline {
+        if mac_instances(binary,0) == 0 { return true }
+    }
+    let _ = mac_instances(binary,2)
+    false
+}
+
+priv fn indexed_page(db: str, path: str, file: str, marker: str) -> bool
+    needs { std.sys.Process } fails { std.sys.IoError } {
+    let query = "SELECT s.root,h.path,p.body FROM selection s JOIN history h ON h.root=s.root JOIN pages p ON p.name=lower(h.path) WHERE h.single_file=1 AND h.seen>0;"
+    let row = open_command(["/usr/bin/sqlite3","-batch","-init","/dev/null","-readonly",db.clone(),query])?
+    row.status is .Code(0) && row.stdout.starts_with("$path|$file|") && row.stdout.contains(marker)
+}
+
+priv fn wait_page(dir: str, file: str, marker: str, binary: DesktopObject, previous: i32) -> i32
+    needs { MacSession, DesktopDriver, std.sys.Process, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    let db = "$dir/state/leaf/library.sqlite3"
+    let deadline = session_seconds()+20.0
+    let last_pid: i32 = 0
+    while session_seconds() < deadline {
+        let pid = mac_instances(binary,0)
+        last_pid = pid
+        if pid < 0 || (previous != 0 && previous != pid) {
+            fail std.sys.io(.Invalid,"expected the same reader process: $previous -> $pid")
+        }
+        if pid == 0 || !std.sys.Fs.exists(db)? { continue }
+        if indexed_page(db,"$dir/$file",file,marker)? {
+            std.sys.Stdio.eprintln("LaunchServices pid $pid: $file ($marker)")
+            return pid
+        }
+    }
+    let exists = std.sys.Fs.exists(db)?
+    fail std.sys.io(.Invalid,"timed out waiting for $file ($marker), pid $last_pid, private database exists: $exists")
+}
+
+priv fn exercise_copy(dir: str, bundle: str, binary: DesktopObject)
+    needs { MacSession, DesktopDriver, std.sys.Process, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    let a = "首篇 阅读.md"
+    let b = "再次 打开.markdown"
+    std.sys.write_text("$dir/$a","# 第一篇\n\nfirstopen\n")?
+    std.sys.write_text("$dir/$b","# 第二篇\n\nsecondopen\n")?
+    let state = "XDG_STATE_HOME=$dir/state"
+    open_checked(["/usr/bin/open","-g","-n","--env",state.clone(),"-a",bundle.clone(),"$dir/$a"])?
+    let pid = wait_page(dir,a,"firstopen",binary,0)?
+    open_checked(["/usr/bin/open","-g","--env",state.clone(),"-a",bundle.clone(),"$dir/$b"])?
+    let _ = wait_page(dir,b,"secondopen",binary,pid)?
+    std.sys.write_text("$dir/saving.md","# 更新\n\nsavededit\n")?
+    std.sys.Fs.rename("$dir/saving.md","$dir/$b")?
+    let _ = wait_page(dir,b,"savededit",binary,pid)?
+}
+
+fn mac_open() needs { MacSession, DesktopDriver, std.os.Libc, std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Stdio }
+    fails { std.sys.IoError } {
+    if std.os.target() is .MacOs && (std.sys.Env.var("GITHUB_ACTIONS") ?? "") == "true" &&
+        (std.sys.Env.var("RUNNER_OS") ?? "") == "macOS" {
+        let pool = DesktopDriver.push()
+        defer DesktopDriver.pop(pool)
+        let id = DesktopDriver.string(DesktopDriver.ns_string(),c"org.rosemary1812.Bloodslide")
+        if MacSession.count(MacSession.apps(MacSession.running(),id)) != 0 {
+            fail std.sys.io(.Exists,"requires an isolated runner without an existing Bloodslide")
+        }
+        let dir = "/private/tmp/bloodslide-open-${std.sys.Process.pid()}"
+        if (try std.os.mkdir(dir,448)).is_err() { fail std.sys.io(.Exists,dir) }
+        defer { std.os.remove_all(dir) ?? () }
+        let bundle = "$dir/中文 路径/Bloodslide.app"
+        open_checked(["/usr/bin/ditto","dist/中文 路径/Bloodslide.app",bundle.clone()])?
+        let binary = provide { std.mem.Arena } {
+            let path = std.ffi.CStr.from_str("$dir/中文 路径/$BUNDLE") ?? c""
+            DesktopDriver.string(DesktopDriver.ns_string(),path)
+        }
+        let result = try exercise_copy(dir,bundle,binary)
+        let closed = close_copy(binary)
+        if result is .Err(err) { fail err }
+        if !closed { fail std.sys.io(.Invalid,"reader failed to quit normally") }
+        let prefs = open_command(["/usr/bin/sqlite3","-batch","-init","/dev/null","-readonly","$dir/state/leaf/library.sqlite3",
+            "SELECT count(*) FROM prefs WHERE key IN ('window-width','window-height','maximized');"])?
+        if !(prefs.status is .Code(0)) || prefs.stdout.trim() != "3" { fail std.sys.io(.Invalid,"missing preferences after quit") }
+        return
+    }
+    fail std.sys.io(.Invalid,"mac-open requires a macOS GitHub Actions runner")
+}
