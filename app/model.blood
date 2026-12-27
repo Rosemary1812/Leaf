@@ -103,15 +103,15 @@ struct WatchSeed {
 
 fn imported(path: str, file_only: bool, required: str) -> Vec<Document> needs { Files, std.sys.Fs, std.os.Libc } {
     let seed = WatchSeed {}
-    import_tracked(path,file_only,required,mut seed)
+    import_scoped(path,if file_only { .Some(true) } else { .None },required,mut seed)
 }
 
-fn import_tracked(path: str, file_only: bool, required: str, mut seed: WatchSeed) -> Vec<Document>
+fn import_scoped(path: str, scope: Option<bool>, required: str, mut seed: WatchSeed) -> Vec<Document>
     needs { Files, std.sys.Fs, std.os.Libc } {
     if std.os.windows() && !reader.drive_rooted(path) { return [] }
     if !visible_root(path) { return [] }
     let snapshot = reader.Snapshot {}
-    let docs = try { documents(reader.collect_snapshot(path,file_only,required,mut snapshot)?) } catch {
+    let docs = try { documents(reader.collect_snapshot(path,scope,required,mut snapshot)?) } catch {
         std.sys.IoError { .. } => return [],
         std.os.Errno { .. } => return [],
     }

@@ -23,6 +23,7 @@ pub struct Snapshot {
 priv struct Collection {
     single: Option<std.sys.Stat> = .None
     metadata_only: bool = false
+    folder_only: bool = false
     stamps: Vec<EntryStamp> = []
     files: Vec<File> = []
     bytes: u64 = 0
@@ -188,7 +189,7 @@ priv fn select(dir: std.os.DirFd, parts: Vec<str>, at: u64, file_only: bool, mut
         let next = dir.open_dir_at_nofollow(name)?
         defer std.os.DirFd.close_quiet(move next)
         select(next, parts, at + 1, file_only, mut docs)?
-    } else if !docs.metadata_only && st.kind is .File && at + 1 == parts.len() {
+    } else if !docs.metadata_only && !docs.folder_only && st.kind is .File && at + 1 == parts.len() {
         docs.single = .Some(st)
         read_one(dir, name, name, mut docs)?
     } else {
@@ -212,14 +213,14 @@ pub fn collect_as(arg: str, file_only: bool) -> Vec<File>
 pub fn collect_for_refresh(arg: str, file_only: bool, required: str) -> Vec<File>
     needs { std.sys.Fs, std.os.Libc } fails { std.sys.IoError, std.os.Errno } {
     let snapshot = Snapshot {}
-    collect_snapshot(arg,file_only,required,mut snapshot)?
+    collect_snapshot(arg,if file_only { .Some(true) } else { .None },required,mut snapshot)?
 }
 
 // Capture the metadata used by this exact scan, before parsing/indexing.
-pub fn collect_snapshot(arg: str, file_only: bool, required: str, mut snapshot: Snapshot) -> Vec<File>
+pub fn collect_snapshot(arg: str, scope: Option<bool>, required: str, mut snapshot: Snapshot) -> Vec<File>
     needs { std.sys.Fs, std.os.Libc } fails { std.sys.IoError, std.os.Errno } {
-    let docs = Collection { required: required.clone() }
-    collect_selection(arg,file_only,mut docs)?
+    let docs = Collection { required: required.clone(), folder_only: scope is .Some(false) }
+    collect_selection(arg,scope is .Some(true),mut docs)?
     if docs.files.is_empty() { fail invalid() }
     if std.os.windows() { docs.files.sort_by(|a,b| std.text.cmp(a.path,b.path)) }
     snapshot = Snapshot { single: docs.single, contents: move docs.stamps }

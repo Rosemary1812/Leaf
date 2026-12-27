@@ -79,7 +79,7 @@ test "edits during indexing survive observer startup with identical size and mti
             std.sys.Fs.write(path,std.bytes.of_str("# First"))?
             let original = std.sys.Fs.stat(path)?
             let seed = WatchSeed {}
-            let docs = import_tracked(target,single,"",mut seed)
+            let docs = import_scoped(target,.Some(single),"",mut seed)
             assert docs.len()==1
             let replacement = "$root/tmp"
             std.sys.Fs.write(replacement,std.bytes.of_str("# After"))?
@@ -91,7 +91,7 @@ test "edits during indexing survive observer startup with identical size and mti
             assert seed.root.is_empty()
             assert await_edit(mut m,1500)
             assert !await_edit(mut m,300)
-            assert import_tracked(target,single,"",mut seed)[0].index.contains("after")
+            assert import_scoped(target,.Some(single),"",mut seed)[0].index.contains("after")
             watch_sync(mut m,target,single,mut seed)
             assert !await_edit(mut m,300)
         }
@@ -117,5 +117,24 @@ test "folder metadata notices image-only edits and renamed subtrees" {
         std.os.unlink("$root/renamed/a.md")?
         assert await_edit(mut m,3000)
         assert imported(root,false,"").is_empty()
+    }
+}
+
+test "moving the selected folder reports loss once and restoration once" {
+    provide { Files, std.sys.Host, std.os.Libc } {
+        let root = visible_fixture()?
+        defer { std.os.remove_all(root) ?? () }
+        let folder = "$root/selected"
+        std.os.mkdir(folder,448)?
+        std.sys.Fs.write("$folder/a.md",std.bytes.of_str("# 文档"))?
+        let m = watch_open()
+        defer watch_end(move m)
+        watch_update(mut m,folder,false)
+        std.os.rename(folder,"$root/moved")?
+        assert await_edit(mut m,1500)
+        assert !await_edit(mut m,400)
+        std.os.rename("$root/moved",folder)?
+        assert await_edit(mut m,1500)
+        assert !await_edit(mut m,400)
     }
 }

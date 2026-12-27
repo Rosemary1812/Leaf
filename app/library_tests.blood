@@ -12,10 +12,10 @@ test "reading history, favorites and settings are independent" {
         assert setting(store,"size",18) == 22
         let root = "/tmp/O'Brien"
         let path = "中文/第一篇.md"
-        remember(store,root,path,1234)
-        toggle_star(store,root,path)
-        remember(store,root,path,4321)
-        remember(store,"leaf:samples",path,11000)
+        remember_scoped(store,root,path,1234,false)
+        toggle_scoped(store,root,path,false)
+        remember_scoped(store,root,path,4321,false)
+        remember_scoped(store,"leaf:samples",path,11000,false)
         assert position(store,root,path) == 4321
         assert position(store,"leaf:samples",path) == 10000
         assert is_star(store,root,path)
@@ -31,7 +31,7 @@ test "reading history, favorites and settings are independent" {
         assert library_rows(store,false).is_empty()
         assert position(store,root,path) == 0
         assert is_star(store,root,path)
-        toggle_star(store,root,path)
+        toggle_scoped(store,root,path,false)
         assert library_rows(store,true).is_empty()
         assert setting(store,"size",0) == 22
     }
@@ -105,8 +105,8 @@ test "the library closes and reopens an existing private SQLite file" {
             assert path=="$tmp/leaf/library.sqlite3"
             let original = init_store(path)
             assert library_persistent(original)
-            remember(original,"/中文","位置.md",4235)
-            toggle_star(original,"/中文","位置.md")
+            remember_scoped(original,"/中文","位置.md",4235,false)
+            toggle_scoped(original,"/中文","位置.md",false)
             set_pref(original,"font-size",22)
             close_library(original)
             assert checked_database_path("$tmp/leaf")==path
@@ -138,7 +138,7 @@ test "separate store handles never share preferences or history" {
         defer close_library(first)
         let second = init_store(":memory:")
         defer close_library(second)
-        remember(first,"/a","a.md",3210)
+        remember_scoped(first,"/a","a.md",3210,false)
         set_pref(second,"font-size",25)
         assert position(second,"/a","a.md")==0
         assert position(first,"/a","a.md")==3210
@@ -227,7 +227,7 @@ test "legacy SQLite rows survive an upgrade and concurrent selections stay isola
         let old = init_store(path)
         assert library_persistent(old)
         // Simulate the pre-index library using its original rows and schema.
-        assert execute(old,c"DROP TABLE pages; DROP TABLE selection; INSERT INTO history VALUES('leaf:samples','sample.md',4235,1,29); INSERT INTO prefs VALUES('font-size',19)")
+        assert execute(old,c"DROP TABLE pages; DROP TABLE selection; DROP TABLE history; CREATE TABLE history(root TEXT,path TEXT,pct INTEGER DEFAULT 0,star INTEGER DEFAULT 0,seen INTEGER DEFAULT 0,PRIMARY KEY(root,path)); INSERT INTO history VALUES('leaf:samples','sample.md',4235,1,29); INSERT INTO prefs VALUES('font-size',19)")
         close_library(old)
         let first = init_store(path)
         defer close_library(first)
@@ -301,5 +301,63 @@ test "folder and single-document media obey the same nested path and byte limits
         assert asset_bytes(root,"doc.md",key).is_empty()
         std.sys.Fs.write("$root/$key",std.bytes.of_str("<svg/>"))?
         assert asset_bytes(root,"doc.md",key).is_empty()
+    }
+}
+
+test "same-name folder favorites reopen without widening single-file or legacy selections" {
+    provide { Sqlite, Files, std.sys.Host, std.os.Libc } {
+        let root = visible_fixture()?
+        defer { std.os.remove_all(root) ?? () }
+        let db = checked_database_path("$root/leaf")
+        let first = init_store(db)
+        assert library_persistent(first)
+        let folder = "$root/notes.md"
+        std.os.mkdir(folder,448)?
+        std.sys.Fs.write("$folder/notes.md",std.bytes.of_str("# Inside"))?
+        let seed = WatchSeed {}
+        assert import_scoped(folder,selection_scope(first,folder,""),"",mut seed).len()==1
+        assert seed.snapshot.single is .None
+        remember_scoped(first,folder,"notes.md",3000,false)
+        toggle_scoped(first,folder,"notes.md",false)
+        assert clear_history(first)
+        close_library(first)
+        let reopened = init_store(db)
+        defer close_library(reopened)
+        let favorite = library_rows(reopened,true)
+        assert favorite.len()==1
+        let saved = selection_scope(reopened,favorite[0].root,favorite[0].path)
+        assert saved is .Some(false)
+        assert import_scoped(folder,saved,"",mut seed).len()==1
+        std.os.rename(folder,"$root/other")?
+        std.sys.Fs.write(folder,std.bytes.of_str("# Replaced"))?
+        assert import_scoped(folder,saved,"",mut seed).is_empty()
+        assert import_scoped(folder,.None,"",mut seed).len()==1
+        assert seed.snapshot.single is .Some(_)
+        remember_scoped(reopened,folder,"notes.md",42,true)
+        std.os.unlink(folder)?
+        std.os.rename("$root/other",folder)?
+        let single = selection_scope(reopened,folder,"notes.md")
+        assert single is .Some(true)
+        assert import_scoped(folder,single,"",mut seed).is_empty()
+        assert execute(reopened,c"UPDATE history SET single_file=NULL")
+        let legacy = selection_scope(reopened,folder,"notes.md")
+        assert legacy is .Some(true)
+        assert import_scoped(folder,legacy,"",mut seed).is_empty()
+    }
+}
+
+test "clear never reports success if an orphaned index survives" {
+    provide { Sqlite } {
+        let store = init_store(":memory:")
+        defer close_library(store)
+        remember_scoped(store,"/books","one.md",1234,false)
+        assert execute(store,c"CREATE TABLE page_fts_data(id INTEGER PRIMARY KEY, block BLOB); INSERT INTO page_fts_data VALUES(1,'old'); INSERT INTO pages VALUES(1,'previous','old')")
+        assert !clear_history(store)
+        assert position(store,"/books","one.md")==1234
+        assert !index_erased(store)
+        assert execute(store,c"DROP TABLE page_fts_data")
+        assert clear_history(store)
+        assert index_erased(store)
+        assert position(store,"/books","one.md")==0
     }
 }

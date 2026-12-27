@@ -12,6 +12,7 @@ struct Monitor {
     priv poll_at: u64 = 0
     priv retry_at: u64 = 0
     priv due: u64 = 0
+    priv root_changed: bool = false
 }
 
 fn watch_open() -> Monitor { Monitor {} }
@@ -85,6 +86,7 @@ priv fn monitor_select(mut m: Monitor, root: str, file_only: bool) needs { Files
     m.poll_at = 0
     m.retry_at = 0
     m.due = 0
+    m.root_changed = false
     m.fallback_at = 0
     m.contents = []
     monitor_attach(mut m)
@@ -171,6 +173,7 @@ fn watch_dirty(mut m: Monitor) -> bool needs { Files, std.sys.Fs, std.sys.Clock,
             changed = true
             m.stamp = current
             if !m.file_only && replace {
+                m.root_changed = true
                 monitor_swap(mut m,.None)
                 monitor_attach(mut m)
             }
@@ -187,7 +190,9 @@ fn watch_dirty(mut m: Monitor) -> bool needs { Files, std.sys.Fs, std.sys.Clock,
     }
     if m.due==0 || now<m.due { return false }
     m.due = 0
-    m.file_only || monitor_changes(mut m)
+    let notify = m.root_changed
+    m.root_changed = false
+    m.file_only || monitor_changes(mut m) || notify
 }
 
 fn watch_end(move m: Monitor) needs { std.sys.Fs } {
