@@ -138,3 +138,32 @@ test "source positions admit a genuinely empty draft and reject stale line bound
     assert source_range("# AB\n\nxyz",before,0,0) is .None
     assert source_range("prefix  xyz",before,1,0) is .None
 }
+
+test "source positions retain literal delimiters and consecutive hard breaks" {
+    let broken = "*foo**bar*"
+    expect_origin(broken,0,"",broken,"*foo*","foo*")
+    let label = "*[foo*](/uri)"
+    expect_origin(label,0,"",label,"*[foo*","*foo*")
+    let breaks = "- a\\\n  \\\n  b"
+    expect_origin(breaks,0,"",breaks,"- a\\\n  \\","• a\n")
+}
+
+test "source positions never go backwards at partially resolved emphasis and repeated line breaks" {
+    for input in ["*a _b* c_","*foo**bar*","*foo***bar**baz*","x ~~y ~~~a~~ b~~",
+                  "*[foo*](/uri)","[a]:\n\x0c\n/u\n\n[a]","- a\\\n  \\\n  b"] {
+        let blocks = parse(input)
+        for i in 0..blocks.len() {
+            let b = blocks[i]
+            let previous = b.source_start
+            for offset in 0..b.text.len()+1 {
+                if !boundary(b.text,offset) { continue }
+                let loc = source_range(input,blocks,i,offset)
+                assert loc is .Some(_)
+                if loc is .Some(pos) {
+                    assert pos.caret>=previous && pos.caret<=b.source_end
+                    previous = pos.caret
+                }
+            }
+        }
+    }
+}

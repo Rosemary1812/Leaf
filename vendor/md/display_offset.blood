@@ -25,9 +25,25 @@ priv fn pooled_offset(sc: InlScratch, start: u64, end: u64, at: u64) -> Option<u
     result
 }
 
+// One punctuation run can close earlier emphasis, print literals and open
+// new emphasis, in that order. Skip only the consumed closing characters.
+priv fn closed_prefix(d: Delim, tags: Vec<TagNode>) -> u64 {
+    if d.literal==0 || d.closes_head==INL_NONE { return 0 }
+    if d.opens_head==INL_NONE { return d.orig_len-d.literal }
+    let at = d.closes_head
+    if at>=TAG_INLINE_EM { return if at==TAG_INLINE_STRONG { 2 } else { 1 } }
+    let count: u64 = 0
+    while at!=INL_NONE {
+        count += if tags[at].tag is .Strong { 2 } else { 1 }
+        at = tags[at].next
+    }
+    count
+}
+
 priv fn visible_offset(mut sc: InlScratch, data: [u8], length: u64, offset: u64) -> Option<u64> {
     if offset > length { return .None }
     sc.decoded.clear()
+    sc.markers.clear()
     sc.locate = true
     let parsed = inl_parse_into(data,mut sc)
     sc.locate = false
@@ -36,6 +52,7 @@ priv fn visible_offset(mut sc: InlScratch, data: [u8], length: u64, offset: u64)
         return .None
     }
     let pos: u64 = 0
+    let marker: u64 = 0
     let result: Option<u64> = .None
     for tok in sc.toks {
         let origin = INL_NONE
@@ -57,8 +74,16 @@ priv fn visible_offset(mut sc: InlScratch, data: [u8], length: u64, offset: u64)
                     result = pooled_offset(sc,st,en,st+(offset-pos))
                 }
             }
-            .Delim { slot } => n = sc.delims[slot].literal
-            .Break { .. } => n = 1
+            .Delim { slot } => {
+                n = sc.delims[slot].literal
+                origin = sc.markers[marker]+closed_prefix(sc.delims[slot],sc.tags)
+                marker += 1
+            }
+            .Break { .. } => {
+                n = 1
+                origin = sc.markers[marker]
+                marker += 1
+            }
             .Open { .. } | .Close { .. } => ()
         }
         if n>0 && origin!=INL_NONE && offset>=pos && offset<=pos+n {
