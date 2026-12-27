@@ -18,6 +18,7 @@ Package {
             "FcConfigGetCurrent", "FcConfigParseAndLoadFromMemory",
             "FindWindowExA", "GetCurrentThreadId", "GetDpiForSystem", "GetFileAttributesW",
             "GetWindowLongPtrW", "GetWindowRect", "GetWindowThreadProcessId", "IsIconic", "IsZoomed",
+            "GlobalAlloc",
             "RemovePropA", "SetFileAttributesW", "SetPropA", "SetWindowSubclass", "ShowWindow",
             "SystemParametersInfoW", "URLWithString:", "addItemWithTitle:action:keyEquivalent:", "addObject:",
             "alloc", "application:openFiles:", "array", "arrayWithObject:",
