@@ -64,9 +64,8 @@ static gboolean jump(gpointer unused) {
     double remaining = gtk_adjustment_get_upper(scroll) - page - top;
     if (remaining <= 0 || remaining >= page || *gtk_label_get_text(GTK_LABEL(paragraph)))
         g_error("Expected an unmeasured paragraph before the penultimate screen");
-    /* Same 20-pixel inset as leaf_reveal. Capture before the next idle pass. */
+    /* Same 20-pixel inset as leaf_reveal. */
     gtk_adjustment_set_value(scroll, top);
-    capture("jump.png");
     g_timeout_add(750, verify, NULL);
     return G_SOURCE_REMOVE;
 }
