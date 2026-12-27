@@ -147,12 +147,22 @@ fn show_doc(mut s: App, mut win: ui.Window, index: u64)
 // A transient read error during an atomic save leaves the previous book intact.
 fn open_selection(mut s: App, mut win: ui.Window, path: str, requested: str, live: bool)
     needs { Sqlite, Files, std.sys.Fs, std.os.Libc, ui.WindowHost } {
+    open_scoped_selection(mut s, mut win, path, requested, live, .None)
+}
+
+// The picker grants access to one file or to a folder. A previous selection
+// with the same basename must never change that choice.
+fn open_scoped_selection(mut s: App, mut win: ui.Window, path: str, requested: str, live: bool, chosen: Option<bool>)
+    needs { Sqlite, Files, std.sys.Fs, std.os.Libc, ui.WindowHost } {
     if path.is_empty() { return }
     let sample = path == "leaf:samples"
     let root = if sample { "" } else { absolute_path(path) }
-    let scope = if live { Option<bool>.Some(s.file_only) } else { selection_scope(s.store,root,requested) }
+    let scope = if live { Option<bool>.Some(s.file_only) }
+        else if chosen is .Some(single) { Option<bool>.Some(single) }
+        else { selection_scope(s.store,root,requested) }
+    let seed = WatchSeed {}
     let files = if sample { documents(samples()) } else if root.is_empty() { [] }
-        else { import_scoped(root, scope, if live { requested.clone() } else { "" }, mut s.watch_seed) }
+        else { import_scoped(root, scope, if live { requested.clone() } else { "" }, mut seed) }
     if files.is_empty() {
         s.notice = if live { shortcuts("文件暂时不可读，已保留上次内容。可按 Ctrl+R 重试。") }
             else { "未打开文档。请检查路径、权限、文件大小和 UTF-8 编码。" }
@@ -179,6 +189,7 @@ fn open_selection(mut s: App, mut win: ui.Window, path: str, requested: str, liv
     s.loaded = false
     s.root = move root
     s.docs = move files
+    s.watch_seed = move seed
     s.file_only = !sample && s.watch_seed.snapshot.single is .Some(_)
     s.folder = if sample { "示例文集" } else if s.file_only { "本地文档" } else { basename(s.root) }
     let keep_clear = live && s.cleared

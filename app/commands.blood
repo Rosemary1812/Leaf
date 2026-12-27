@@ -45,8 +45,7 @@ fn perform(mut s: App, mut win: ui.Window, move msg: Msg)
     match move msg {
         .Open(folder) => {
             if file_dialog(folder) is .Some(path) {
-                let doc = if folder { "" } else { basename(path) }
-                open_selection(mut s, mut win, path, doc, false)
+                open_scoped_selection(mut s, mut win, path, "", false, .Some(!folder))
             } else {
                 s.notice = if std.os.linux() { "没有可用的文件选择器。请安装 Zenity 或 KDialog，或从命令行指定路径。" }
                     else { "未能打开文件选择器。" }
