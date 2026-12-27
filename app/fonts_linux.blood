@@ -1,0 +1,17 @@
+namespace leaf
+
+// Blood's Linux renderer and text measurement both resolve a single primary
+// family through Fontconfig. Make CJK-capable families the first candidates
+// in this process only, before either side caches a font. Keep system fallbacks.
+extern service FontConfig {
+    @target(os = "linux") fn current() -> u64 = "FcConfigGetCurrent"
+    @target(os = "linux") fn load(config: u64, xml: std.ffi.CStr, complain: i32) -> i32 = "FcConfigParseAndLoadFromMemory"
+}
+
+priv fn prefer_cjk() needs { FontConfig } {
+    if std.os.target() is .Linux {
+        let config = FontConfig.current()
+        if config==0 { return }
+        let _ = FontConfig.load(config,c"<fontconfig><match target='pattern'><test name='family'><string>sans-serif</string></test><edit name='family' mode='prepend_first' binding='strong'><string>Noto Sans CJK SC</string><string>Source Han Sans SC</string></edit></match><match target='pattern'><test name='family'><string>monospace</string></test><edit name='family' mode='prepend_first' binding='strong'><string>Noto Sans Mono CJK SC</string></edit></match></fontconfig>",0)
+    }
+}

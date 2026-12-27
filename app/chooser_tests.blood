@@ -67,11 +67,12 @@ priv fn chooser_navigation(mut s: App, mut win: ui.Window, mut scene: ui.Scene<M
 }
 
 test "Linux native choosers" {
-    provide { std.sys.Host, std.os.Libc, ui.WindowHost, ui.desktop.DesktopSys, ui.desktop.Host.Live,
+    provide { std.sys.Host, std.os.Libc, FontConfig, ui.WindowHost, ui.desktop.DesktopSys, ui.desktop.Host.Live,
               Sqlite, Files, Incoming, tools.DesktopDriver } {
         if !std.os.linux() || (std.sys.Env.var("BLOODSLIDE_CHOOSER_TEST") ?? "") != "1" { return }
         assert (std.sys.Env.var("CI") ?? "") == "true"
         assert (std.sys.Env.var("XAUTHORITY") ?? "").contains("xvfb-run.")
+        prefer_cjk()
         let root = visible_fixture()?
         defer { std.os.remove_all(root) ?? () }
         let solo = "$root/solo file.md"

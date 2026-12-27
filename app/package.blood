@@ -10,11 +10,12 @@ Package {
         Dep { name: "image" }
         Dep { name: "watch", caps: [.Clock, .Env, .Fs], allow_ffi: true }
     ]
-    test_deps: [Dep { name: "tools", caps: [.Env, .Fs, .Stdio, .Process], allow_ffi: true }]
+    test_deps: [Dep { name: "tools", caps: [.Clock, .Env, .Fs, .Stdio, .Process], allow_ffi: true }]
     caps: [.Fs, .Stdio, .Env, .Clock, .Process]
     ffi: Ffi {
         symbols: [
             "DefSubclassProc", "DragAcceptFiles", "DragFinish", "DragQueryFileW",
+            "FcConfigGetCurrent", "FcConfigParseAndLoadFromMemory",
             "FindWindowExA", "GetCurrentThreadId", "GetDpiForSystem", "GetFileAttributesW",
             "GetWindowLongPtrW", "GetWindowThreadProcessId", "IsIconic", "IsZoomed",
             "RemovePropA", "SetFileAttributesW", "SetPropA", "SetWindowSubclass", "ShowWindow",
@@ -36,6 +37,6 @@ Package {
         ]
         macos: Link { frameworks: ["AppKit", "Foundation"], libs: ["sqlite3"] }
         windows: Link { libs: ["winsqlite3", "user32", "kernel32", "shell32", "comctl32"] }
-        linux: Link { libs: ["sqlite3", "xcb"] }
+        linux: Link { libs: ["sqlite3", "xcb", "fontconfig"] }
     }
 }

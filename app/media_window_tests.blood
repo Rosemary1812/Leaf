@@ -108,8 +108,9 @@ priv fn refresh_media(mut s: App, mut win: ui.Window, mut monitor: Monitor)
 }
 
 test "Offscreen reader media" {
-    provide { std.sys.Host, std.os.Libc, ui.WindowHost, ui.desktop.Host.Memory, Sqlite, Files } {
+    provide { std.sys.Host, std.os.Libc, FontConfig, ui.WindowHost, ui.desktop.Host.Memory, Sqlite, Files } {
         if (std.sys.Env.var("BLOODSLIDE_MEDIA_TEST") ?? "") != "1" { return }
+        prefer_cjk()
         let root = visible_fixture()?
         defer { std.os.remove_all(root) ?? () }
         let shelf = "$root/shelf"

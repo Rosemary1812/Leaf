@@ -121,6 +121,13 @@ jobs:
       - name: Verify relocated package and render sample documents
         if: ${{ !cancelled() && steps.package.outcome == 'success' }}
         run: blood run tools.main -- verify
+      - name: Measure the packaged reader on long documents
+        timeout-minutes: 5
+        run: blood run tools.main -- benchmark
+      - name: Exercise LaunchServices, open a second file and save
+        if: runner.os == 'macOS'
+        timeout-minutes: 3
+        run: blood run tools.main -- mac-open
       - name: Upload reading, search and dark mode screens
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
@@ -129,6 +136,7 @@ jobs:
           path: |
             dist/中文 路径/*.png
             dist/narrow.png
+            dist/anchor-*.png
           if-no-files-found: ignore
       - name: Upload verified reader
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
@@ -172,6 +180,9 @@ jobs:
         run: |
           chmod +x dist/verify-macos
           dist/verify-macos verify
+      - name: Exercise LaunchServices on macOS 26
+        timeout-minutes: 3
+        run: dist/verify-macos mac-open
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
