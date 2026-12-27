@@ -66,7 +66,7 @@ fn package_reader() needs { std.sys.Process, std.sys.Stdio, std.sys.Env, std.sys
         if std.os.windows() {
             let _ = std.sys.Fs.copy_file(WINDOWS, "${stage}/Bloodslide.exe")?
             runtime_dlls(stage)?
-            run(["tar.exe", "-a", "-cf", dest, "-C", stage, "."])?
+            windows_zip(stage,dest)?
         } else {
             let _ = std.sys.Fs.copy_file(BINARY, "${stage}/Bloodslide")?
             bundle_gpu(stage)?
@@ -103,13 +103,7 @@ fn verify() needs { std.sys.Process, std.sys.Stdio, std.sys.Fs } fails { std.sys
     let dir = "dist/中文 路径"
     unused(dir)?
     if std.os.windows() {
-        // Windows tar uses the ANSI code page for -C, even though the reader
-        // accepts UTF-16 paths. Extract first and move using the native API.
-        let scratch = "dist/unpacked"
-        unused(scratch)?
-        std.sys.Fs.make_dir_all(scratch)?
-        run(["tar.exe","-xf",archive(),"-C",scratch.clone()])?
-        std.sys.Fs.rename(scratch,dir)?
+        windows_unzip("dist/portable",archive(),dir)?
     } else if std.os.macos() {
         std.sys.Fs.make_dir_all(dir)?
         run(["ditto", "-x", "-k", archive(), dir.clone()])?

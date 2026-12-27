@@ -1,0 +1,99 @@
+namespace tools
+
+// This is a release manifest, not a recursive copy of a contributor's examples.
+priv fn windows_examples() -> Vec<str> {
+    [
+        "examples/山野笔记/山间植物志.md", "examples/山野笔记/行装清单.md",
+        "examples/工具箱/排版示例.md", "examples/工具箱/阅读指南.md",
+        "examples/技术手记/图表/检索耗时.png", "examples/技术手记/排版与字距.md",
+        "examples/技术手记/本地搜索.md", "examples/技术手记/版本笔记.md",
+        "examples/溪谷漫步.md", "examples/雨天书单.md"
+    ]
+}
+
+priv fn windows_files(stage: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let files = ["Bloodslide.exe","Licenses/LICENSE","Licenses/THIRD-PARTY-NOTICES.md",
+                 "Licenses/UNICODE-LICENSE.txt"]
+    for path in windows_examples() { files.push(path.clone()) }
+    // runtime_dlls only stages redistributables imported by this exact build.
+    for name in ["vcruntime140.dll","vcruntime140_1.dll","vcruntime140_threads.dll",
+                 "msvcp140.dll","msvcp140_1.dll","msvcp140_2.dll","msvcp140_atomic_wait.dll",
+                 "msvcp140_codecvt_ids.dll","concrt140.dll"] {
+        if std.sys.Fs.exists("$stage/$name")? { files.push(name.clone()) }
+    }
+    for item in std.sys.Fs.list(stage)? {
+        if item.name.ends_with(".dll") && !files.contains(item.name) {
+            fail std.sys.io(.Invalid,"unexpected runtime: ${item.name}")
+        }
+    }
+    files
+}
+
+priv fn write_member(dir: str, path: str, bytes: Vec<u8>) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let out = "$dir/$path"
+    std.sys.Fs.make_dir_all(std.path.parent(out) ?? dir.clone())?
+    unused(out)?
+    std.sys.Fs.write(out,bytes)?
+}
+
+fn windows_zip(stage: str, dest: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    unused(dest)?
+    for path in windows_examples() {
+        let data = std.sys.Fs.read_regular_bounded_nofollow(path,8_388_608)?
+        write_member(stage,path,std.bytes.Bytes.into_vec(move data))?
+    }
+    let package = zip.Archive.new()
+    for path in windows_files(stage)? {
+        let data = std.sys.Fs.read_regular_bounded_nofollow("$stage/$path",zip.DEFAULT_MAX_ENTRY_BYTES)?
+        if data.is_empty() { fail std.sys.io(.Invalid,"empty member: $path") }
+        if (try package.put(path,data.view_of(),.Deflated)) is .Err(e) {
+            fail std.sys.io(.Invalid,"cannot compress $path: $e")
+        }
+    }
+    // Apple's system unzip applies a legacy DOS code page to FAT names even
+    // with the UTF-8 flag. Keep the compressed bytes and mark POSIX files.
+    let entries = zip.Archive.into_entries(move package)
+    let portable = zip.Archive.new()
+    for entry in move entries {
+        entry.version_made_by = 0x0314 // Unix, ZIP 2.0
+        entry.external_attrs = 0x81a40000 // regular file, 0644
+        if (try portable.put_entry(move entry)) is .Err(e) {
+            fail std.sys.io(.Invalid,"cannot finalize Windows ZIP: $e")
+        }
+    }
+    std.sys.Fs.write(dest,portable.to_bytes())?
+}
+
+// Reject additions, omissions, aliases and path traversal before writing files.
+// The decoder checks header agreement, duplicate names, size limits and CRC.
+// Only trusted manifest strings can ever become filesystem paths.
+priv fn checked_archive(data: [u8], files: Vec<str>) -> zip.Archive fails { std.sys.IoError } {
+    let limits = zip.Options { max_entries: files.len() }
+    let package = match try zip.Archive.from_bytes_with(data,limits) {
+        .Ok(value) => move value
+        .Err(e) => fail std.sys.io(.Invalid,"invalid Windows ZIP: $e")
+    }
+    for path in files {
+        if package.find(path) is .None { fail std.sys.io(.Invalid,"missing ZIP member: $path") }
+    }
+    package
+}
+
+fn windows_unzip(stage: str, source: str, dir: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    unused(dir)?
+    let files = windows_files(stage)?
+    let data = std.sys.Fs.read_regular_bounded_nofollow(source,zip.DEFAULT_MAX_ARCHIVE_BYTES)?
+    let package = checked_archive(data.view_of(),files)?
+    for path in files {
+        let bytes = match try package.bytes(path,zip.Options.default()) {
+            .Ok(value) => move value
+            .Err(e) => fail std.sys.io(.Invalid,"cannot extract $path: $e")
+        }
+        let original = if path.starts_with("examples/") { path.clone() } else { "$stage/$path" }
+        let expected = std.sys.Fs.read_regular_bounded_nofollow(original,zip.DEFAULT_MAX_ENTRY_BYTES)?
+        if !bytes.view_of().eq(expected.view_of()) {
+            fail std.sys.io(.Invalid,"ZIP member changed: $path")
+        }
+        write_member(dir,path,bytes)?
+    }
+}

@@ -1,6 +1,7 @@
 Package {
     name: "tools"
     entry: "tools.main"
+    deps: [Dep { name: "zip" }]
     caps: [.Clock, .Env, .Fs, .Process, .Stdio]
     ffi: Ffi {
         symbols: ["NSRunningApplication","NSProcessInfo","processInfo","systemUptime","NSRunLoop","NSDate","currentRunLoop","runUntilDate:",
