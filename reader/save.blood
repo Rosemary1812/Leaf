@@ -26,7 +26,7 @@ priv fn discard_temp(dir: std.os.DirFd, name: str, temp: std.os.Fd) needs { std.
     if mine.is_some() && found.file_id()==mine { dir.unlink_at_bytes(name,0) ?? () }
 }
 
-priv fn publish(dir: std.os.DirFd, name: str, current: std.os.Fd, before: std.sys.Stat, source: str,
+priv fn publish(dir: std.os.DirFd, name: str, before: Option<std.sys.Stat>, source: str,
                 mut published: Option<std.sys.FileId>) -> SaveResult
     needs { std.os.Libc, std.sys.Fs, SaveWindows } fails { std.os.Errno, std.sys.IoError } {
     let (pid,seed) = std.sys.Fs.temp_seed(name)
@@ -35,19 +35,26 @@ priv fn publish(dir: std.os.DirFd, name: str, current: std.os.Fd, before: std.sy
     defer std.os.close_quiet(move fd)
     defer { if published.is_none() { discard_temp(dir,tmp,fd) } }
     std.os.write_all(fd,source)?
-    if !std.os.windows() { std.os.fchmod(fd.borrow().raw_fd(), (before.mode & 511).to_u32())? }
+    if !std.os.windows() && before is .Some(old) {
+        std.os.fchmod(fd.borrow().raw_fd(), (old.mode & 511).to_u32())?
+    }
     std.os.sync(fd)?
     let staged = std.sys.Fs.stat_fd(fd)?
     if staged.len!=source.len() || staged.nlink!=1 || staged.file_id().is_none() { return .Failed }
     // Check both names again after flushing. Other editors may replace the
     // original without taking our advisory lock, even during a short save.
-    if entry_stat(dir,tmp)?!=staged || std.sys.Fs.stat_fd(current)?!=before || entry_stat(dir,name)?!=before {
-        return .Conflict
-    }
+    if entry_stat(dir,tmp)?!=staged { return .Failed }
+    if before is .Some(old) && entry_stat(dir,name)?!=old { return .Conflict }
     if std.os.windows() {
-        if !win_publish(dir,fd,name) { return .Failed }
-    } else {
+        let result = win_publish(dir,fd,name,before.is_some())
+        if result!=.Saved { return result }
+    } else if before.is_some() {
         dir.rename_at_bytes(tmp,dir,name)?
+    } else {
+        // linkat creates a new name atomically and fails if it already exists.
+        // Never use an overwriting rename after a separate existence check.
+        dir.link_at_bytes(tmp,dir,name,0)?
+        discard_temp(dir,tmp,fd)
     }
     published = staged.file_id()
     .Saved
@@ -78,8 +85,14 @@ priv fn save_at(dir: std.os.DirFd, name: str, baseline: str, source: str, mut ex
         expected = .Some(before)
         return .Saved
     }
+    commit_file(dir,name,.Some(before),source,mut expected)?
+}
+
+priv fn commit_file(dir: std.os.DirFd, name: str, before: Option<std.sys.Stat>, source: str,
+                    mut expected: Option<std.sys.Stat>) -> SaveResult
+    needs { std.os.Libc, std.sys.Fs, SaveWindows } fails { std.os.Errno, std.sys.IoError } {
     let published: Option<std.sys.FileId> = .None
-    let result = publish(dir,name,current,before,source,mut published)?
+    let result = publish(dir,name,before,source,mut published)?
     if result!=.Saved { return result }
     // Windows updates last-write time when the final writer closes.
     dir.sync()?
@@ -90,13 +103,24 @@ priv fn save_at(dir: std.os.DirFd, name: str, baseline: str, source: str, mut ex
 }
 
 priv fn save_inside(dir: std.os.DirFd, parts: Vec<str>, i: u64, selected: u64,
-                    baseline: str, source: str, mut expected: Option<std.sys.Stat>) -> SaveResult
+                    baseline: Option<str>, source: str, mut expected: Option<std.sys.Stat>) -> SaveResult
     needs { std.os.Libc, std.sys.Fs, SaveWindows } fails { std.os.Errno, std.sys.IoError } {
     let name = parts[i]
-    if i+1==parts.len() { return save_at(dir,name,baseline,source,mut expected)? }
+    if i+1==parts.len() {
+        if baseline is .Some(text) { return save_at(dir,name,text,source,mut expected)? }
+        // Report an existing name as a conflict even in a read-only directory.
+        let exists = try {
+            let _ = entry_stat(dir,name)?
+            true
+        } catch {
+            std.os.Errno { code } => if code==std.os.ENOENT { false } else { return save_error(code) },
+        }
+        if exists { return .Conflict }
+        return commit_file(dir,name,.None,source,mut expected)?
+    }
     let next = dir.open_dir_at_nofollow(name)?
     defer std.os.DirFd.close_quiet(move next)
-    if !visible_handle(next.borrow(),i+1<selected) { return .Conflict }
+    if !visible_handle(next.borrow(),i+1<selected) { return if baseline.is_none() { .Invalid } else { .Conflict } }
     save_inside(next,parts,i+1,selected,baseline,source,mut expected)?
 }
 
@@ -115,13 +139,23 @@ pub fn save_document_checked(root: str, single: bool, path: str, baseline: str, 
             parts.push(name.clone())
         }
     }
+    write_selection(root,parts,selected,.Some(baseline.clone()),source,mut expected)
+}
+
+priv fn write_selection(root: str, parts: Vec<str>, selected: u64, baseline: Option<str>, source: str,
+                        mut expected: Option<std.sys.Stat>) -> SaveResult needs { std.sys.Fs, std.os.Libc, SaveWindows } {
     let start = if std.os.windows() && drive_rooted(root) { root[0..3].clone() } else if root.starts_with("/") { "/" } else { "." }
     try {
         let base = std.os.DirFd.open_dir_nofollow(start)?
         defer std.os.DirFd.close_quiet(move base)
         save_inside(base,parts,0,selected,baseline,source,mut expected)?
     } catch {
-        std.os.Errno { code } => save_error(code),
+        std.os.Errno { code } => {
+            if baseline.is_some() { return save_error(code) }
+            if code==std.os.EEXIST { return .Conflict }
+            if save_error(code)==.Conflict { return .Invalid }
+            save_error(code)
+        },
         std.sys.IoError { .. } => .Failed,
     }
 }
@@ -130,4 +164,17 @@ pub fn save_document(root: str, single: bool, path: str, baseline: str, source: 
                      expected: Option<std.sys.Stat> = .None) -> SaveResult needs { std.sys.Fs, std.os.Libc, SaveWindows } {
     let stamp = expected
     save_document_checked(root,single,path,baseline,source,mut stamp)
+}
+
+/// Save a copy only at a new, absolute filename explicitly chosen by the user.
+pub fn create_document(path: str, source: str) -> SaveResult needs { std.sys.Fs, std.os.Libc, SaveWindows } {
+    if !saveable(source) { return .Invalid }
+    let absolute = if std.os.windows() { drive_rooted(path) } else { path.starts_with("/") }
+    if !absolute { return .Invalid }
+    let parts = components(path) ?? return .Invalid
+    if parts.is_empty() || !accepts(parts[parts.len()-1]) { return .Invalid }
+    let start: u64 = if std.os.windows() { 3 } else { 1 }
+    if path[start..path.len()]!=std.text.join(parts,"/") { return .Invalid }
+    let stamp: Option<std.sys.Stat> = .None
+    write_selection(path,parts,parts.len(),.None,source,mut stamp)
 }

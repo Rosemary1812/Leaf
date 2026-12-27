@@ -123,3 +123,77 @@ test "Save document respects read-only files and an active writer" {
         assert std.sys.Fs.read_text(file)?=="one"
     }
 }
+
+test "Save as publishes a new Markdown file without replacing an existing file or directory" {
+    provide { std.sys.Host, std.os.Libc, SaveWindows } {
+        let root = fixture_dir()?
+        defer { std.os.remove_all(root) ?? () }
+        let dir = "$root/文 集"
+        std.os.mkdir(dir,448)?
+        let file = "$dir/新建.MARKDOWN"
+        let source = "# 标题\r\n\r\n修订后的内容  \r\n"
+        assert create_document(file,source) is .Saved
+        let docs = collect_as(file,true)?
+        assert docs.len()==1 && docs[0].source==source
+        assert create_document(file,source) is .Conflict
+        assert create_document(file,"其他内容") is .Conflict
+        let after = collect_as(file,true)?
+        assert after[0].source==source && after[0].stamp==docs[0].stamp
+        std.os.mkdir("$dir/已有.md",448)?
+        assert create_document("$dir/已有.md",source) is .Conflict
+        assert std.sys.Fs.list(dir)?.len()==2
+    }
+}
+
+test "Save as refuses malformed paths and never follows an alias or a replaced parent" {
+    provide { std.sys.Host, std.os.Libc, SaveWindows } {
+        let root = fixture_dir()?
+        defer { std.os.remove_all(root) ?? () }
+        let outside = "$root/other"
+        std.os.mkdir(outside,448)?
+        fixture_file("$outside/keep.md","keep")?
+        for bad in ["", "relative.md", "$root/.hidden.md", "$root/../skip.md", "$root/x", "$root/work.md/", "$root/new.md/."] {
+            assert create_document(bad,"text") is .Invalid
+        }
+        assert create_document("$root/empty.md"," \n") is .Invalid
+        if std.os.windows() {
+            std.r#test.make_dir_link("$root/link",outside)?
+        } else {
+            std.os.symlink(outside,"$root/link")?
+            std.os.symlink("$outside/keep.md","$root/alias.md")?
+            assert create_document("$root/alias.md","edit") is .Conflict
+        }
+        assert !(create_document("$root/link/new.md","text") is .Saved)
+        assert !std.sys.Fs.exists("$outside/new.md")?
+        assert std.sys.Fs.read_text("$outside/keep.md")?=="keep"
+    }
+}
+
+test "Save commit protects a file replaced or created after the initial check" {
+    provide { std.sys.Host, std.os.Libc, SaveWindows } {
+        let root = fixture_dir()?
+        defer { std.os.remove_all(root) ?? () }
+        let file = "$root/a.md"
+        fixture_file(file,"first")?
+        let dir = std.os.DirFd.open_dir_nofollow(root)?
+        defer std.os.DirFd.close_quiet(move dir)
+        let original = entry_stat(dir,"a.md")?
+        std.os.rename(file,"$root/backup.md")?
+        fixture_file(file,"other")?
+        let stamp: Option<std.sys.Stat> = .Some(original)
+        let replaced = commit_file(dir,"a.md",.Some(original),"draft",mut stamp)?
+        assert replaced is .Conflict
+        assert stamp==.Some(original)
+        // Bypass the initial existence probe to model a collision at publication.
+        let collision = try {
+            commit_file(dir,"a.md",.None,"draft",mut stamp)?
+        } catch {
+            std.os.Errno { code } => if code==std.os.EEXIST { SaveResult.Conflict } else { SaveResult.Failed },
+            std.sys.IoError { .. } => SaveResult.Failed,
+        }
+        assert collision is .Conflict
+        assert std.sys.Fs.read_text(file)?=="other"
+        assert std.sys.Fs.read_text("$root/backup.md")?=="first"
+        assert std.sys.Fs.list(root)?.len()==2
+    }
+}

@@ -10,7 +10,7 @@ struct SaveStatus { status: u64 = 0, information: u64 = 0 }
 
 @repr(C)
 struct SaveRename {
-    flags: u32 = 3
+    flags: u32
     reserved: u32 = 0
     directory: u64
     bytes: u32
@@ -23,7 +23,7 @@ pub extern service SaveWindows {
     @target(os = "windows")
     fn reopen(handle: u64, access: u32, share: u32, flags: u32) -> u64 = "ReOpenFile"
     @target(os = "windows")
-    fn rename(handle: u64, mut status: SaveStatus, mut info: SaveRename, size: u32, kind: u32) -> i32 = "NtSetInformationFile"
+    fn rename(handle: u64, mut status: SaveStatus, mut info: SaveRename, size: u32, kind: u32) -> u32 = "NtSetInformationFile"
     @target(os = "windows")
     fn close(handle: u64) -> i32 = "CloseHandle"
 }
@@ -39,25 +39,28 @@ priv fn visible_handle(fd: std.os.BorrowedFd, allow_hidden: bool) -> bool needs 
     true
 }
 
-priv fn win_publish(dir: std.os.DirFd, fd: std.os.Fd, name: str) -> bool needs { SaveWindows } {
+priv fn win_publish(dir: std.os.DirFd, fd: std.os.Fd, name: str, replace: bool) -> SaveResult needs { SaveWindows } {
     if std.os.target() is .Windows {
         let wide = std.utf16.utf8_to_utf16(name)
-        if wide.is_empty() || wide.len()>255 { return false }
+        if wide.is_empty() || wide.len()>255 { return .Failed }
         // Ask for DELETE on the file we created, never on a re-resolved path.
         let handle = std.os.with_win32_handle<u64>(fd.borrow(), |h: u64| -> u64 {
             SaveWindows.reopen(h,0x110000,7,0x00200000)
         }) ?? std.os.WIN_INVALID_HANDLE
-        if handle==std.os.WIN_INVALID_HANDLE { return false }
+        if handle==std.os.WIN_INVALID_HANDLE { return .Failed }
         defer { let _ = SaveWindows.close(handle) }
-        return std.os.with_win32_handle<bool>(dir.borrow(), |parent: u64| -> bool {
+        return std.os.with_win32_handle<SaveResult>(dir.borrow(), |parent: u64| -> SaveResult {
             // FileRenameInformationEx, REPLACE_IF_EXISTS | POSIX_SEMANTICS.
-            // Never set IGNORE_READONLY_ATTRIBUTE or delete the original first.
+            // Creating a copy uses FileRenameInformation with ReplaceIfExists=0.
+            // Neither operation overrides the destination's read-only flag.
             let bytes = wide.len().to_u32()*2
-            let info = SaveRename { directory: parent, bytes }
+            let info = SaveRename { flags: if replace { 3 } else { 0 }, directory: parent, bytes }
             for i in 0..wide.len() { info.name[i] = wide[i] }
             let io = SaveStatus {}
-            SaveWindows.rename(handle,mut io,mut info,22+bytes,65)==0
-        }) ?? false
+            let kind: u32 = if replace { 65 } else { 10 }
+            let status = SaveWindows.rename(handle,mut io,mut info,22+bytes,kind)
+            if status==0 { .Saved } else if status==0xc0000035 || status==0x40000000 { .Conflict } else { .Failed }
+        }) ?? .Failed
     }
-    false
+    .Failed
 }
