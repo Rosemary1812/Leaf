@@ -50,15 +50,17 @@ fn platform_events(mut s: App, mut win: ui.Window, mut scene: ui.Scene<Msg>, dro
 
 fn poll_reader(mut s: App, mut win: ui.Window, mut scene: ui.Scene<Msg>, drops: u64,
                mut events: buf<ui.engine.HostEvent>, wait_ms: u64)
-    needs { Incoming, ui.WindowHost, ui.desktop.Host, Sqlite, Files, std.sys.Fs, std.sys.Process, std.os.Libc } {
+    needs { Incoming, ui.WindowHost, ui.desktop.Host, Sqlite, Files, std.sys.Fs, std.sys.Process, std.sys.Clock, std.os.Libc } {
+    let wait = if s.win_zoom.steps!=0 || s.win_zoom.due_ns!=0 { zoom_wait(mut s.win_zoom,std.sys.Clock.now(),wait_ms) } else { wait_ms }
     let n = {
         let into: [ui.engine.HostEvent] = std.buf.slice_mut<ui.engine.HostEvent>(mut events,0,32)
-        win.poll_window(wait_ms, mut into, mut scene, ui.OutlineText {})
+        win.poll_window(wait, mut into, mut scene, ui.OutlineText {})
     }
     for i in 0..n {
         route(mut s, mut win, mut scene, events.get(i))
         if s.quit { return }
     }
+    if s.win_zoom.due_ns!=0 { apply_zoom(mut s,mut win,mut scene,std.sys.Clock.now()) }
     platform_events(mut s, mut win, mut scene, drops)
 }
 

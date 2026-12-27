@@ -109,6 +109,42 @@ fn send(mut s: App, mut win: ui.Window, mut scene: ui.Scene<Msg>, move msg: Msg)
     apply_actions(mut s, mut win, mut scene)
 }
 
+// Windows UI converts a WHEEL_DELTA of 120 into 24 logical points,
+// in sixteenths. Invert that conversion per message, before accumulating:
+// rounded host deltas would otherwise drift on high-resolution wheels.
+priv fn windows_notches(mut zoom: WindowsZoom, b: i32) {
+    let units = (b*5 + if b<0 { -8 } else { 8 })/16
+    if units==0 { return }
+    if (units<0) != (zoom.units<0) { zoom.units = 0 }
+    zoom.units += units
+    zoom.steps += zoom.units/120
+    zoom.units = zoom.units%120
+}
+
+// Merge whole notches for one reflow, without expiring a partial notch.
+// Deadlines use the same monotonic clock as the poll loop, never host event timestamps.
+fn zoom_wait(mut zoom: WindowsZoom, now: u64, wait_ms: u64) -> u64 {
+    if zoom.steps==0 { zoom.due_ns = 0; return wait_ms }
+    if zoom.due_ns==0 { zoom.due_ns = now+30_000_000 }
+    if now>=zoom.due_ns { return 0 }
+    std.num.min(wait_ms,(zoom.due_ns-now+999_999)/1_000_000)
+}
+
+fn apply_zoom(mut s: App, mut win: ui.Window, mut scene: ui.Scene<Msg>, now: u64)
+    needs { ui.WindowHost, Sqlite } {
+    if s.win_zoom.due_ns==0 || now<s.win_zoom.due_ns { return }
+    let steps = s.win_zoom.steps
+    s.win_zoom.due_ns = 0
+    s.win_zoom.steps = 0
+    if steps==0 { return }
+    let old = s.size
+    adjust(mut s,.Size(steps))
+    if s.size!=old {
+        reshape(mut s,mut win)
+        scene.invalidate()
+    }
+}
+
 fn wheel(mut s: App, mut win: ui.Window, mut scene: ui.Scene<Msg>, ev: ui.engine.HostEvent) -> bool
     needs { ui.WindowHost, Sqlite } {
     let g = metrics(s)
@@ -145,7 +181,8 @@ fn wheel(mut s: App, mut win: ui.Window, mut scene: ui.Scene<Msg>, ev: ui.engine
     true
 }
 
-fn route(mut s: App, mut win: ui.Window, mut scene: ui.Scene<Msg>, ev: ui.engine.HostEvent)
+fn route(mut s: App, mut win: ui.Window, mut scene: ui.Scene<Msg>, ev: ui.engine.HostEvent,
+         windows: bool = std.os.windows())
     needs { ui.WindowHost, ui.desktop.Host, Sqlite, Files, std.sys.Fs, std.sys.Process, std.os.Libc } {
     if ev.kind == ui.engine.EV_QUIT { s.quit = true; return }
     if ev.kind == ui.engine.EV_MOVE || ev.kind == ui.engine.EV_DOWN || ev.kind == ui.engine.EV_UP {
@@ -155,6 +192,12 @@ fn route(mut s: App, mut win: ui.Window, mut scene: ui.Scene<Msg>, ev: ui.engine
     if ev.kind == ui.engine.EV_RESIZE {
         resize_window(mut s, mut win, ev.a.to_f32()/16.0, ev.b.to_f32()/16.0)
         scene.invalidate()
+    }
+    // Win32 Ctrl+wheel belongs to the whole reader, even before the
+    // first pointer move or when the pointer is over a side panel.
+    if windows && ev.kind == ui.engine.EV_SCROLL && ev.b!=0 && (ev.mods & 1u32)!=0 {
+        windows_notches(mut s.win_zoom,ev.b)
+        return
     }
     if ev.kind == ui.engine.EV_SCROLL && wheel(mut s, mut win, mut scene, ev) {
         apply_actions(mut s, mut win, mut scene)

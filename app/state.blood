@@ -52,6 +52,12 @@ enum Msg {
     Quit
 }
 
+struct WindowsZoom {
+    units: i32 = 0
+    steps: i32 = 0
+    due_ns: u64 = 0
+}
+
 struct App {
     store: Store
     docs: Vec<Document>
@@ -101,6 +107,7 @@ struct App {
     actions: Vec<Msg> = []
     mouse_x: f32 = 0.0
     mouse_y: f32 = 0.0
+    win_zoom: WindowsZoom = WindowsZoom {}
     zoom_ns: u64 = 0
     zoom_delta: f32 = 0.0
     animating: bool = false
@@ -165,7 +172,7 @@ fn adjust(mut s: App, change: Format) needs { Sqlite } {
         .Size(n) => s.size = std.num.clamp(s.size.to_i32() + n, 14, 26).to_u64()
         .Width(n) => s.column = std.num.clamp(s.column.to_i32() + n * 50, 500, 900).to_u64()
         .Spacing(n) => s.spacing = std.num.clamp(s.spacing.to_i32() + n, 0, 5).to_u64()
-        .Reset => { s.size = 17; s.spacing = 2; s.column = 700 }
+        .Reset => { s.win_zoom = WindowsZoom {}; s.size = 17; s.spacing = 2; s.column = 700 }
         .Night => {
             s.dark = !s.dark
             set_pref(s.store, "dark", if s.dark { 1 } else { 0 })
