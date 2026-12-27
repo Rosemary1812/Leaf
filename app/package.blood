@@ -31,7 +31,7 @@ Package {
             "new", "objc_autoreleasePoolPop", "objc_autoreleasePoolPush", "objc_getAssociatedObject",
             "objc_getClass", "objc_setAssociatedObject", "objectAtIndex:", "pasteboardItems",
             "path", "registerForDraggedTypes:", "removeObjectAtIndex:", "replyToOpenOrPrint:",
-            "sel_registerName", "setKeyEquivalentModifierMask:", "setSubmenu:", "setTag:",
+            "sel_registerName", "setKeyEquivalentModifierMask:", "setString:forType:", "setSubmenu:", "setTag:",
             "setTarget:", "sharedApplication", "sqlite3_*", "stringForType:",
             "stringWithUTF8String:", "styleMask", "subviews", "tag",
             "visibleFrame", "windows", "xcb_*", "zoom:"

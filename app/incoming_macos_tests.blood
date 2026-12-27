@@ -1,0 +1,54 @@
+namespace leaf
+
+// Standalone items stay in memory. No application, window or shared pasteboard.
+extern service MacDropFixture {
+    @objc("new") fn create(cls: DropObject) -> DropObject
+    @objc("setString:forType:") fn set(item: DropObject, value: DropObject, kind: DropObject) -> u8
+}
+
+priv fn mac_drop_item(text: std.ffi.CStr, kind: DropObject) -> DropObject needs { Incoming, MacDropFixture } {
+    if std.os.target() is .MacOs {
+        let item = Incoming.autorelease(MacDropFixture.create(mac_class(c"NSPasteboardItem")))
+        let value = Incoming.string(mac_class(c"NSString"),text)
+        assert MacDropFixture.set(item,value,kind) != 0
+        return item
+    }
+    DropObject {}
+}
+
+test "macOS drop accepts one local file URL and never substitutes another item" {
+    provide { Incoming } { assert incoming_take(0).is_empty() }
+    if std.os.target() is .MacOs {
+        provide { Incoming, MacDropFixture } {
+            let pool = Incoming.push()
+            defer Incoming.pop(pool)
+            let items = Incoming.empty_list(mac_class(c"NSMutableArray"))
+            let first = mac_drop_item(c"file:///private/tmp/%E4%B8%AD%E6%96%87%20File%23%2B.md",file_type())
+            let second = mac_drop_item(c"file:///private/tmp/other.md",file_type())
+            assert !save_mac_path(drop_items_path(items))
+            Incoming.append(items,first)
+            Incoming.append(items,second)
+            assert !save_mac_path(drop_items_path(items))
+            assert incoming_take(0).is_empty()
+            Incoming.remove_at(items,1)
+            assert save_mac_path(drop_items_path(items))
+            assert !save_mac_path(drop_items_path(Incoming.array(mac_class(c"NSArray"),second)))
+            assert incoming_take(0)=="/private/tmp/中文 File#+.md"
+            assert incoming_take(0).is_empty()
+            let local = mac_drop_item(c"file://localhost/private/tmp/中文%20笔记.md",file_type())
+            assert save_mac_path(drop_items_path(Incoming.array(mac_class(c"NSArray"),local)))
+            assert incoming_take(0)=="/private/tmp/中文 笔记.md"
+
+            let plain = Incoming.string(mac_class(c"NSString"),c"public.utf8-plain-text")
+            let text = mac_drop_item(c"file:///private/tmp/other.md",plain)
+            let web = mac_drop_item(c"https://example.invalid/private/tmp/other.md",file_type())
+            let remote = mac_drop_item(c"file://remote.invalid/private/tmp/other.md",file_type())
+            let lines = mac_drop_item(c"file:///private/tmp/a.md\nfile:///private/tmp/b.md",file_type())
+            let comment = mac_drop_item(c"file:///private/tmp/other.md\r\n# extra",file_type())
+            for item in [text,web,remote,lines,comment] {
+                assert !save_mac_path(drop_items_path(Incoming.array(mac_class(c"NSArray"),item)))
+                assert incoming_take(0).is_empty()
+            }
+        }
+    }
+}

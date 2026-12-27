@@ -57,6 +57,17 @@ priv fn save_mac_path(path: DropObject) -> bool needs { Incoming } {
     false
 }
 
+priv fn mac_file_text(value: DropObject, capacity: u64) -> str needs { Incoming } {
+    if std.os.target() is .MacOs && value.word != 0 {
+        let buf = Vec.filled<u8>(capacity,0)
+        if Incoming.path_bytes(value,mut buf.slice_mut(0,capacity),capacity) != 0 {
+            let n = std.bytes.find_byte(buf.view_of(),0,capacity,0)
+            if n > 0 && n < capacity { return std.text.from_utf8_slice(buf.view_of()[0..n]) ?? "" }
+        }
+    }
+    ""
+}
+
 priv fn take_mac_selection() -> str needs { Incoming } {
     if std.os.target() is .MacOs {
         let owner = mac_class(c"NSString")
@@ -66,13 +77,8 @@ priv fn take_mac_selection() -> str needs { Incoming } {
         let pool = Incoming.push()
         defer Incoming.pop(pool)
         defer Incoming.associate(owner,key,0,0)
-        let buf = Vec.filled<u8>(4097,0)
-        if Incoming.path_bytes(path,mut buf.slice_mut(0,4097),4097) != 0 {
-            let n = std.bytes.find_byte(buf.view_of(),0,4097,0)
-            if n > 0 && n < 4097 && buf[0] == 47 {
-                return std.text.from_utf8_slice(buf.view_of()[0..n]) ?? ""
-            }
-        }
+        let text = mac_file_text(path,4097)
+        if text.starts_with("/") { return text }
     }
     ""
 }
@@ -89,10 +95,19 @@ pub fn open_files_cb(_delegate: DropObject, _cmd: u64, app: u64, paths: DropObje
 
 priv fn drop_path(sender: DropObject) -> DropObject needs { Incoming } {
     if std.os.target() is .MacOs {
-        let items = Incoming.items(Incoming.board(sender)) ?? DropObject {}
+        return drop_items_path(Incoming.items(Incoming.board(sender)) ?? DropObject {})
+    }
+    DropObject {}
+}
+
+priv fn drop_items_path(items: DropObject) -> DropObject needs { Incoming } {
+    if std.os.target() is .MacOs {
         if items.word != 0 && Incoming.count(items) == 1 {
             let text = Incoming.value(Incoming.at(items,0),file_type()) ?? DropObject {}
-            if text.word != 0 {
+            // NSURL.path discards a remote file URL's host. Check the entire
+            // single line first, allowing three bytes per escaped path byte.
+            let uri = mac_file_text(text,16+3*4096+1)
+            if !uri.contains("\n") && !uri.contains("\r") && !local_uri(uri).is_empty() {
                 let url = Incoming.url(mac_class(c"NSURL"),text) ?? DropObject {}
                 if url.word != 0 && Incoming.file(url) != 0 { return Incoming.path(url) ?? DropObject {} }
             }
