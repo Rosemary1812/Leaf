@@ -151,13 +151,20 @@ test "Offscreen reader media" {
         assert s.article.style.width > old
         let wide = media_frame(s,mut win,mut scene,output)?
         assert count_patch(wide,true) >= 400*54 && has_wire(wide,s,3)
+        win.set_logical_size(340,960)
         resize_window(mut s,mut win,340.0,960.0)
         scene = ui.Scene.open<Msg>(512,s.width,s.height)
         scene.prefer(.Instant)
         let narrow = media_frame(s,mut win,mut scene,output)?
         assert s.article.rows[1].display.w <= 312.0
         assert count_patch(narrow,true) > 12000 && count_patch(narrow,false) > 12000
-        assert !s.article.rows[3].graph.horizontal && has_wire(narrow,s,3)
+        if (std.sys.Env.var("BLOODSLIDE_MEDIA_CAPTURE") ?? "") == "1" {
+            let _ = std.sys.Fs.copy_file(output,"dist/narrow.png")?
+            let graph = s.article.rows[3].graph
+            std.sys.Stdio.eprintln("Narrow surface ${narrow.w} × ${narrow.h}, column=${metrics(s).column}, nodes=${graph.nodes.len()}, horizontal=${graph.horizontal}, edges=${graph.edges.len()}")
+        }
+        assert !s.article.rows[3].graph.horizontal
+        assert has_wire(narrow,s,3)
 
         std.os.unlink(doc)?
         refresh_media(mut s,mut win,mut monitor)
@@ -175,6 +182,7 @@ test "Offscreen reader media" {
         assert s.article.photos.len() == 1 && s.notice.is_empty()
 
         rejected_media(root,shelf,doc,red)?
+        win.set_logical_size(1092,960)
         resize_window(mut s,mut win,1092.0,960.0)
         scene = ui.Scene.open<Msg>(512,s.width,s.height)
         scene.prefer(.Instant)
