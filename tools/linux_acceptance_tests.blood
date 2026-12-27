@@ -1,0 +1,36 @@
+namespace tools
+
+test "Linux package input requires a local xvfb-run display and its private authority file" {
+    let auth = "/tmp/xvfb-run.t4sQ2w/Xauthority"
+    assert xvfb_session(":99",auth)
+    for bad in ["",":","desktop:0",":9remote"] { assert !xvfb_session(bad,auth) }
+    for bad in ["","/home/runner/.Xauthority","xvfb-run.1/Xauthority","/tmp/xvfb-run.1/log"] {
+        assert !xvfb_session(":99",bad)
+    }
+}
+
+// Test only the evidence reader here. The packaged GUI runs exclusively in
+// the dedicated Linux CI step, never as a side effect of the ordinary suite.
+test "Linux package evidence requires page progress, favorite, index and normal exit preferences" {
+    provide { std.sys.Host, std.os.Libc } {
+        if !(std.os.macos() || std.os.linux()) { return }
+        let root = std.os.temp_dir(if std.os.macos() { "/private/tmp" } else { "/tmp" },"reader-evidence")?
+        defer { std.os.remove_all(root) ?? () }
+        let db = "$root/中文 记录.sqlite3"
+        let file = "中文 阅读.md"
+        let sql = "CREATE TABLE prefs(key); CREATE TABLE history(root,path,seen,single_file,pct,star); CREATE TABLE selection(root); CREATE TABLE pages(name,body); INSERT INTO history VALUES('/tmp/中文 阅读.md','中文 阅读.md',1,1,0,1); INSERT INTO selection VALUES('/tmp/中文 阅读.md'); INSERT INTO pages VALUES('中文 阅读.md','冷启动验收');"
+        open_checked(["/usr/bin/sqlite3","-batch","-init","/dev/null",db.clone(),sql])?
+        assert !linux_evidence(db,"/tmp",file,false)?
+        open_checked(["/usr/bin/sqlite3","-batch","-init","/dev/null",db.clone(),"UPDATE history SET pct=67,star=0;"])?
+        assert !linux_evidence(db,"/tmp",file,false)?
+        open_checked(["/usr/bin/sqlite3","-batch","-init","/dev/null",db.clone(),"UPDATE history SET star=1;"])?
+        assert linux_evidence(db,"/tmp",file,false)?
+        assert !linux_evidence(db,"/tmp",file,true)?
+        assert !linux_evidence(db,"/other",file,false)?
+        open_checked(["/usr/bin/sqlite3","-batch","-init","/dev/null",db.clone(),
+            "INSERT INTO prefs VALUES('window-width'),('window-height'),('maximized');"])?
+        assert linux_evidence(db,"/tmp",file,true)?
+        open_checked(["/usr/bin/sqlite3","-batch","-init","/dev/null",db.clone(),"DELETE FROM pages;"])?
+        assert !linux_evidence(db,"/tmp",file,true)?
+    }
+}

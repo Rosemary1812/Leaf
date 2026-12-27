@@ -1,0 +1,96 @@
+namespace tools
+
+priv fn xvfb_session(display: str, auth: str) -> bool {
+    if !display.starts_with(":") || display.len()<2 || !auth.starts_with("/") ||
+       !auth.contains("/xvfb-run.") || !auth.ends_with("/Xauthority") { return false }
+    for i in 1..display.len() {
+        if display.byte(i)<48 || display.byte(i)>57 { return false }
+    }
+    true
+}
+
+// Xvfb has no window manager. Check _NET_WM_PID on the visible window
+// before using the same focus and XTEST path as the in-process reader test.
+priv fn linux_reader_window(pid: u32) -> u32 needs { std.sys.Process, std.sys.Stdio } fails { std.sys.IoError } {
+    let out = open_command(["/usr/bin/xdotool","search","--onlyvisible","--name","^Bloodslide"])?
+    if out.status is .Code(1) && out.stdout.is_empty() { return 0 }
+    let id = out.stdout.trim()
+    if !(out.status is .Code(0)) || !unique_xid(id) {
+        fail std.sys.io(.Invalid,"expected one X11 reader, got '$id' ${out.stderr}")
+    }
+    let owner = xdo(["getwindowpid",id.clone()])?
+    if owner!="$pid" { fail std.sys.io(.Invalid,"X11 window $id belongs to $owner, expected $pid") }
+    std.num.parse_u32(id) ?? 0
+}
+
+// A separate read-only connection proves that the running packaged reader
+// committed the page turn, favorite and the index for this exact document.
+priv fn linux_evidence(db: str, dir: str, file: str, closed: bool) -> bool
+    needs { std.sys.Process } fails { std.sys.IoError } {
+    let query = "SELECT h.root,h.path,(SELECT count(*) FROM prefs WHERE key IN ('window-width','window-height','maximized')) FROM selection s JOIN history h ON s.root=h.root JOIN pages p ON p.name=lower(h.path) WHERE h.single_file=1 AND h.seen>0 AND h.star=1 AND h.pct BETWEEN 1 AND 9999 AND instr(p.body,'冷启动验收')>0;"
+    let row = open_command(["/usr/bin/sqlite3","-batch","-init","/dev/null","-readonly","-cmd",".timeout 500",db.clone(),query])?
+    if !(row.status is .Code(0)) { fail std.sys.io(.Invalid,"sqlite3: ${row.stderr}") }
+    let count: u64 = if closed { 3 } else { 0 }
+    row.stdout.trim()=="$dir/$file|$file|$count"
+}
+
+priv fn drive_linux_reader(mut child: std.sys.IoChild, started: u64, dir: str, file: str)
+    needs { std.sys.Env, std.sys.Clock, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError } {
+    let pid = child.pid()
+    let deadline = started+30_000_000_000
+    let xid = loop {
+        if child.try_wait()? is .Some(status) { fail std.sys.io(.Invalid,"reader quit before mapping: $status") }
+        let id = linux_reader_window(pid)?
+        if id!=0 { break id }
+        if std.sys.Clock.now()>=deadline { fail std.sys.io(.Invalid,"reader $pid did not map a visible X11 window") }
+        std.sys.Clock.sleep(std.time.millis(25))
+    }
+    let visible = (std.sys.Clock.now()-started)/1000
+    if !xvfb_key(xid,"Next") || !xvfb_key(xid,"ctrl+d") { fail std.sys.io(.Invalid,"PageDown or Ctrl+D failed") }
+    let db = "$dir/state/leaf/library.sqlite3"
+    loop {
+        if child.try_wait()? is .Some(status) { fail std.sys.io(.Invalid,"reader quit before bookmarking: $status") }
+        if linux_evidence(db,dir,file,false)? { break }
+        if std.sys.Clock.now()>=deadline { fail std.sys.io(.Invalid,"reader did not save progress and favorite for $file") }
+        std.sys.Clock.sleep(std.time.millis(25))
+    }
+    let response = (std.sys.Clock.now()-started)/1000
+    std.sys.Stdio.eprintln("Linux package pid=$pid xid=$xid process_to_visible_us=$visible process_to_page_and_star_us=$response")
+    if linux_reader_window(pid)?!=xid || !xvfb_key(xid,"ctrl+q") { fail std.sys.io(.Invalid,"Ctrl+Q failed") }
+    let exit = child.wait_within(8_000_000_000)?
+    if !(exit is .Some(.Code(0))) { fail std.sys.io(.Invalid,"reader failed to quit normally: $exit") }
+    if !linux_evidence(db,dir,file,true)? { fail std.sys.io(.Invalid,"missing saved progress, favorite or window preferences") }
+}
+
+fn linux_open() needs { std.sys.Env, std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.os.Libc }
+    fails { std.sys.IoError } {
+    let display = std.sys.Env.var("DISPLAY") ?? ""
+    let auth = std.sys.Env.var("XAUTHORITY") ?? ""
+    if !std.os.linux() || (std.sys.Env.var("CI") ?? "")!="true" ||
+       (std.sys.Env.var("GITHUB_ACTIONS") ?? "")!="true" || (std.sys.Env.var("RUNNER_OS") ?? "")!="Linux" ||
+       (std.sys.Env.var("BLOODSLIDE_LINUX_PACKAGE_TEST") ?? "")!="1" || !xvfb_session(display,auth) {
+        fail std.sys.io(.Invalid,"linux-open requires an isolated xvfb-run on Linux GitHub Actions")
+    }
+    let exe = std.sys.Fs.resolve("dist/中文 路径/Bloodslide")?
+    let dir = "/tmp/bloodslide-linux-${std.sys.Process.pid()}"
+    if (try std.os.mkdir(dir,448)).is_err() { fail std.sys.io(.Exists,dir) }
+    defer { std.os.remove_all(dir) ?? () }
+    for name in ["home","state","cache","runtime","config"] {
+        if (try std.os.mkdir("$dir/$name",448)).is_err() { fail std.sys.io(.Invalid,"$dir/$name") }
+    }
+    let file = "中文 阅读.md"
+    let text = "# 冷启动验收\n\n"
+    for i in 1..97 { text.push("第 $i 段，翻页后收藏本篇。\n\n") }
+    std.sys.write_text("$dir/$file",text)?
+    let cmd = std.sys.command(exe)
+    std.sys.arg(mut cmd,"$dir/$file")
+    cmd.cwd = dir.clone()
+    cmd.env = .Some(["DISPLAY=$display","XAUTHORITY=$auth","HOME=$dir/home","XDG_STATE_HOME=$dir/state",
+        "XDG_CACHE_HOME=$dir/cache","XDG_RUNTIME_DIR=$dir/runtime","XDG_CONFIG_HOME=$dir/config",
+        "PATH=/usr/bin:/bin","LC_ALL=C.UTF-8"])
+    let streams = std.sys.SpawnOptions { stdin:.Null, stdout:.Inherit, stderr:.Inherit, own_group:true, reset_sigpipe:true }
+    let started = std.sys.Clock.now()
+    let child = std.sys.spawn_io(cmd,streams)?
+    defer std.sys.IoChild.abort(move child)
+    drive_linux_reader(mut child,started,dir,file)?
+}
