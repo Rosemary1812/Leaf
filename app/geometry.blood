@@ -18,7 +18,7 @@ struct Geometry {
     column: f32
 }
 
-fn geometry(width: f32, height: f32, column: u64, shelf: bool, outline: bool, find: bool) -> Geometry {
+priv fn geometry(width: f32, height: f32, column: u64, shelf: bool, outline: bool, find: bool) -> Geometry {
     let left = if shelf { if width < 620.0 { width } else { SHELF } } else { 0.0 }
     let right = if outline && !shelf { if width < 620.0 { width } else { OUTLINE } }
         else if outline && width >= 970.0 { OUTLINE } else { 0.0 }

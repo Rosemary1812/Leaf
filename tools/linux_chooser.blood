@@ -12,16 +12,15 @@ priv fn picker_xid() -> str needs { std.sys.Process, std.sys.Stdio } {
 }
 
 priv fn trace_picker(tag: str) needs { std.sys.Process, std.sys.Stdio, std.sys.Fs } {
-    let _ = try run(["import","-window","root","dist/picker-$tag.png"])
+    if (try run(["import","-window","root","dist/picker-$tag.png"])) is .Err(err) { std.sys.Stdio.eprintln("$err") }
     let tree = output(["xwininfo","-root","-tree"]) ?? ""
-    let _ = try std.sys.write_text("dist/picker-$tag.txt",tree)
+    if (try std.sys.write_text("dist/picker-$tag.txt",tree)) is .Err(err) { std.sys.Stdio.eprintln("$err") }
 }
 
 fn drive_picker(path: str) needs { std.sys.Env, std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError } {
     if !std.os.linux() || (std.sys.Env.var("CI") ?? "")!="true" ||
         (std.sys.Env.var("BLOODSLIDE_CHOOSER_TEST") ?? "")!="1" ||
-        !(std.sys.Env.var("XAUTHORITY") ?? "").contains("xvfb-run.") ||
-        !(std.sys.Env.var("DISPLAY") ?? "").starts_with(":") ||
+        !xvfb_session(std.sys.Env.var("DISPLAY") ?? "",std.sys.Env.var("XAUTHORITY") ?? "") ||
         !(path=="cancel" || (path.starts_with("/tmp/shelf.bloodslide.") &&
           (path.ends_with("/solo file.md") || path.ends_with("/shelf")))) {
         fail std.sys.io(.Invalid,"requires an isolated Xvfb picker fixture")
@@ -43,19 +42,34 @@ fn drive_picker(path: str) needs { std.sys.Env, std.sys.Clock, std.sys.Fs, std.s
     let _ = xdo(["key","ctrl+l"])?
     std.sys.Clock.sleep(std.time.millis(280))
     let _ = xdo(["key","ctrl+a"])?
-    let _ = xdo(["type","--delay","8",path.clone()])?
-    std.sys.Clock.sleep(std.time.millis(600))
+    // Browse the fixture parent. Pressing Return on a full file path can
+    // leave GTK focused on its first subdirectory instead of opening the file.
+    let parent = std.path.parent(path) ?? ""
+    let _ = xdo(["type","--delay","8","$parent/"])?
+    std.sys.Clock.sleep(std.time.millis(500))
     let _ = xdo(["key","Return"])?
     std.sys.Clock.sleep(std.time.millis(650))
     if picker_xid()!=id { return }
-    // Entering a directory navigates into it on some versions of GTK.
-    // Accept the current directory using Zenity's default action.
-    trace_picker("entered")
-    let _ = xdo(["key","alt+o"])?
-    std.sys.Clock.sleep(std.time.millis(400))
-    if picker_xid()!=id { return }
-    let _ = xdo(["key","Return"])?
-    std.sys.Clock.sleep(std.time.millis(600))
+    // The private directory contains exactly one folder and one Markdown file.
+    // In folder mode "Open" accepts the selection, Return would descend into it.
+    let _ = xdo(["key",if path.ends_with("/shelf") { "Home" } else { "End" }])?
+    std.sys.Clock.sleep(std.time.millis(250))
+    let geometry = xdo(["getwindowgeometry","--shell",id.clone()])?
+    let width = 0u32
+    let height = 0u32
+    for line in geometry.split("\n") {
+        if line.starts_with("WIDTH=") { width = std.num.parse_u32(line[6..line.len()]) ?? 0 }
+        if line.starts_with("HEIGHT=") { height = std.num.parse_u32(line[7..line.len()]) ?? 0 }
+    }
+    if width<200 || height<100 {
+        let _ = xdo(["key","Escape"])?
+        fail std.sys.io(.Invalid,"no usable GTK file chooser")
+    }
+    let tag = if path.ends_with("/shelf") { "folder" } else { "file" }
+    trace_picker(tag)
+    let _ = xdo(["mousemove","--window",id.clone(),"${width-40}","${height-29}"])?
+    let _ = xdo(["click","1"])?
+    std.sys.Clock.sleep(std.time.millis(700))
     if picker_xid()!=id { return }
     trace_picker("blocked")
     let _ = xdo(["key","Escape"])?

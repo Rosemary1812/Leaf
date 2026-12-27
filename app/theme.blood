@@ -1,7 +1,6 @@
 namespace leaf
 
 // Each palette supplies foreground/background pairs for the whole window.
-@derive(Copy)
 struct Palette {
     paper: ui.Color
     side: ui.Color
@@ -18,7 +17,7 @@ struct Palette {
     hit_text: ui.Color
 }
 
-fn palette(plum: bool, night: bool) -> Palette {
+priv fn palette(plum: bool, night: bool) -> Palette {
     if plum && night {
         Palette {
             paper: ui.Color.from_rgb(0x25191f, 1.0),

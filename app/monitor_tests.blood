@@ -74,8 +74,7 @@ test "edits during indexing survive observer startup with identical size and mti
         let root = visible_fixture()?
         defer { std.os.remove_all(root) ?? () }
         let path = "$root/one.md"
-        for single in [true,false] {
-            let target = if single { path.clone() } else { root.clone() }
+        for (single,target) in [(true,path.clone()),(false,root.clone())] {
             std.sys.Fs.write(path,std.bytes.of_str("# First"))?
             let original = std.sys.Fs.stat(path)?
             let seed = WatchSeed {}

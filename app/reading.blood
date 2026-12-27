@@ -102,7 +102,7 @@ fn read_page(mut s: App) {
     if s.width < 620.0 { s.shelf = false; s.outline = false }
 }
 
-fn display(mut s: App, mut win: ui.Window, index: u64, same: bool, cleared: bool)
+priv fn display(mut s: App, mut win: ui.Window, index: u64, same: bool, cleared: bool)
     needs { Sqlite, Files, std.sys.Fs, std.os.Libc, ui.WindowHost } {
     if index >= s.docs.len() { return }
     s.notice = ""

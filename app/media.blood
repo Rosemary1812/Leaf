@@ -225,8 +225,7 @@ priv fn layout_flow(win: ui.Window, source: str, width: f32) -> Flow needs { ui.
     let widest: f32 = 78.0
     let tallest: f32 = 38.0
     let gap: f32 = 38.0
-    for i in 0..graph.nodes.len() {
-        let node = graph.nodes[i]
+    for node in mut graph.nodes {
         ranks = std.num.max(ranks,node.rank.to_u64()+1)
         let w = label_width(win,node.label,14.0)+24.0
         let h: f32 = 38.0
@@ -234,7 +233,7 @@ priv fn layout_flow(win: ui.Window, source: str, width: f32) -> Flow needs { ui.
         if node.shape == 3 { w = std.f32.max(w,46.0); h = w }
         widest = std.f32.max(widest,w)
         tallest = std.f32.max(tallest,h)
-        graph.nodes[i].box = ui.Rect.new(0.0,0.0,std.f32.max(48.0,w),h)
+        node.box = ui.Rect.new(0.0,0.0,std.f32.max(48.0,w),h)
     }
     for edge in graph.edges {
         if !edge.label.is_empty() {

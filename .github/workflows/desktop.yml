@@ -42,7 +42,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y clang-19 lld-19 patchelf libsqlite3-dev libwayland-dev libxcb1-dev libxcb-randr0-dev libxkbcommon-dev libfreetype-dev libharfbuzz-dev libfontconfig-dev mesa-vulkan-drivers fonts-noto-cjk xvfb xauth xdotool zenity libx11-dev imagemagick x11-utils
+          sudo apt-get install -y clang-19 lld-19 patchelf sqlite3 libsqlite3-dev libwayland-dev libxcb1-dev libxcb-randr0-dev libxkbcommon-dev libfreetype-dev libharfbuzz-dev libfontconfig-dev mesa-vulkan-drivers fonts-noto-cjk xvfb xauth xdotool zenity libx11-dev imagemagick x11-utils
           curl -fsSL --retry 3 -o "$RUNNER_TEMP/wgpu.zip" https://github.com/gfx-rs/wgpu-native/releases/download/v29.0.1.1/wgpu-linux-x86_64-release.zip
           echo "95a4d90c071005a98d03eab348beaa6b07e16eb00d1dcdb9f8348f75eb97ec5a  $RUNNER_TEMP/wgpu.zip" | sha256sum -c -
           sudo unzip -o "$RUNNER_TEMP/wgpu.zip" 'include/webgpu/*' 'lib/libwgpu_native.so' -d /usr/local
@@ -73,11 +73,14 @@ jobs:
           if ($IsWindows) { "$sdk/bin" >> $env:GITHUB_PATH } else { $sdk >> $env:GITHUB_PATH }
       - name: Prepare pinned Blood UI SDK
         working-directory: setup
-        run: blood run setup.main
+        run: |
+          blood run setup.main
+          blood lint src
       - name: Check sources
         run: |
           blood --version
           blood check app reader book tools
+          blood lint app reader book tools
       - name: Build native reader
         id: build
         run: blood run tools.main -- build
@@ -126,9 +129,21 @@ jobs:
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: blood run tools.main -- package
       - name: Verify relocated package and render sample documents
+        id: relocation
         if: ${{ !cancelled() && steps.package.outcome == 'success' }}
         run: blood run tools.main -- verify
+      - name: Verify the Linux archive in an isolated X11 session
+        if: ${{ !cancelled() && steps.relocation.outcome == 'success' && runner.os == 'Linux' }}
+        timeout-minutes: 3
+        env:
+          BLOODSLIDE_LINUX_PACKAGE_TEST: '1'
+        run: xvfb-run -a -s "-screen 0 1920x1080x24 -dpi 96" blood run tools.main -- linux-open
+      - name: Verify the Windows archive opens a Chinese document and saves progress
+        if: ${{ !cancelled() && steps.relocation.outcome == 'success' && runner.os == 'Windows' }}
+        timeout-minutes: 3
+        run: blood run tools.main -- windows-open
       - name: Measure the packaged reader on long documents
+        if: ${{ !cancelled() && steps.relocation.outcome == 'success' }}
         timeout-minutes: 5
         run: blood run tools.main -- benchmark
       - name: Exercise LaunchServices, open a second file and save

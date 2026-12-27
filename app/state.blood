@@ -52,6 +52,7 @@ enum Msg {
     Quit
 }
 
+@derive(Copy)
 struct WindowsZoom {
     units: i32 = 0
     steps: i32 = 0

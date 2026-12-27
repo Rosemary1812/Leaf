@@ -6,13 +6,17 @@ test "Finder evidence requires current selection, history scope and edited conte
         if !std.os.macos() { return }
         let dir = std.os.temp_dir("/private/tmp","check-open")?
         defer { std.os.remove_all(dir) ?? () }
-        let db = "$dir/中文 路径.sqlite3"
-        let sql = "CREATE TABLE history(root,path,seen,single_file); CREATE TABLE selection(root); CREATE TABLE pages(name,body); INSERT INTO history VALUES('/tmp/中文 文件.md','中文 文件.md',1,1); INSERT INTO selection VALUES('/tmp/中文 文件.md'); INSERT INTO pages VALUES('中文 文件.md','测试 savededit');"
+        std.sys.Fs.make_dir_all("$dir/state/leaf")?
+        let db = "$dir/state/leaf/library.sqlite3"
+        let sql = "CREATE TABLE history(root,path,seen,single_file); CREATE TABLE selection(root); CREATE TABLE pages(name,body); INSERT INTO history VALUES('$dir/中文 文件.md','中文 文件.md',1,1); INSERT INTO selection VALUES('$dir/中文 文件.md'); INSERT INTO pages VALUES('中文 文件.md','测试 savededit');"
         open_checked(["/usr/bin/sqlite3","-batch","-init","/dev/null",db.clone(),sql])?
-        assert indexed_page(db,"/tmp/中文 文件.md","中文 文件.md","savededit")?
-        assert !indexed_page(db,"/tmp/中文 文件.md","中文 文件.md","firstopen")?
-        assert !indexed_page(db,"/other/中文 文件.md","中文 文件.md","savededit")?
+        assert indexed_page(dir,"中文 文件.md","savededit")?
+        assert !indexed_page(dir,"中文 文件.md","firstopen")?
+        assert !indexed_page(dir,"未选中.md","savededit")?
+        open_checked(["/usr/bin/sqlite3","-batch","-init","/dev/null",db.clone(),"UPDATE selection SET root='/other/中文 文件.md';"])?
+        assert !indexed_page(dir,"中文 文件.md","savededit")?
+        open_checked(["/usr/bin/sqlite3","-batch","-init","/dev/null",db.clone(),"UPDATE selection SET root='$dir/中文 文件.md';"])?
         open_checked(["/usr/bin/sqlite3","-batch","-init","/dev/null",db.clone(),"UPDATE history SET single_file=0;"])?
-        assert !indexed_page(db,"/tmp/中文 文件.md","中文 文件.md","savededit")?
+        assert !indexed_page(dir,"中文 文件.md","savededit")?
     }
 }

@@ -92,7 +92,7 @@ fn position(store: Store,root: str, path: str) -> u64 needs { Sqlite } {
     if pair(s,root,path) && Sqlite.step(s) == SQL_ROW { std.num.min(10000,value(s,0)) } else { 0 }
 }
 
-fn is_star(store: Store,root: str, path: str) -> bool needs { Sqlite } {
+priv fn is_star(store: Store,root: str, path: str) -> bool needs { Sqlite } {
     let s = prepare_sql(store,c"SELECT star FROM history WHERE root=?1 AND path=?2")
     if s.handle == 0 { return false }
     defer finish(s)

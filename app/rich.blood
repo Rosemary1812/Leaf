@@ -250,57 +250,57 @@ priv fn graph_view(mut v: ui.View<Msg>, row: ArticleRow, p: Palette, width: f32,
 
 priv fn code_header(mut v: ui.View<Msg>, row: ArticleRow, i: u64, p: Palette) {
     v.spacer("before",.Fill,.Fixed { pt:row.top-31.0 })
-    let head = v.open_row("header",ui.Box { h:.Fixed { pt:26.0 }, justify:.End })
-    let button = v.style(ui.Style { radius:6.0, hover_bg:.Some(p.hover), pressed_bg:.Some(p.selected) })
-    v.row("copy",ui.Box { w:.Fixed(32.0), h:.Fixed(26.0), style:button }) { mut v =>
-        let _ = v.paint_rect(ui.PaintRect { at:ui.Rect.new(9.0,6.0,9.0,9.0), radius:2.0,
-                                             fill:ui.Color.clear(), border_w:1.6, border_color:p.detail })
-        let _ = v.paint_rect(ui.PaintRect { at:ui.Rect.new(14.0,11.0,9.0,9.0), radius:2.0,
-                                             fill:p.band, border_w:1.6, border_color:p.detail })
+    v.row("header",ui.Box { h:.Fixed { pt:26.0 }, justify:.End }) { mut v =>
+        let button = v.style(ui.Style { radius:6.0, hover_bg:.Some(p.hover), pressed_bg:.Some(p.selected) })
+        v.row("copy",ui.Box { w:.Fixed(32.0), h:.Fixed(26.0), style:button }) { mut v =>
+            let _ = v.paint_rect(ui.PaintRect { at:ui.Rect.new(9.0,6.0,9.0,9.0), radius:2.0,
+                                                 fill:ui.Color.clear(), border_w:1.6, border_color:p.detail })
+            let _ = v.paint_rect(ui.PaintRect { at:ui.Rect.new(14.0,11.0,9.0,9.0), radius:2.0,
+                                                 fill:p.band, border_w:1.6, border_color:p.detail })
+        }
+        v.on_click(.CopyCode(i))
+        v.describe(0u8,"复制代码")
+        v.spacer("inset",.Fixed { pt:8.0 },.Fill)
     }
-    v.on_click(.CopyCode(i))
-    v.describe(0u8,"复制代码")
-    v.spacer("inset",.Fixed { pt:8.0 },.Fill)
-    v.end(move head)
 }
 
-fn article_block(mut v: ui.View<Msg>, a: Article, b: book.Block, i: u64, query: str, active: bool,
+priv fn article_block(mut v: ui.View<Msg>, a: Article, b: book.Block, i: u64, query: str, active: bool,
                  linked: bool, top: f32, bottom: f32) {
     if i >= a.rows.len() { return }
     let row = a.rows[i]
     let width = a.style.width
     let p = palette(a.style.plum,a.style.dark)
-    let style = v.style(ui.Style { clip_children:true })
-    let g = v.open_col_ix(i,ui.Box { w:.Fixed { pt:width }, h:.Fixed { pt:row.height }, align:.Center, style })
-    if b.kind == "rule" {
-        paint_box(mut v,0.0,row.top,width,1.0,0.0,p.rule)
-    } else if !row.graph.nodes.is_empty() {
-        graph_view(mut v,row,p,width,b.text)
-    } else {
-        if b.kind == "quote" {
-            paint_box(mut v,0.0,row.top-4.0,3.0,row.bottom-row.top+8.0,1.5,p.emphasis)
-        } else if b.kind == "th" || b.kind == "tr" {
-            if b.kind == "th" { paint_box(mut v,0.0,row.top-10.0,width,row.bottom-row.top+20.0,0.0,p.band) }
-            paint_box(mut v,0.0,row.bottom+10.0,width,1.0,0.0,p.rule)
-        } else if b.kind == "code" {
-            paint_box(mut v,0.0,row.top-36.0,width,row.bottom-row.top+50.0,10.0,p.band)
-            let lang = if b.lang == "mermaid" { "Mermaid · 源码" } else if b.lang.is_empty() { "纯文本" } else { b.lang.clone() }
-            paint_words(mut v,lang,ui.Rect.new(18.0,row.top-31.0,width-80.0,26.0),ui.Font.sized(12.0,ui.FACE_MEDIUM),p.detail)
-        } else if b.kind == "heading" && b.level == 1 && i == 0 {
-            let chars = a.style.chars
-            let minutes = (chars+349)/350
-            paint_words(mut v,"$chars 字     ·     约 $minutes 分钟",ui.Rect.new(0.0,row.bottom+9.0,width,21.0),ui.Font.sized(13.5,ui.FACE_REGULAR),p.detail)
-        } else if b.unavailable || (!b.image.is_empty() && row.picture.is_none()) {
-            paint_words(mut v,"图片不可用",ui.Rect.new(0.0,row.top-22.0,width,21.0),ui.Font.aligned(13.0,ui.FACE_MEDIUM,.Center),p.detail)
-        }
-        paint_rows(mut v,a,row,p,b,i,query,active,linked,top,bottom)
-        if b.kind == "code" {
-            code_header(mut v,row,i,p)
-        } else if !row.picture.is_none() {
-            v.spacer("before",.Fill,.Fixed { pt:row.top-row.display.h-8.0 })
-            v.image("photo",row.display,row.picture)
-            v.describe(ui.READ_ONLY,b.text)
+    v.col_ix(i,ui.Box { w:.Fixed { pt:width }, h:.Fixed { pt:row.height }, align:.Center,
+        style:v.style(ui.Style { clip_children:true }) }) { mut v =>
+        if b.kind == "rule" {
+            paint_box(mut v,0.0,row.top,width,1.0,0.0,p.rule)
+        } else if !row.graph.nodes.is_empty() {
+            graph_view(mut v,row,p,width,b.text)
+        } else {
+            if b.kind == "quote" {
+                paint_box(mut v,0.0,row.top-4.0,3.0,row.bottom-row.top+8.0,1.5,p.emphasis)
+            } else if b.kind == "th" || b.kind == "tr" {
+                if b.kind == "th" { paint_box(mut v,0.0,row.top-10.0,width,row.bottom-row.top+20.0,0.0,p.band) }
+                paint_box(mut v,0.0,row.bottom+10.0,width,1.0,0.0,p.rule)
+            } else if b.kind == "code" {
+                paint_box(mut v,0.0,row.top-36.0,width,row.bottom-row.top+50.0,10.0,p.band)
+                let lang = if b.lang == "mermaid" { "Mermaid · 源码" } else if b.lang.is_empty() { "纯文本" } else { b.lang.clone() }
+                paint_words(mut v,lang,ui.Rect.new(18.0,row.top-31.0,width-80.0,26.0),ui.Font.sized(12.0,ui.FACE_MEDIUM),p.detail)
+            } else if b.kind == "heading" && b.level == 1 && i == 0 {
+                let chars = a.style.chars
+                let minutes = (chars+349)/350
+                paint_words(mut v,"$chars 字     ·     约 $minutes 分钟",ui.Rect.new(0.0,row.bottom+9.0,width,21.0),ui.Font.sized(13.5,ui.FACE_REGULAR),p.detail)
+            } else if b.unavailable || (!b.image.is_empty() && row.picture.is_none()) {
+                paint_words(mut v,"图片不可用",ui.Rect.new(0.0,row.top-22.0,width,21.0),ui.Font.aligned(13.0,ui.FACE_MEDIUM,.Center),p.detail)
+            }
+            paint_rows(mut v,a,row,p,b,i,query,active,linked,top,bottom)
+            if b.kind == "code" {
+                code_header(mut v,row,i,p)
+            } else if !row.picture.is_none() {
+                v.spacer("before",.Fill,.Fixed { pt:row.top-row.display.h-8.0 })
+                v.image("photo",row.display,row.picture)
+                v.describe(ui.READ_ONLY,b.text)
+            }
         }
     }
-    v.end(move g)
 }

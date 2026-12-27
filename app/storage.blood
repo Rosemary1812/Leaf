@@ -16,7 +16,7 @@ struct Store {
 
 // prepare_v2 sets its output to NULL on errors (including unavailable FTS5).
 // Store the nullable ABI result as a plain C word, separate from handle values.
-@repr(C)
+@repr(C) @derive(Copy)
 struct HandleOut { raw: u64 = 0 }
 
 extern service Sqlite {

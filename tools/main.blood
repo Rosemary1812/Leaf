@@ -138,20 +138,22 @@ fn is_png(data: [u8]) -> bool {
         std.bytes.load_u32_le(data,data.len()-8) == 0x444e4549
 }
 
-fn execute(args: Vec<str>) needs { std.sys.Clock, Resources, MacSession, DesktopDriver, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError } {
+fn execute(args: Vec<str>) needs { std.sys.Clock, Resources, MacSession, WindowsSession, DesktopDriver, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError } {
     if args.len()==2 && args[0]=="drive-picker" { drive_picker(args[1])?; return }
     if args.len() == 1 {
         if args[0] == "build" { build()?; return }
         if args[0] == "package" { package_reader()?; return }
+        if args[0] == "linux-open" { linux_open()?; return }
+        if args[0] == "windows-open" { windows_open()?; return }
         if args[0] == "mac-open" { mac_open()?; return }
         if args[0] == "verify" { verify()?; return }
         if args[0] == "benchmark" { benchmark()?; return }
     }
-    fail std.sys.io(.Invalid, "usage: blood run tools.main -- build | package | verify | benchmark | mac-open")
+    fail std.sys.io(.Invalid, "usage: blood run tools.main -- build | package | verify | benchmark | mac-open | windows-open | linux-open")
 }
 
 pub fn main() -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
-    provide { Resources, MacSession, DesktopDriver, std.os.Libc } {
+    provide { Resources, MacSession, WindowsSession, DesktopDriver, std.os.Libc } {
         match try execute(std.os.args()) {
             .Ok(_) => 0,
             .Err(err) => { std.sys.Stdio.eprintln("${err}"); 1 }

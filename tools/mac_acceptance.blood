@@ -74,11 +74,11 @@ priv fn close_copy(binary: DesktopObject) -> bool needs { MacSession, DesktopDri
     false
 }
 
-priv fn indexed_page(db: str, path: str, file: str, marker: str) -> bool
+priv fn indexed_page(dir: str, file: str, marker: str) -> bool
     needs { std.sys.Process } fails { std.sys.IoError } {
     let query = "SELECT s.root,h.path,p.body FROM selection s JOIN history h ON h.root=s.root JOIN pages p ON p.name=lower(h.path) WHERE h.single_file=1 AND h.seen>0;"
-    let row = open_command(["/usr/bin/sqlite3","-batch","-init","/dev/null","-readonly",db.clone(),query])?
-    row.status is .Code(0) && row.stdout.starts_with("$path|$file|") && row.stdout.contains(marker)
+    let row = open_command(["/usr/bin/sqlite3","-batch","-init","/dev/null","-readonly","$dir/state/leaf/library.sqlite3",query])?
+    row.status is .Code(0) && row.stdout.starts_with("$dir/$file|$file|") && row.stdout.contains(marker)
 }
 
 priv fn wait_page(dir: str, file: str, marker: str, binary: DesktopObject, previous: i32) -> i32
@@ -93,7 +93,7 @@ priv fn wait_page(dir: str, file: str, marker: str, binary: DesktopObject, previ
             fail std.sys.io(.Invalid,"expected the same reader process: $previous -> $pid")
         }
         if pid == 0 || !std.sys.Fs.exists(db)? { continue }
-        if indexed_page(db,"$dir/$file",file,marker)? {
+        if indexed_page(dir,file,marker)? {
             std.sys.Stdio.eprintln("LaunchServices pid $pid: $file ($marker)")
             return pid
         }
@@ -109,8 +109,11 @@ priv fn exercise_copy(dir: str, bundle: str, binary: DesktopObject)
     std.sys.write_text("$dir/$a","# 第一篇\n\nfirstopen\n")?
     std.sys.write_text("$dir/$b","# 第二篇\n\nsecondopen\n")?
     let state = "XDG_STATE_HOME=$dir/state"
+    let start = session_seconds()
     open_checked(["/usr/bin/open","-g","-n","--env",state.clone(),"-a",bundle.clone(),"$dir/$a"])?
     let pid = wait_page(dir,a,"firstopen",binary,0)?
+    let ms = ((session_seconds()-start)*1000.0).to_u64()
+    std.sys.Stdio.eprintln("LaunchServices request to indexed document including 150 ms polling, elapsed_ms=$ms")
     open_checked(["/usr/bin/open","-g","--env",state.clone(),"-a",bundle.clone(),"$dir/$b"])?
     let _ = wait_page(dir,b,"secondopen",binary,pid)?
     std.sys.write_text("$dir/saving.md","# 更新\n\nsavededit\n")?

@@ -96,27 +96,24 @@ test "FTS candidates agree with literal substring search and handle missing FTS"
 }
 
 test "the library closes and reopens an existing private SQLite file" {
-    if !std.os.windows() {
-        provide { std.os.Libc, Files, Sqlite } {
-            let base = if std.os.macos() { "/private/tmp" } else { "/tmp" }
-            let tmp = std.os.temp_dir(base,"bloodslide")?
-            defer { std.os.remove_all(tmp) ?? () }
-            let path = checked_database_path("$tmp/leaf")
-            assert path=="$tmp/leaf/library.sqlite3"
-            let original = init_store(path)
-            assert library_persistent(original)
-            remember_scoped(original,"/中文","位置.md",4235,false)
-            toggle_scoped(original,"/中文","位置.md",false)
-            set_pref(original,"font-size",22)
-            close_library(original)
-            assert checked_database_path("$tmp/leaf")==path
-            let reopened = init_store(path)
-            defer close_library(reopened)
-            assert library_persistent(reopened)
-            assert is_star(reopened,"/中文","位置.md")
-            assert position(reopened,"/中文","位置.md")==4235
-            assert setting(reopened,"font-size",17)==22
-        }
+    provide { std.sys.Host, std.os.Libc, Files, Sqlite } {
+        let tmp = visible_fixture()?
+        defer { std.os.remove_all(tmp) ?? () }
+        let path = checked_database_path("$tmp/leaf")
+        assert path=="$tmp/leaf/library.sqlite3"
+        let original = init_store(path)
+        assert library_persistent(original)
+        remember_scoped(original,"/中文","位置.md",4235,false)
+        toggle_scoped(original,"/中文","位置.md",false)
+        set_pref(original,"font-size",22)
+        close_library(original)
+        assert checked_database_path("$tmp/leaf")==path
+        let reopened = init_store(path)
+        defer close_library(reopened)
+        assert library_persistent(reopened)
+        assert is_star(reopened,"/中文","位置.md")
+        assert position(reopened,"/中文","位置.md")==4235
+        assert setting(reopened,"font-size",17)==22
     }
 }
 
@@ -192,29 +189,28 @@ test "refresh preserves the active document while a save is incomplete" {
 }
 
 test "private state and image reads refuse links without touching their targets" {
-    if !std.os.windows() {
-        provide { std.sys.Host, std.os.Libc, Files } {
-            let root = visible_fixture()?
-            defer { std.os.remove_all(root) ?? () }
-            let path = checked_database_path("$root/leaf")
-            assert !path.is_empty()
-            std.os.link(path,"$root/copy")?
-            assert checked_database_path("$root/leaf").is_empty()
-            std.os.unlink("$root/copy")?
-            std.os.symlink("library.sqlite3","$root/leaf/library.sqlite3-shm")?
-            assert checked_database_path("$root/leaf").is_empty()
-            std.os.symlink("leaf","$root/link")?
-            assert checked_database_path("$root/link").is_empty()
-            std.sys.Fs.write("$root/a.md",std.bytes.of_str("# 标题"))?
-            std.sys.Fs.write("$root/图.jpg",[255u8,216,255,194,0,8,8,0,2,0,3,0])?
-            std.os.symlink("图.jpg","$root/alias.jpg")?
-            assert asset_bytes(root,"a.md","图.jpg").len()==12
-            assert asset_bytes("$root/a.md","a.md","图.jpg").len()==12
-            assert asset_bytes("$root/a.md","b.md","图.jpg").is_empty()
-            assert asset_bytes(root,"a.md","alias.jpg").is_empty()
-            std.os.link("$root/图.jpg","$root/other.jpg")?
-            assert asset_bytes(root,"a.md","图.jpg").is_empty()
-        }
+    if std.os.windows() { return }
+    provide { std.sys.Host, std.os.Libc, Files } {
+        let root = visible_fixture()?
+        defer { std.os.remove_all(root) ?? () }
+        let path = checked_database_path("$root/leaf")
+        assert !path.is_empty()
+        std.os.link(path,"$root/copy")?
+        assert checked_database_path("$root/leaf").is_empty()
+        std.os.unlink("$root/copy")?
+        std.os.symlink("library.sqlite3","$root/leaf/library.sqlite3-shm")?
+        assert checked_database_path("$root/leaf").is_empty()
+        std.os.symlink("leaf","$root/link")?
+        assert checked_database_path("$root/link").is_empty()
+        std.sys.Fs.write("$root/a.md",std.bytes.of_str("# 标题"))?
+        std.sys.Fs.write("$root/图.jpg",[255u8,216,255,194,0,8,8,0,2,0,3,0])?
+        std.os.symlink("图.jpg","$root/alias.jpg")?
+        assert asset_bytes(root,"a.md","图.jpg").len()==12
+        assert asset_bytes("$root/a.md","a.md","图.jpg").len()==12
+        assert asset_bytes("$root/a.md","b.md","图.jpg").is_empty()
+        assert asset_bytes(root,"a.md","alias.jpg").is_empty()
+        std.os.link("$root/图.jpg","$root/other.jpg")?
+        assert asset_bytes(root,"a.md","图.jpg").is_empty()
     }
 }
 
@@ -251,32 +247,31 @@ test "legacy SQLite rows survive an upgrade and concurrent selections stay isola
 }
 
 test "insecure state directories, databases and sidecars stay untouched" {
-    if !std.os.windows() {
-        provide { Files, std.sys.Host, std.os.Libc } {
-            let root = visible_fixture()?
-            defer { std.os.remove_all(root) ?? () }
-            let dir = "$root/leaf"
-            let db = checked_database_path(dir)
-            let d = std.os.DirFd.open_dir_nofollow(dir)?
-            defer std.os.DirFd.close_quiet(move d)
-            std.os.fchmod(d.raw_fd(),493)?
+    if std.os.windows() { return }
+    provide { Files, std.sys.Host, std.os.Libc } {
+        let root = visible_fixture()?
+        defer { std.os.remove_all(root) ?? () }
+        let dir = "$root/leaf"
+        let db = checked_database_path(dir)
+        let d = std.os.DirFd.open_dir_nofollow(dir)?
+        defer std.os.DirFd.close_quiet(move d)
+        std.os.fchmod(d.raw_fd(),493)?
+        assert checked_database_path(dir).is_empty()
+        assert (std.sys.Fs.stat(dir)?.mode & 63)==45
+        std.os.fchmod(d.raw_fd(),448)?
+        let fd = std.os.open_bytes(db,std.sys.open_flags(.ReadWriteNoFollow),0)?
+        defer std.os.close_quiet(move fd)
+        std.os.fchmod(fd.borrow().raw_fd(),420)?
+        assert checked_database_path(dir).is_empty()
+        assert (std.sys.Fs.stat(db)?.mode & 63)==36
+        std.os.fchmod(fd.borrow().raw_fd(),384)?
+        for suffix in ["-journal","-shm","-wal"] {
+            let sidecar = "$db$suffix"
+            std.os.symlink("library.sqlite3",sidecar)?
             assert checked_database_path(dir).is_empty()
-            assert (std.sys.Fs.stat(dir)?.mode & 63)==45
-            std.os.fchmod(d.raw_fd(),448)?
-            let fd = std.os.open_bytes(db,std.sys.open_flags(.ReadWriteNoFollow),0)?
-            defer std.os.close_quiet(move fd)
-            std.os.fchmod(fd.borrow().raw_fd(),420)?
-            assert checked_database_path(dir).is_empty()
-            assert (std.sys.Fs.stat(db)?.mode & 63)==36
-            std.os.fchmod(fd.borrow().raw_fd(),384)?
-            for suffix in ["-journal","-shm","-wal"] {
-                let sidecar = "$db$suffix"
-                std.os.symlink("library.sqlite3",sidecar)?
-                assert checked_database_path(dir).is_empty()
-                std.os.unlink(sidecar)?
-            }
-            assert checked_database_path(dir)==db
+            std.os.unlink(sidecar)?
         }
+        assert checked_database_path(dir)==db
     }
 }
 
