@@ -39,6 +39,7 @@ priv struct FlowEdge {
 }
 priv struct Flow {
     horizontal: bool = false
+    short_turns: bool = false
     height: f32 = 0.0
     nodes: Vec<FlowNode> = []
     edges: Vec<FlowEdge> = []
@@ -232,6 +233,49 @@ priv fn intersects(a: ui.Rect, b: ui.Rect) -> bool {
     a.x < b.right() && b.x < a.right() && a.y < b.bottom() && b.y < a.bottom()
 }
 
+// Shared by the canvas and label placement. Each half starts at a node and
+// ends at the nearest edge of the caption, or the midpoint for a bare wire.
+priv fn wire_half(graph: Flow, caption: ui.Rect, a: ui.canvas.Pt, b: ui.canvas.Pt) -> (ui.canvas.Pt,ui.canvas.Pt) {
+    let end = ui.canvas.Pt.mid(a,b)
+    let control = a
+    // On retry, turn a bare branch earlier so it stays clear of the label
+    // on the middle branch of a fork or join.
+    let tangent: f32 = if graph.short_turns && caption.w==0.0 { 0.10 } else { 0.75 }
+    if graph.horizontal {
+        end.x += if a.x < b.x { -caption.w*0.5 } else { caption.w*0.5 }
+        control.x += (end.x-a.x)*tangent
+    } else {
+        end.y += if a.y < b.y { -caption.h*0.5 } else { caption.h*0.5 }
+        control.y += (end.y-a.y)*tangent
+    }
+    (control,end)
+}
+
+// These quadratics are monotone on both axes. Discard disjoint bounds and
+// subdivide only the pieces close to the text. A single bounding box would
+// also reject ordinary forks whose wires turn away before reaching the label.
+priv fn curve_touches(r: ui.Rect, a: ui.canvas.Pt, c: ui.canvas.Pt, b: ui.canvas.Pt, depth: u64) -> bool {
+    if std.f32.max(a.x,b.x)<r.x || std.f32.min(a.x,b.x)>r.right() ||
+       std.f32.max(a.y,b.y)<r.y || std.f32.min(a.y,b.y)>r.bottom() { return false }
+    if depth==0 || a.x==b.x || a.y==b.y || r.contains(a.x,a.y) || r.contains(b.x,b.y) { return true }
+    let left = ui.canvas.Pt.mid(a,c)
+    let right = ui.canvas.Pt.mid(c,b)
+    let mid = ui.canvas.Pt.mid(left,right)
+    curve_touches(r,a,left,mid,depth-1) || curve_touches(r,mid,right,b,depth-1)
+}
+
+priv fn wire_touches(graph: Flow, edge: FlowEdge, r: ui.Rect) -> bool {
+    let (a,b) = edge_ends(graph,edge)
+    let (ac,ae) = wire_half(graph,edge.caption,a,b)
+    let (bc,be) = wire_half(graph,edge.caption,b,a)
+    if edge.kind!=1 {
+        let arrow = if graph.horizontal { ui.Rect.new(b.x-6.0,b.y-4.0,6.0,8.0) }
+            else { ui.Rect.new(b.x-4.0,b.y-6.0,8.0,6.0) }
+        if intersects(r,arrow) { return true }
+    }
+    curve_touches(r,a,ac,ae,8) || curve_touches(r,b,bc,be,8)
+}
+
 // Keep each label on its own route. A crossing with no room for both
 // captions is better read as selectable Mermaid source.
 priv fn place_flow_labels(mut graph: Flow, width: f32) -> bool {
@@ -245,6 +289,9 @@ priv fn place_flow_labels(mut graph: Flow, width: f32) -> bool {
         for node in graph.nodes { if intersects(r,node.box) { return false } }
         for j in 0..i {
             if !graph.edges[j].label.is_empty() && intersects(r,graph.edges[j].caption) { return false }
+        }
+        for j in 0..graph.edges.len() {
+            if i!=j && wire_touches(graph,graph.edges[j],r.inset(-2.0)) { return false }
         }
         graph.edges[i].caption = r
     }
@@ -290,23 +337,43 @@ priv fn layout_flow(win: ui.Window, source: str, width: f32) -> Flow needs { ui.
     let dx = if graph.horizontal { widest+gap } else { column }
     let dy = tallest + (if graph.horizontal { 16.0 } else { 48.0 })
     graph.height = tallest + dy*(if graph.horizontal { breadth-1 } else { ranks-1 }).to_f32()
-    for i in 0..graph.nodes.len() {
-        let rank = graph.nodes[i].rank
-        let prior: u64 = 0
-        let count: u64 = 0
-        for j in 0..graph.nodes.len() {
-            if graph.nodes[j].rank == rank {
-                count += 1
-                if j < i { prior += 1 }
-            }
-        }
-        let x = if graph.horizontal { rank.to_f32() - (ranks-1).to_f32()*0.5 }
-            else { prior.to_f32() - (count-1).to_f32()*0.5 }
-        let y = if graph.horizontal { prior.to_f32() - (count-1).to_f32()*0.5 }
-            else { rank.to_f32() - (ranks-1).to_f32()*0.5 }
-        let box = graph.nodes[i].box
-        graph.nodes[i].box = ui.Rect.new((width-box.w)*0.5 + dx*x,(graph.height-box.h)*0.5 + dy*y,box.w,box.h)
+    // Preserve declaration order whenever it already fits. For a crossing,
+    // try ordering each rank by its parents' mean position, keeping ties stable.
+    for reorder in [false,true] {
+        graph.short_turns = reorder
+        place_flow_nodes(mut graph,width,ranks,dx,dy,reorder)
+        if place_flow_labels(mut graph,width) { return graph }
     }
-    if !place_flow_labels(mut graph,width) { return Flow {} }
-    graph
+    Flow {}
+}
+
+priv fn place_flow_nodes(mut graph: Flow, width: f32, ranks: u64, dx: f32, dy: f32, reorder: bool) {
+    let order = Vec.filled<f32>(graph.nodes.len(),0.0)
+    for rank in 0..ranks {
+        let members: Vec<u64> = []
+        for i in 0..graph.nodes.len() {
+            if graph.nodes[i].rank.to_u64()!=rank { continue }
+            members.push(i)
+            if !reorder || rank==0 { continue }
+            let count: u64 = 0
+            for edge in graph.edges {
+                if edge.end!=i { continue }
+                let p = graph.nodes[edge.start].box
+                order[i] += if graph.horizontal { p.y+p.h*0.5 } else { p.x+p.w*0.5 }
+                count += 1
+            }
+            if count>0 { order[i] /= count.to_f32() }
+        }
+        let level = rank.to_f32() - (ranks-1).to_f32()*0.5
+        for i in members {
+            let lane = -(members.len()-1).to_f32()*0.5
+            for j in members {
+                if order[j]<order[i] || (order[j]==order[i] && j<i) { lane+=1.0 }
+            }
+            let x = if graph.horizontal { level } else { lane }
+            let y = if graph.horizontal { lane } else { level }
+            let box = graph.nodes[i].box
+            graph.nodes[i].box = ui.Rect.new((width-box.w)*0.5+dx*x,(graph.height-box.h)*0.5+dy*y,box.w,box.h)
+        }
+    }
 }

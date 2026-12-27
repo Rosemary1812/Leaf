@@ -125,11 +125,41 @@ test "wide merge labels keep their order after a narrow column switches orientat
     }
 }
 
-test "overlapping crossing labels fall back to selectable Mermaid source" {
-    let source = "graph LR; A; B; C; D; A -->|左| D; B -->|右| C"
+test "crossing a caption with an unlabelled wire rearranges the destination nodes" {
+    provide { ui.WindowHost } {
+        let win = ui.Window.headless(.Light)
+        for direction in ["LR","TD"] {
+            for wire in ["B --> C","B -->|右| C","B ==> C","B -.-> C"] {
+                let source = "graph $direction; A; B; C; D; A -->|放行| D; $wire"
+                let g = layout_flow(win,source,600.0)
+                assert g.nodes.len()==4 && g.edges.len()==2 && g.horizontal==(direction=="LR")
+                let (a,d) = edge_ends(g,g.edges[0])
+                let (b,c) = edge_ends(g,g.edges[1])
+                if g.horizontal { assert a.y==d.y && b.y==c.y && g.edges[0].caption.bottom()<b.y }
+                else { assert a.x==d.x && b.x==c.x && g.edges[0].caption.right()<b.x }
+            }
+        }
+    }
+}
+
+test "unavoidable crossing labels fall back to selectable Mermaid source" {
+    let source = "graph LR; A; B; C; D; A -->|甲| D; B -->|乙| C; A -->|丙| C; B -->|丁| D"
     let blocks = book.parse("~~~mermaid\n$source\n~~~")
     let a = provide { ui.WindowHost } { test_article(blocks,700.0) }
     assert a.rows[0].graph.nodes.is_empty() && !a.rows[0].lines.is_empty()
     select_article(mut a,blocks)
     assert article_selection(a,blocks)==source
+}
+
+test "unlabelled neighbors of a labelled fork and join still draw as a diagram" {
+    provide { ui.WindowHost } {
+        let win = ui.Window.headless(.Light)
+        for direction in ["LR","TD"] {
+            let simple = "graph $direction; A -->|通过| B; A --> C; B -->|结束| D; C --> D"
+            let middle = "graph $direction; A --> B; A -->|通过| C; A --> D; B --> E; C -->|结束| E; D --> E"
+            let fork = layout_flow(win,simple,600.0)
+            assert fork.nodes.len()==4 && !fork.short_turns
+            assert layout_flow(win,middle,600.0).nodes.len()==5
+        }
+    }
 }

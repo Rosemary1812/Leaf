@@ -175,15 +175,10 @@ priv fn graph_edges(mut ctx: ui.canvas.Ctx, graph: Flow, p: Palette) {
         if edge.label.is_empty() && (a.x == b.x || a.y == b.y) {
             ctx.line(a,b,st)
         } else {
-            // Stop either side of the measured text instead of crossing
-            // the label with the wire. Unlabelled halves meet at the center.
-            let mid = ui.canvas.Pt.mid(a,b)
-            let x = if graph.horizontal { edge.caption.w*0.5 } else { 0.0 }
-            let y = if graph.horizontal { 0.0 } else { edge.caption.h*0.5 }
-            let dx = if graph.horizontal { (mid.x-x-a.x)*0.75 } else { 0.0 }
-            let dy = if graph.horizontal { 0.0 } else { (mid.y-y-a.y)*0.75 }
-            ctx.quad_bezier(a,ui.canvas.Pt.new(a.x+dx,a.y+dy),ui.canvas.Pt.new(mid.x-x,mid.y-y),st)
-            ctx.quad_bezier(ui.canvas.Pt.new(mid.x+x,mid.y+y),ui.canvas.Pt.new(b.x-dx,b.y-dy),b,st)
+            let (ac,ae) = wire_half(graph,edge.caption,a,b)
+            let (bc,be) = wire_half(graph,edge.caption,b,a)
+            ctx.quad_bezier(a,ac,ae,st)
+            ctx.quad_bezier(be,bc,b,st)
         }
         if edge.kind == 1 { continue }
         if graph.horizontal {

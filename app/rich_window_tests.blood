@@ -88,6 +88,27 @@ test "converging flowchart labels stay on their own branch" {
                 }
                 assert changed>12
             }
+            // Remove only the second wire, leaving every node and the label
+            // fixed. No changed pixel should touch the first wire's caption.
+            let cross = "~~~mermaid\ngraph $direction; A; B; C; D; A -->|放行| D; B --> C\n~~~"
+            s.docs = documents([reader.File { path:"cross.md", source:move cross }])
+            display(mut s,mut win,0,false,false)
+            let both = media_frame(s,mut win,mut scene,"$root/cross.png")?
+            if (std.sys.Env.var("BLOODSLIDE_MEDIA_CAPTURE") ?? "")=="1" {
+                assert win.screenshot("dist/cross-$direction.png")
+            }
+            assert s.article.rows[0].graph.edges.len()==2
+            let label = s.article.rows[0].graph.edges[0].caption.offset((g.page-g.column)*0.5,s.article.rows[0].top+BAR)
+            let _ = s.article.rows[0].graph.edges.pop()?
+            let single = media_frame(s,mut win,mut scene,"$root/cross.png")?
+            let width = both.w.to_u64()
+            let changed: u64 = 0
+            for k in 0..both.pixels.len()/4 {
+                if both.pixels[k*4]==single.pixels[k*4] { continue }
+                assert !label.contains((k%width).to_f32(),(k/width).to_f32())
+                changed+=1
+            }
+            assert changed>12
         }
     }
 }
