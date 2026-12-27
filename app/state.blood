@@ -143,18 +143,17 @@ fn load_settings(mut s: App) needs { Sqlite } {
     adapt_panels(mut s)
 }
 
-fn save_window(s: App) needs { Sqlite } {
-    if !s.full {
-        set_pref(s.store, "window-width", s.width.to_u64())
-        set_pref(s.store, "window-height", s.height.to_u64())
-    }
+fn save_window(s: App, bounds: ReaderBounds) needs { Sqlite } {
+    set_pref(s.store, "window-width", bounds.width.to_u64())
+    set_pref(s.store, "window-height", bounds.height.to_u64())
+    set_pref(s.store, "maximized", if bounds.maximized { 1 } else { 0 })
     set_pref(s.store, "sidebar", if s.want_shelf { 1 } else { 0 })
     set_pref(s.store, "outline", if s.want_outline { 1 } else { 0 })
 }
 
 fn bookmark(s: App) needs { Sqlite } {
     if s.loaded && !s.cleared {
-        remember(s.store, shelf_key(s), s.docs[s.doc].path, s.pct)
+        remember_scoped(s.store, shelf_key(s), s.docs[s.doc].path, s.pct, s.file_only)
     }
 }
 

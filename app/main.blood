@@ -11,6 +11,9 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Fs, std.sys.Proc
         if (args.len() == 2 || args.len() == 3) && args[0] == "--headless-render" {
             return render_sample(args[1],if args.len()==3 { args[2] } else { "reading" })
         }
+        if args.len() == 1 && args[0] == "--benchmark" {
+            return if benchmark_reader() && benchmark_collection() { 0 } else { 1 }
+        }
         if args.len() > 1 { usage(); return 2 }
         desktop(if args.len()==1 { args[0] } else { "" })
     }

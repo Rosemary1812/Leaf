@@ -4,16 +4,36 @@ Package {
     deps: [
         Dep { name: "book" }
         Dep { name: "reader", caps: [.Fs], allow_ffi: true }
-        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
-        Dep { name: "ui.tokens", source: .Blood }
-        Dep { name: "ui.desktop", source: .Blood, allow_ffi: true }
-        Dep { name: "image", source: .Blood }
-        Dep { name: "watch", source: .Blood, caps: [.Clock, .Env, .Fs], allow_ffi: true }
+        Dep { name: "ui", allow_ffi: true }
+        Dep { name: "ui.tokens" }
+        Dep { name: "ui.desktop", allow_ffi: true }
+        Dep { name: "image" }
+        Dep { name: "watch", caps: [.Clock, .Env, .Fs], allow_ffi: true }
     ]
     test_deps: [Dep { name: "tools", caps: [.Env, .Fs, .Stdio, .Process], allow_ffi: true }]
     caps: [.Fs, .Stdio, .Env, .Clock, .Process]
     ffi: Ffi {
-        symbols: ["bloodslide_menu_command", "mainMenu", "delegate", "styleMask", "alloc", "initWithTitle:", "autorelease", "insertItemWithTitle:action:keyEquivalent:atIndex:", "setSubmenu:", "addItemWithTitle:action:keyEquivalent:", "setTag:", "tag", "setTarget:", "setKeyEquivalentModifierMask:", "array", "addObject:", "removeObjectAtIndex:", "xcb_*","getpid","free","sqlite3_*","memcpy","geteuid","GetFileAttributesW", "FindWindowExA", "GetWindowThreadProcessId", "GetCurrentThreadId", "SetWindowSubclass", "DefSubclassProc", "DragAcceptFiles", "DragQueryFileW", "DragFinish", "SetPropA", "RemovePropA", "bloodslide_drop_window", "objc_getClass", "sel_registerName", "class_addMethod", "objc_setAssociatedObject", "objc_getAssociatedObject", "objc_autoreleasePoolPush", "objc_autoreleasePoolPop", "bloodslide_open_files", "bloodslide_drag_enter", "bloodslide_drag_receive", "sharedApplication", "replyToOpenOrPrint:", "windows", "contentView", "subviews", "isKindOfClass:", "registerForDraggedTypes:", "arrayWithObject:", "stringWithUTF8String:", "count", "objectAtIndex:", "draggingPasteboard", "pasteboardItems", "stringForType:", "URLWithString:", "isFileURL", "path", "getFileSystemRepresentation:maxLength:"]
+        symbols: [
+            "DefSubclassProc", "DragAcceptFiles", "DragFinish", "DragQueryFileW",
+            "FindWindowExA", "GetCurrentThreadId", "GetDpiForSystem", "GetFileAttributesW",
+            "GetWindowLongPtrW", "GetWindowThreadProcessId", "IsIconic", "IsZoomed",
+            "RemovePropA", "SetPropA", "SetWindowSubclass", "ShowWindow",
+            "SystemParametersInfoW", "URLWithString:", "addItemWithTitle:action:keyEquivalent:", "addObject:",
+            "alloc", "application:openFiles:", "array", "arrayWithObject:",
+            "autorelease", "bloodslide_drag_enter", "bloodslide_drag_receive", "bloodslide_drop_window",
+            "bloodslide_menu_command", "bloodslide_open_files", "class_addMethod", "contentView",
+            "count", "delegate", "draggingPasteboard", "free",
+            "getFileSystemRepresentation:maxLength:", "geteuid", "getpid", "initWithTitle:",
+            "insertItemWithTitle:action:keyEquivalent:atIndex:", "isFileURL", "isKindOfClass:", "isMiniaturized",
+            "isZoomed", "mainMenu", "mainScreen", "memcpy",
+            "new", "objc_autoreleasePoolPop", "objc_autoreleasePoolPush", "objc_getAssociatedObject",
+            "objc_getClass", "objc_setAssociatedObject", "objectAtIndex:", "pasteboardItems",
+            "path", "registerForDraggedTypes:", "removeObjectAtIndex:", "replyToOpenOrPrint:",
+            "sel_registerName", "setKeyEquivalentModifierMask:", "setSubmenu:", "setTag:",
+            "setTarget:", "sharedApplication", "sqlite3_*", "stringForType:",
+            "stringWithUTF8String:", "styleMask", "subviews", "tag",
+            "visibleFrame", "windows", "xcb_*", "zoom:"
+        ]
         macos: Link { frameworks: ["AppKit", "Foundation"], libs: ["sqlite3"] }
         windows: Link { libs: ["winsqlite3", "user32", "kernel32", "shell32", "comctl32"] }
         linux: Link { libs: ["sqlite3", "xcb"] }

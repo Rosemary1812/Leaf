@@ -1,0 +1,6 @@
+Package {
+    name: "setup"
+    entry: "setup.main"
+    caps: [.Env, .Fs, .Process, .Stdio]
+    ffi: Ffi { symbols: [] }
+}

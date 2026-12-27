@@ -1,7 +1,7 @@
 name: Desktop
 on:
   push:
-    branches: [main, codex/blood-all-blood]
+    branches: [main]
   pull_request:
     branches: [main]
   workflow_dispatch:
@@ -71,25 +71,19 @@ jobs:
           New-Item -Type Directory $sdk
           tar -xf "$sdk.archive" -C $sdk
           if ($IsWindows) { "$sdk/bin" >> $env:GITHUB_PATH } else { $sdk >> $env:GITHUB_PATH }
-      - name: Verify locked packages from one shallow upstream checkout
-        shell: pwsh
-        run: |
-          # Blood 0.0.22 uses this URL-derived bare mirror key for anomalyco/blood.
-          # Seed it without partial-clone recursion, then let Blood check every lock hash.
-          $env:BLOOD_PKG_CACHE = "$env:RUNNER_TEMP/blood-pkgs"
-          "BLOOD_PKG_CACHE=$env:BLOOD_PKG_CACHE" >> $env:GITHUB_ENV
-          $mirror = "$env:BLOOD_PKG_CACHE/git/a948e0a4bcb56f2d5d34c30dcbf9486f04fd9b066d1fc6bfe72ab50f6a1551a6.git"
-          git clone --bare --depth=1 --single-branch --branch v0.0.22 https://github.com/anomalyco/blood.git "$mirror"
-          if ((git -C "$mirror" rev-parse HEAD) -ne '0d07ddcf89721ce27cff19f8a346029fc0f28937') { throw 'Unexpected Blood source commit' }
-          blood pkg fetch --offline
+      - name: Prepare pinned Blood UI SDK
+        working-directory: setup
+        run: blood run setup.main
       - name: Check sources
         run: |
           blood --version
-          blood check
+          blood check app reader book tools
       - name: Build native reader
         run: blood run tools.main -- build
       - name: Test native code
-        run: blood test --engine native
+        env:
+          BLOODSLIDE_MEDIA_TEST: '1'
+        run: blood test leaf reader book tools --engine native
       - name: Verify X11 selection transfer under Xvfb
         if: runner.os == 'Linux'
         env:
@@ -143,6 +137,10 @@ jobs:
     runs-on: macos-26
     timeout-minutes: 10
     steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+          sparse-checkout: examples
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           name: Bloodslide-macos-15

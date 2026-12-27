@@ -30,7 +30,7 @@ fn render_sample(path: str, sample: str) -> u8
         let row = s.headings[2]
         let y = s.tops[row]+ui.engine.units(16.0)
         scroll(mut s,y)
-        toggle_star(s.store,shelf_key(s),s.docs[s.doc].path)
+        toggle_scoped(s.store,shelf_key(s),s.docs[s.doc].path,s.file_only)
         update_shelf(mut s)
     }
     if sample == "type" { s.sheet = .Type }

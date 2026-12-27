@@ -1,7 +1,6 @@
 namespace leaf
 
 fn file_dialog(folder: bool) -> Option<str> needs { ui.desktop.Host, std.sys.Process } {
-    if std.os.target() is .Linux { return linux_choose(folder) }
     let options = ui.desktop.OpenFileOptions {
         title: .Some(if folder { "打开文集" } else { "打开 Markdown" })
         can_choose_files: !folder
@@ -11,6 +10,7 @@ fn file_dialog(folder: bool) -> Option<str> needs { ui.desktop.Host, std.sys.Pro
     match try ui.desktop.open_files(options) {
         .Ok(.Some(files)) => if files.is_empty() { .Some("") } else { .Some(files[0].clone()) }
         .Ok(.None) => .Some("")
+        .Err(.Unsupported) => linux_choose(folder)
         .Err(_) => .None
     }
 }
@@ -64,7 +64,7 @@ fn perform(mut s: App, mut win: ui.Window, move msg: Msg)
         .ToggleStar => {
             s.cleared = false
             bookmark(s)
-            toggle_star(s.store, shelf_key(s), s.docs[s.doc].path)
+            toggle_scoped(s.store, shelf_key(s), s.docs[s.doc].path, s.file_only)
             update_shelf(mut s)
         }
         .AskClear => s.sheet = .Confirm

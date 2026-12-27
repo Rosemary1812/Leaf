@@ -150,9 +150,9 @@ fn open_selection(mut s: App, mut win: ui.Window, path: str, requested: str, liv
     if path.is_empty() { return }
     let sample = path == "leaf:samples"
     let root = if sample { "" } else { absolute_path(path) }
-    let file_only = if live { s.file_only } else { !requested.is_empty() && basename(root)==requested }
+    let scope = if live { Option<bool>.Some(s.file_only) } else { selection_scope(s.store,root,requested) }
     let files = if sample { documents(samples()) } else if root.is_empty() { [] }
-        else { import_tracked(root, file_only, if live { requested.clone() } else { "" }, mut s.watch_seed) }
+        else { import_scoped(root, scope, if live { requested.clone() } else { "" }, mut s.watch_seed) }
     if files.is_empty() {
         s.notice = if live { shortcuts("文件暂时不可读，已保留上次内容。可按 Ctrl+R 重试。") }
             else { "未打开文档。请检查路径、权限、文件大小和 UTF-8 编码。" }

@@ -102,7 +102,7 @@ fn switch_section(mut s: App, mut win: ui.Window, section: Section) needs { Sqli
 fn clear_records(mut s: App) needs { Sqlite } {
     if s.sheet != .Confirm { return }
     s.sheet = .Closed
-    if !clear_history(s.store) { s.notice = "暂时无法清空阅读记录，请稍后重试。"; return }
+    if !clear_history(s.store) { s.notice = "未清空记录和索引。请关闭其他窗口重试，或使用支持 FTS5 的版本。"; return }
     s.trail = []
     s.ahead = []
     s.cleared = true

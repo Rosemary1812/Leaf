@@ -40,7 +40,7 @@ fn platform_events(mut s: App, mut win: ui.Window, mut scene: ui.Scene<Msg>, dro
         if code == 0 { break }
         if menu_message(code) is .Some(action) { send(mut s, mut win, mut scene, move action) }
     }
-    if incoming_fullscreen() is .Some(full) && full != s.full {
+    if incoming_fullscreen(drops) is .Some(full) && full != s.full {
         s.full = full
         adapt_panels(mut s)
         reshape(mut s, mut win)
@@ -79,11 +79,16 @@ fn desktop(path: str) -> u8
     defer close_library(store)
     let s = new_app(store)
     load_settings(mut s)
+    let bounds = incoming_bounds(s.width, s.height, setting(s.store,"maximized",0)==1)
+    s.width = bounds.width
+    s.height = bounds.height
+    adapt_panels(mut s)
     let win = reader_window(s)
     if !win.is_open() { std.sys.Stdio.eprintln("Bloodslide needs a graphical desktop."); return 2 }
     defer win.close()
     let drops = incoming_attach()
     defer incoming_close(drops)
+    incoming_restore(drops,bounds)
     let opened = incoming_take(drops)
     initial_document(mut s, mut win, if opened.is_empty() { path } else { opened })
     defer release_article(mut s.article, mut win)
@@ -100,8 +105,9 @@ fn desktop(path: str) -> u8
         paint(mut s, mut win, mut scene)
         let wait_ms: u64 = if scene.wants_frame_now() { 16 } else if s.root.is_empty() { 250 } else { 80 }
         poll_reader(mut s, mut win, mut scene, drops, mut events, wait_ms)
+        if !s.quit { incoming_record(mut bounds,drops,s.width,s.height,s.full) }
     }
     bookmark(s)
-    save_window(s)
+    save_window(s,bounds)
     0
 }

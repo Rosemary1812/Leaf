@@ -1,5 +1,10 @@
 Workspace {
-    members: ["app", "tools", "reader", "book", "vendor/md", "vendor/ansi"]
-    grants: [Grant { via: ["watch","walk"], caps: [.Fs, .Env], allow_ffi: true }]
+    members: [
+        "app","tools","reader","book","vendor/md","vendor/ansi"
+        "pkg/abi", "pkg/ui", "pkg/ui/desktop"
+        "pkg/ui/tokens", "pkg/ui/authority", "pkg/ui/doc"
+        "pkg/ui/handoff", "pkg/ui/render_plan", "pkg/verify"
+        "pkg/image", "pkg/walk", "pkg/watch"
+    ]
     toolchain: "0.0.22"
 }
