@@ -1,6 +1,10 @@
 /* Bloodslide's native GTK boundaries. No URI handlers or shell invocations.
    The program links runtime libraries directly, as in signals.c. */
+#ifdef __APPLE__
+#define _DARWIN_C_SOURCE 1
+#else
 #define _GNU_SOURCE
+#endif
 #include <stdint.h>
 #include <stdbool.h>
 #include <stdlib.h>
@@ -45,6 +49,12 @@ static size_t retained_pixels;
 /* Split at descriptor boundaries. Never pass a slash-containing string to
    openat/fstatat. Recheck the descriptor itself after opening. */
 #ifndef _WIN32
+/* Darwin has no O_PATH. Always pin the directory and refuse symlinks. */
+#ifdef O_PATH
+static const int parent_flags=O_PATH|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC;
+#else
+static const int parent_flags=O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC;
+#endif
 static int parent_of(int base, const char *path, char name[256]) {
     if (base < 0) return -1;
     for (unsigned level=0; level<64; ++level) {
@@ -53,7 +63,7 @@ static int parent_of(int base, const char *path, char name[256]) {
         if (n==0 || n>255 || path[0]=='.' || memchr(path,'\\',n)) break;
         memcpy(name,path,n); name[n]=0;
         if (!end) return base;
-        int next=openat(base,name,O_PATH|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);
+        int next=openat(base,name,parent_flags);
         close(base);
         if (next<0) return -1;
         base=next; path=end+1;
@@ -64,7 +74,7 @@ static int parent_of(int base, const char *path, char name[256]) {
 
 static int selected_parent(const char *root, char name[256], struct stat *st) {
     if (!root || root[0]!='/' || strlen(root)>4096) return -1;
-    int p=parent_of(open("/",O_PATH|O_DIRECTORY|O_CLOEXEC),root+1,name);
+    int p=parent_of(open("/",parent_flags),root+1,name);
     if (p>=0 && fstatat(p,name,st,AT_SYMLINK_NOFOLLOW)!=0) { close(p); return -1; }
     return p;
 }
@@ -75,7 +85,7 @@ static int asset_fd(const char *root,const char *doc,const char *key) {
     int base=selected_parent(root,name,&st);
     if (base<0) return -1;
     if (S_ISDIR(st.st_mode)) {
-        int child=openat(base,name,O_PATH|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);
+        int child=openat(base,name,parent_flags);
         close(base);
         base=child;
     } else if (!S_ISREG(st.st_mode) || st.st_nlink!=1 || strcmp(doc,name)!=0) {
@@ -182,7 +192,7 @@ out:
     return (uintptr_t)widget;
 }
 
-/* On Windows compare the background observer's generation. On Linux poll
+/* On Windows compare the background observer's generation. On POSIX poll
    bounded metadata without following links. Wait for one stable interval
    before refreshing, including after an editor replaces the file. */
 static struct {
@@ -200,8 +210,13 @@ static uint64_t snapshot(bool initial) {
 static uint64_t sample(uint64_t hash,const char *name,const struct stat *st) {
     for (const unsigned char *p=(const unsigned char *)name; *p; ++p)
         hash=(hash^*p)*1099511628211ULL;
+#ifdef __APPLE__
+    struct timespec modified=st->st_mtimespec, changed=st->st_ctimespec;
+#else
+    struct timespec modified=st->st_mtim, changed=st->st_ctim;
+#endif
     uint64_t values[]={st->st_dev,st->st_ino,st->st_size,st->st_nlink,st->st_mode,
-                       st->st_mtim.tv_sec,st->st_mtim.tv_nsec,st->st_ctim.tv_sec,st->st_ctim.tv_nsec};
+                       modified.tv_sec,modified.tv_nsec,changed.tv_sec,changed.tv_nsec};
     for (unsigned i=0;i<sizeof(values)/sizeof(*values);++i) hash=(hash^values[i])*1099511628211ULL;
     return hash;
 }

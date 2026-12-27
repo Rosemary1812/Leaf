@@ -46,13 +46,13 @@ Windows 实机截图，系统缩放 150% · [浅色](docs/screenshots/windows.pn
 | --- | --- |
 | Linux x86-64 | 可[从源码构建](#从源码构建-linux-版)，生成 `dist/Bloodslide` |
 | Windows x64 | 支持[便携版](#windows-x64-便携版)，解压后运行 `Bloodslide.exe` |
-| macOS | 计划适配 |
+| macOS 15+ · Apple Silicon | [下载和使用测试版](docs/macos.md)，解压后打开 `Bloodslide.app` |
 
 ## Features
 
 - **查找与搜索**　Ctrl+F 查找当前文章，Ctrl+K 搜索文集，支持匹配词高亮与段落跳转。
 - **继续阅读**　从最近记录重新打开文章，回到上次阅读的位置。按 Ctrl+D 收藏。
-- **阅读排版**　按 Ctrl+T 调整字号、行距和栏宽，支持浅色与深色主题。Windows 还可以按住 Ctrl 滚动鼠标滚轮。
+- **阅读排版**　按 Ctrl+T 调整字号、行距和栏宽，支持浅色与深色主题。Windows 可按住 Ctrl 滚动鼠标滚轮，Mac 可按住 ⌘ 滚动鼠标或触控板。
 - **技术文档**　支持代码高亮与复制、表格、本地图片、部分 TeX 公式和 Mermaid 流程图。详见 [Markdown 范围](#markdown-范围)。
 - **自动刷新**　在编辑器里保存文件，阅读窗口随之更新。
 - **阅读导航**　按 Alt+← 或 Alt+→ 回到刚看过的位置，按 F11 切换全屏阅读。
@@ -63,7 +63,7 @@ Windows 实机截图，系统缩放 150% · [浅色](docs/screenshots/windows.pn
 | --- | --- |
 | v0.1 · First Slide | Windows 便携版、高 DPI 适配、系统打开方式 |
 | v0.2 · The Collection | 多标签阅读、大文集加载与滚动优化 |
-| v0.3 · Beyond | macOS 适配、系统快速预览、PDF 导出 |
+| v0.3 · Beyond | macOS 正式版、系统快速预览、PDF 导出 |
 
 ## Behind the Name
 
@@ -161,7 +161,7 @@ python tests/windows/upgrade.py old/bin/Leaf.exe dist/Bloodslide/bin/Bloodslide.
 
 ### 本地数据和隐私
 
-- Windows 书库位于 `%LOCALAPPDATA%\Leaf\library.sqlite3`，字体缓存位于相邻的 `fontconfig` 目录。Linux 书库位于 `$XDG_STATE_HOME/leaf/library.sqlite3`，默认使用 `~/.local/state/leaf/library.sqlite3`。它以**未加密**形式保存路径、收藏、阅读进度、外观设置以及最近一次载入的本地文件或目录的可搜索文字。不会修改 Markdown 或图片。若无法安全打开目录或数据库，会尝试用内存保存，界面显示「仅本次会话」。
+- Windows 书库位于 `%LOCALAPPDATA%\Leaf\library.sqlite3`，字体缓存位于相邻的 `fontconfig` 目录。macOS 书库默认位于 `~/Library/Application Support/Bloodslide/library.sqlite3`。Linux 书库位于 `$XDG_STATE_HOME/leaf/library.sqlite3`，默认使用 `~/.local/state/leaf/library.sqlite3`。它以**未加密**形式保存路径、收藏、阅读进度、外观设置以及最近一次载入的本地文件或目录的可搜索文字。不会修改 Markdown 或图片。若无法安全打开目录或数据库，会尝试用内存保存，界面显示「仅本次会话」。
 - 新的本地文集会替换上一个全文索引。再次载入时从磁盘重新解析。SQLite 支持 FTS5 trigram 时以它筛选三个及以上字符的查询，再核对原文。短查询和不支持 FTS5 的环境使用字面子串匹配，索引不可用时直接搜索内存中的内容。
 - 在「最近」点「清空阅读记录」会移除历史、进度和检索索引，保留收藏路径和偏好。已经打开的内容仍然可读。再次主动打开文集会创建索引。这项操作不保证清除系统备份或磁盘残留。文件选择器还可能记录系统自己的最近文件。
 
@@ -177,14 +177,14 @@ python tests/windows/upgrade.py old/bin/Leaf.exe dist/Bloodslide/bin/Bloodslide.
 
 只读取非空 UTF-8 `.md` 和 `.markdown`。跳过隐藏项、符号链接、多重硬链接、非普通文件、含 NUL 或过大的文件。不接受点开头的路径分量、上级目录或文件系统根目录。在 Windows 上，隐藏属性的过滤范围从选中的文件或文件夹开始，上级目录可以带隐藏属性。单篇 1 MiB，扫描合计 16 MiB，最多 256 篇、12 层子目录和 4096 个目录项。Windows 扫描逐项累计，隐藏项与非文档也计入目录项总数。以 UTF-8 计，Windows 文件名和每一级目录名上限均为 255 字节，绝对路径上限为 4096 字节。文本块与表格单元格合计每篇上限 4096 个，文集上限 65536 个。
 
-Windows 使用后台目录变更通知，主线程每 100 毫秒检查版本号，变化稳定一轮后刷新。通知不可用时在后台检查元数据。Linux 每 400 毫秒检查一次。单篇模式只监测选中的文档，图片单独变化时按 Ctrl+R。目录模式同时监测子目录、文档与本地位图。无法完整读取文集时保留上次内容。若当前文档已从文件夹移除但其他文件仍可用，会打开第一篇并提示。载入和索引在主线程处理，大文集可能短暂停顿。
+Windows 使用后台目录变更通知，主线程每 100 毫秒检查版本号，变化稳定一轮后刷新。通知不可用时在后台检查元数据。Linux 和 macOS 每 400 毫秒检查一次。单篇模式只监测选中的文档，图片单独变化时按 Ctrl+R。目录模式同时监测子目录、文档与本地位图。无法完整读取文集时保留上次内容。若当前文档已从文件夹移除但其他文件仍可用，会打开第一篇并提示。载入和索引在主线程处理，大文集可能短暂停顿。
 
 ## 实现和平台
 
 - `app/*.blood` 管理原生控件、状态、排版、搜索、SQLite 语句、Mermaid 解析与布局。`app/signals.c`、`storage.c`、`media.c` 桥接 GTK 回调、系统文件与数据库接口、图像解码、Cairo 绘制和文件监测。
 - `book/` 使用官方 [pkg/md](https://github.com/anomalyco/blood/tree/v0.0.22/pkg/md) 的 `md.parse_events` 与行内事件生成文字、表格和转义的 Pango 标记，另有高亮和公式解析。`reader/` 逐级打开目录并禁止跟随符号链接。`examples/` 全部是合成文档，图表数值也为示例。Python 和 Shell 用于构建或测试。
 - Blood 0.0.22 的 [Linux 文件选择器](https://github.com/anomalyco/blood/blob/v0.0.22/pkg/ui/desktop/desktop_stub.c) 仍返回 Unsupported，因此 Bloodslide 从 Blood 直接调用 GTK 3。系统字体栈包含 SF Pro Text、Inter、PingFang SC、Microsoft YaHei UI 和 Noto Sans CJK SC。包内不分发商业字体。
-- Windows 路径、目录变更通知、图片读取与书库路径集中在 `app/winfs.c`。`app/signals.c` 负责系统缩放、窗口状态和事件桥接。`app/longread.c` 延后排版视口外的长文段落。`app/highlight.c` 在不修改正文标记的情况下高亮搜索词。macOS 仍需独立的构建、文件访问、快捷键与打包适配，尚无可验收版本。Windows 按启动时系统 DPI 布局，未完整验证混合 DPI 多屏、各类中文输入法、WSLg、Wayland 或所有发行版。应用尚未做完整安全审计。
+- Windows 路径、目录变更通知、图片读取与书库路径集中在 `app/winfs.c`。`app/signals.c` 负责系统缩放、窗口状态和事件桥接。`app/longread.c` 延后排版视口外的长文段落。`app/highlight.c` 在不修改正文标记的情况下高亮搜索词。macOS 使用 GTK 3 的 Quartz 后端，`app/macos.m` 负责 Finder 打开方式、系统菜单和快捷键。详见 [macOS 构建与验证](docs/macos.md#从源码构建)。Windows 按启动时系统 DPI 布局，未完整验证混合 DPI 多屏、各类中文输入法、WSLg、Wayland 或所有发行版。应用尚未做完整安全审计。
 
 ## 从源码构建 Linux 版
 

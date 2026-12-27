@@ -217,7 +217,7 @@ fn update_star(s: App) needs { Gtk, Library } {
     let star = is_star(shelf_key(s),s.docs[s.doc].path)
     if star { Gtk.set_icon(s.ui.mark,c"starred-symbolic",1) }
     else { Gtk.set_icon(s.ui.mark,c"non-starred-symbolic",1) }
-    tooltip(s.ui.star,if star { "取消收藏  ·  Ctrl+D" } else { "加入收藏  ·  Ctrl+D" })
+    tooltip(s.ui.star,shortcuts(if star { "取消收藏  ·  Ctrl+D" } else { "加入收藏  ·  Ctrl+D" }))
 }
 
 fn draw_files(mut s: App) needs { Gtk, Library } {
@@ -292,7 +292,7 @@ fn draw_saved(s: App) needs { Gtk } {
         pack(s.ui.files,w)
     }
     if s.saved.is_empty() {
-        let t = if s.section == STARS { "按 Ctrl+D 收藏当前文章" } else { "还没有阅读记录" }
+        let t = if s.section == STARS { shortcuts("按 Ctrl+D 收藏当前文章") } else { "还没有阅读记录" }
         pack(s.ui.files,label(t,"empty"))
     } else if s.section == RECENT {
         pack(s.ui.files,button(CLEAR,"clear","",ButtonText {caption: "清空阅读记录", hint: "保留收藏，清除最近记录和索引" }))

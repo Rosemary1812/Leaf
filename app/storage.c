@@ -1,6 +1,10 @@
 /* A single GTK-thread SQLite connection. Blood supplies the SQL and values.
    Use the stable runtime ABI, just as signals.c does for GTK. */
+#ifdef __APPLE__
+#define _DARWIN_C_SOURCE 1
+#else
 #define _GNU_SOURCE
+#endif
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
@@ -54,7 +58,11 @@ static int state_path(char *out, size_t cap) {
     const char *base = getenv("XDG_STATE_HOME"), *suffix = "/leaf";
     if (!base || !*base) {
         base = getenv("HOME");
+#ifdef __APPLE__
+        suffix = "/Library/Application Support/Bloodslide";
+#else
         suffix = "/.local/state/leaf";
+#endif
     }
     char dirs[PATH_MAX];
     if (!base || base[0]!='/' || !base[1] ||
@@ -66,8 +74,13 @@ static int state_path(char *out, size_t cap) {
     char *save = NULL;
     for (char *part=strtok_r(dirs,"/",&save); part; part=strtok_r(NULL,"/",&save)) {
         if (!strcmp(part,".") || !strcmp(part,"..")) goto done;
-        if (mkdirat(dir,part,0700) && errno!=EEXIST) goto done;
-        int next = openat(dir,part,O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);
+        /* Existing ancestors can be on a read-only system volume. */
+        const int flags = O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC;
+        int next = openat(dir,part,flags);
+        if (next<0 && errno==ENOENT) {
+            if (mkdirat(dir,part,0700) && errno!=EEXIST) goto done;
+            next = openat(dir,part,flags);
+        }
         if (next < 0) goto done;
         close(dir);
         dir = next;

@@ -3,6 +3,9 @@
 #include <stdint.h>
 #include <stddef.h>
 #include <string.h>
+#ifdef __APPLE__
+#include "macos.h"
+#endif
 typedef void *Widget;
 extern int gtk_init_check(int *, char ***);
 extern unsigned long g_signal_connect_data(Widget,const char*,void(*)(void),void*,void(*)(void*,void*),int);
@@ -48,6 +51,9 @@ extern int gtk_css_provider_load_from_data(Widget,const char*,intptr_t,void*);
 extern double g_ascii_strtod(const char*,char**);
 static int dpi=96;
 static int boot_width=1280;
+#ifdef __APPLE__
+static int restore_zoom;
+#endif
 int leaf_init(void) {
 #ifdef _WIN32
     SetProcessDPIAware();
@@ -58,11 +64,17 @@ int leaf_init(void) {
     g_setenv("PANGOCAIRO_BACKEND","fc",0);
     dpi=(int)GetDpiForSystem();
     if (dpi<96 || dpi>480) dpi=96;
+#elif defined(__APPLE__)
+    leaf_mac_environment();
 #endif
-    return gtk_init_check(NULL,NULL);
+    if (!gtk_init_check(NULL,NULL)) return 0;
+#ifdef __APPLE__
+    leaf_mac_start();
+#endif
+    return 1;
 }
 int leaf_native_frame(void) {
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__APPLE__)
     return 1;
 #else
     return 0;
@@ -137,20 +149,74 @@ static int wheel_steps;
 static unsigned wheel_timer;
 static void push(uint32_t id) {
     if (id == 1) closed = 1;
+    // A reset must cancel pending trackpad deltas, including menu and button resets.
+    if (id==28 || id==0x10000u+'0') { wheel_steps=0; wheel_fraction=0; }
     // GTK emits many scroll and resize signals before the reader can redraw.
     if ((id==15 || id==16 || id==18) && tail!=head && queue[(tail-1)%128]==id) return;
     if (tail-head < 128) queue[(tail++) % 128] = id;
 }
 void leaf_emit(uint32_t id) { push(id); }
+#ifdef __APPLE__
+// Finder's Open With uses the same bounded, read-only selection path as a drop.
+int leaf_open_file(const char *path) {
+    if (!path || path[0]!='/' || strlen(path)>=sizeof dropped ||
+        dropped[0] || tail-head>=128 || closed) return 0;
+    memcpy(dropped,path,strlen(path)+1);
+    push(34);
+    return 1;
+}
+#endif
 static void signal_cb(Widget w,void *id) { (void)w; push((uint32_t)(uintptr_t)id); }
 void leaf_watch(Widget w,const char *name,uint32_t id) {
     g_signal_connect_data(w,name,(void(*)(void))signal_cb,(void*)(uintptr_t)id,NULL,0);
 }
 extern Widget gtk_window_get_focus(Widget);
 extern const char *gtk_widget_get_name(Widget);
+#ifdef __APPLE__
+static Widget edit_window;
+// The Quartz backend does not consistently map Command to GTK's editing
+// bindings. Let AppKit's responder chain fall back to the focused GTK widget.
+int leaf_edit(char key,int execute) {
+    extern int g_type_check_instance_is_a(Widget,uintptr_t);
+    extern uintptr_t gtk_editable_get_type(void),gtk_label_get_type(void);
+    extern int gtk_label_get_selectable(Widget);
+    extern void gtk_label_select_region(Widget,int,int);
+    extern void gtk_editable_select_region(Widget,int,int);
+    extern void gtk_editable_cut_clipboard(Widget);
+    extern void gtk_editable_copy_clipboard(Widget);
+    extern void gtk_editable_paste_clipboard(Widget);
+    extern void g_signal_emit_by_name(Widget,const char*,...);
+    Widget focus=edit_window?gtk_window_get_focus(edit_window):NULL;
+    if (!focus) return 0;
+    if (g_type_check_instance_is_a(focus,gtk_editable_get_type())) {
+        if (execute) {
+            if (key=='a') gtk_editable_select_region(focus,0,-1);
+            if (key=='x') gtk_editable_cut_clipboard(focus);
+            if (key=='c') gtk_editable_copy_clipboard(focus);
+            if (key=='v') gtk_editable_paste_clipboard(focus);
+        }
+        return 1;
+    }
+    if ((key=='a' || key=='c') && g_type_check_instance_is_a(focus,gtk_label_get_type()) &&
+        gtk_label_get_selectable(focus)) {
+        if (execute && key=='a') gtk_label_select_region(focus,0,-1);
+        if (execute && key=='c') g_signal_emit_by_name(focus,"copy-clipboard");
+        return 1;
+    }
+    return 0;
+}
+#endif
 static int key_cb(Widget w,void *ev,void *ctx) {
     unsigned key=0, mods=0; (void)w; (void)ctx;
     if (!gdk_event_get_keyval(ev,&key) || !gdk_event_get_state(ev,&mods)) return 0;
+#ifdef __APPLE__
+    // Quartz reports Command as GDK_MOD2_MASK, distinct from Control.
+    if (mods & 16) {
+        if (leaf_mac_key(ev)) return 1;
+        if (key=='+' || key==0xffab) { push(0x10000u + '+'); return 1; }
+        return 0; // let GTK handle editing, selection and input methods
+    }
+#endif
     if (key==0xffc8) { push(33); return 1; } // F11
     if (key==0xffc0) { push((mods&1)?14:13); return 1; } // F3 / Shift+F3
     if ((mods&8) && (key==0xff51 || key==0xff53)) { push(key==0xff51?31:32); return 1; }
@@ -162,7 +228,6 @@ static int key_cb(Widget w,void *ev,void *ctx) {
     if (key==0xffab) key='+';
     if (key==0xffad) key='-';
     if (key==0xffb0) key='0';
-    if (key=='0') { wheel_steps=0; wheel_fraction=0; }
     if (key=='o' || key=='O') key=(mods&1)?'O':'o';
     // Keep text editing shortcuts inside the focused search box.
     if (key>=0xff50 && key<=0xff57) {
@@ -219,9 +284,23 @@ static int zoom_cb(Widget w,void *ev,void *unused) {
     unsigned mods=0;
     int dir;
     double x=0,y=0;
-    if (!gdk_event_get_state(ev,&mods) || !(mods & 4)) return 0;
+    if (!gdk_event_get_state(ev,&mods)) return 0;
+#ifdef __APPLE__
+    // Quartz sends a second, emulated event for precise trackpad scrolling.
+    extern int gdk_event_get_pointer_emulated(void*);
+    if (!(mods & (4|16))) return 0;
+    if (gdk_event_get_pointer_emulated(ev)) return 1;
+#else
+    if (!(mods & 4)) return 0;
+#endif
     if (gdk_event_get_scroll_direction(ev,&dir) && (dir==0 || dir==1)) y=dir==0?-1:1;
-    else if (!gdk_event_get_scroll_deltas(ev,&x,&y)) return 0;
+    else {
+        if (!gdk_event_get_scroll_deltas(ev,&x,&y)) return 0;
+#ifdef __APPLE__
+        // Quartz smooth deltas are in points. Accumulate a short gesture per step.
+        y /= 40.0;
+#endif
+    }
     wheel(-y*UNITS_PER_NOTCH);
     return 1;
 }
@@ -252,6 +331,11 @@ uint64_t leaf_drop(char *out,size_t cap) {
     memcpy(out,dropped,n); dropped[0]=0; return n;
 }
 void leaf_keys(Widget w) {
+#ifdef __APPLE__
+    extern void g_object_add_weak_pointer(Widget,Widget*);
+    edit_window=w;
+    g_object_add_weak_pointer(w,&edit_window);
+#endif
     gtk_drag_dest_set(w,7,NULL,0,2);
     gtk_drag_dest_add_uri_targets(w);
     g_signal_connect_data(w,"drag-data-received",(void(*)(void))drop_cb,NULL,NULL,0);
@@ -272,6 +356,28 @@ void leaf_later(uint32_t id) {
     unsigned timer=g_timeout_add(id==42?110:35,later_cb,(void*)(uintptr_t)id);
     if (id==42) reshape_timer=timer;
 }
+#ifdef __APPLE__
+// New blocks start at 1x1. The widget's frame clock pauses while the reader
+// is hidden, and GTK drops its callback if the article is replaced again.
+static int allocated_tick(Widget block,void *clock,void *id) {
+    (void)clock;
+    if (gtk_widget_get_allocated_width(block)<=1) return 1;
+    push((uint32_t)(uintptr_t)id);
+    return 0;
+}
+#endif
+int leaf_allocated_or_notify(Widget block,uint32_t id) {
+#ifdef __APPLE__
+    extern unsigned gtk_widget_add_tick_callback(Widget,int(*)(Widget,void*,void*),void*,void(*)(void*));
+    if (gtk_widget_get_allocated_width(block)<=1) {
+        gtk_widget_add_tick_callback(block,allocated_tick,(void*)(uintptr_t)id,NULL);
+        return 0;
+    }
+#else
+    (void)block; (void)id;
+#endif
+    return 1;
+}
 static size_t copy_text(const char *s,uint8_t *out,size_t cap) {
     size_t n=s?strlen(s):0;
     if (n>cap) return 0;
@@ -282,8 +388,8 @@ uint64_t leaf_input(Widget w,uint8_t *out,size_t cap) {
     return copy_text(gtk_entry_get_text(w),out,cap);
 }
 uint64_t leaf_choose(Widget parent,int folder,const char *title,const char *cancel,const char *ok,uint8_t *out,size_t cap) {
-#ifdef _WIN32
-    // GtkFileChooserNative delegates to the Windows shell on this backend.
+#if defined(_WIN32) || defined(__APPLE__)
+    // GTK delegates to the Windows shell or the Quartz NSOpenPanel.
     extern Widget gtk_file_chooser_native_new(const char*,Widget,int,const char*,const char*);
     extern int gtk_native_dialog_run(Widget);
     extern void gtk_native_dialog_destroy(Widget);
@@ -301,7 +407,9 @@ uint64_t leaf_choose(Widget parent,int folder,const char *title,const char *canc
         gtk_file_chooser_add_filter(d,filter);
     }
     char *s=gtk_native_dialog_run(d)==-3?gtk_file_chooser_get_filename(d):NULL;
+#ifdef _WIN32
     if (s) for (char *p=s;*p;p++) if (*p=='\\') *p='/';
+#endif
     size_t n=copy_text(s,out,cap);
     g_free(s); gtk_native_dialog_destroy(d); g_object_unref(d);
     return n;
@@ -353,6 +461,14 @@ void leaf_frame(Widget window,int dark) {
     BOOL mode=!!dark;
     // Older Windows builds can ignore the optional immersive dark caption.
     DwmSetWindowAttribute(hwnd,20,&mode,sizeof(mode));
+#elif defined(__APPLE__)
+    leaf_mac_appearance(dark);
+    // Quartz only applies zoom to a mapped window. This is the first call
+    // after the reader has shown it. Later calls only update the appearance.
+    if (restore_zoom) {
+        restore_zoom=0;
+        gtk_window_maximize(window);
+    }
 #else
     (void)window; (void)dark;
 #endif
@@ -366,6 +482,9 @@ int leaf_confirm_clear(Widget window) {
     return MessageBoxW(hwnd,L"清空所有最近文档、阅读进度和本地全文索引？\n\n"
         L"收藏、外观设置和原文件都会保留。",L"Bloodslide · 清空阅读记录",
         MB_YESNO|MB_DEFBUTTON2|MB_ICONQUESTION)==IDYES;
+#elif defined(__APPLE__)
+    (void)window;
+    return leaf_mac_confirm_clear();
 #else
     (void)window; return 1;
 #endif
@@ -387,6 +506,12 @@ int leaf_restore(Widget w,int x,int y,int maxim) {
         boot_width=normal_width;
     }
     if (maxim) gtk_window_maximize(w);
+#elif defined(__APPLE__)
+    leaf_mac_size(&x,&y);
+    gtk_window_set_default_size(w,x,y);
+    normal_width=boot_width=x;
+    normal_height=y;
+    restore_zoom=maxim;
 #endif
     return boot_width;
 }
@@ -406,8 +531,21 @@ static void resize_cb(Widget w,void *allocation,void *id) {
     }
     if (width!=last_width) { last_width=width; push((uint32_t)(uintptr_t)id); }
 }
+#ifdef __APPLE__
+// The green traffic light and Mission Control can change fullscreen state
+// without ever sending a reader command. Quartz updates GDK before this signal.
+static int window_state_cb(Widget w,void *event,void *unused) {
+    (void)event; (void)unused;
+    Widget surface=gtk_widget_get_window(w);
+    if (surface) push((gdk_window_get_state(surface)&16)?43:44);
+    return 0;
+}
+#endif
 void leaf_resize(Widget w,uint32_t id) {
     g_signal_connect_data(w,"size-allocate",(void(*)(void))resize_cb,(void*)(uintptr_t)id,NULL,0);
+#ifdef __APPLE__
+    g_signal_connect_data(w,"window-state-event",(void(*)(void))window_state_cb,NULL,NULL,0);
+#endif
 }
 int leaf_position(Widget parent,Widget child) {
     int x=0,y=0;

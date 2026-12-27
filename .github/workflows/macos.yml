@@ -1,0 +1,129 @@
+name: macOS
+
+on:
+  push:
+    branches: [feat/macos-desktop]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  apple-silicon:
+    runs-on: macos-15
+    timeout-minutes: 25
+    outputs:
+      bundle: ${{ steps.bundle.outputs.artifact-id }}
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: 1
+      HOMEBREW_NO_INSTALL_CLEANUP: 1
+      BLOOD_OFFLINE: 1
+      BLOOD_NO_VERDICT_CACHE: 1
+      MACOSX_DEPLOYMENT_TARGET: '15.0'
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Install Blood 0.0.22 and GTK 3
+        run: |
+          sw_vers
+          test "$(uname -m)" = arm64
+          dest="$RUNNER_TEMP/blood"
+          mkdir "$dest"
+          curl -fsSL --retry 3 -o "$dest.tgz" https://github.com/anomalyco/blood/releases/download/v0.0.22/blood-0.0.22-macos-arm64.tar.gz
+          echo "c25990eff1787df0a1be04a66173f5f46c32d0c9c90766ec3b28a70d6f17d5c4  $dest.tgz" | shasum -a 256 -c -
+          tar -xzf "$dest.tgz" -C "$dest"
+          "$dest/blood" --version
+          echo "$dest" >> "$GITHUB_PATH"
+          brew install gtk+3 adwaita-icon-theme librsvg pkgconf
+          pkg-config --modversion gtk+-3.0
+      - name: Compile the reader
+        run: |
+          sh build.sh
+          file dist/Bloodslide
+          otool -L dist/Bloodslide
+          dist/Bloodslide --help
+      - name: Run Blood tests
+        run: |
+          blood check
+          blood lint app reader book
+          blood test --engine native
+          sh tests/reader_check.sh
+      - name: Exercise native file access and storage
+        run: |
+          tmp=$(mktemp -d /private/tmp/bloodslide.XXXXXXXX)
+          trap 'rm -rf "$tmp"' EXIT
+          cc -std=c11 tests/macos/files.c $(pkg-config --libs gtk+-3.0) -lsqlite3 -o "$tmp/files"
+          (cd "$tmp" && ./files)
+      - name: Bundle the application and verify relocation
+        run: |
+          python3 -B -m unittest discover -s tests/macos -p 'test_bundle.py' -v
+          python3 macos/bundle.py
+          test "$(plutil -extract LSMinimumSystemVersion raw dist/Bloodslide.app/Contents/Info.plist)" = 15.0
+          ditto -c -k --keepParent dist/Bloodslide.app dist/Bloodslide-macos-arm64.zip
+          dest="$RUNNER_TEMP/中文 路径"
+          ditto -x -k dist/Bloodslide-macos-arm64.zip "$dest"
+          codesign --verify --deep --strict --verbose=2 "$dest/Bloodslide.app"
+          "$dest/Bloodslide.app/Contents/MacOS/Bloodslide" --help
+      - name: Upload the signed test build
+        id: bundle
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: Bloodslide-macos-arm64
+          path: dist/Bloodslide-macos-arm64.zip
+          compression-level: 0
+          if-no-files-found: error
+      - name: Compile the test-only GTK module
+        run: |
+          clang -dynamiclib -fobjc-arc -framework AppKit -undefined dynamic_lookup \
+            $(pkg-config --cflags gtk+-3.0) tests/macos/window.m -o "$RUNNER_TEMP/window.dylib"
+      - name: Pass the test module to the clean VMs separately from the application
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: macOS-test-module
+          path: ${{ runner.temp }}/window.dylib
+          retention-days: 1
+          if-no-files-found: error
+  clean-launch:
+    needs: apple-silicon
+    if: ${{ !cancelled() && needs.apple-silicon.outputs.bundle != '' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-26]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: Bloodslide-macos-arm64
+      - name: Open a document on a fresh Mac without installing dependencies
+        run: |
+          sw_vers
+          test "$(uname -m)" = arm64
+          if [ ! -e /opt/homebrew/lib/libgtk-3.dylib ]; then echo "No Homebrew GTK 3 installation"; fi
+          dest="$RUNNER_TEMP/移动后的 目录"
+          ditto -x -k Bloodslide-macos-arm64.zip "$dest"
+          codesign --verify --deep --strict "$dest/Bloodslide.app"
+          swiftc -parse-as-library tests/macos/launch.swift -o "$RUNNER_TEMP/open-test"
+          "$RUNNER_TEMP/open-test" "$dest/Bloodslide.app"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: macOS-test-module
+          path: ${{ runner.temp }}/harness
+      - name: Test the real Quartz window without Homebrew GTK
+        env:
+          BLOODSLIDE_TEST_CLIPBOARD: '1'
+        run: |
+          python3 tests/macos/smoke.py "$RUNNER_TEMP/移动后的 目录/Bloodslide.app" \
+            "$RUNNER_TEMP/harness/window.dylib" dist/window
+      - name: Upload window captures
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: ${{ matrix.os }}-window
+          path: dist/window/*.png
+          if-no-files-found: ignore
