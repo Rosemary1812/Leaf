@@ -86,10 +86,15 @@ fn next_match(mut s: App, mut win: ui.Window, back: bool)
     reveal_match(mut s)
 }
 
-fn switch_section(mut s: App, mut win: ui.Window, section: Section) needs { Sqlite, ui.WindowHost } {
-    bookmark(s)
+// Search and navigation can reveal the shelf without changing its saved preference.
+fn show_shelf(mut s: App) {
     s.shelf = true
     if s.width < 970.0 { s.outline = false }
+}
+
+fn switch_section(mut s: App, mut win: ui.Window, section: Section) needs { Sqlite, ui.WindowHost } {
+    bookmark(s)
+    show_shelf(mut s)
     if s.within { s.find_hit = s.hit }
     s.within = false
     s.section = section

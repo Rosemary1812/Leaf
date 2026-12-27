@@ -349,3 +349,70 @@ test "Workflow keeps a manually turned page when a search is open during refresh
         }
     }
 }
+
+test "Keyboard search replaces the previous collection and article queries" {
+    provide { std.sys.Host, std.os.Libc, ui.WindowHost, ui.desktop.Host.Memory, Sqlite, Files } {
+        let store = init_store(":memory:")
+        defer close_library(store)
+        let w = workflow(store,"")
+        w.key(107)
+        w.type_text("植物志")
+        w.key(107)
+        w.type_text("雨天书单")
+        assert w.app.query=="雨天书单" && w.app.matches.len()==1
+        w.key(102)
+        w.type_text("查找")
+        w.key(102)
+        w.type_text("阅读")
+        assert w.app.find_text=="阅读" && w.app.query=="雨天书单"
+        w.key(27,0)
+        w.key(102)
+        w.scene.input_with(mut w.app,.Commit { text:"中文" },draw,on)
+        apply_actions(mut w.app,mut w.win,mut w.scene)
+        assert w.app.find_text=="中文"
+        w.key(27,0)
+        w.key(98)
+        assert !w.app.shelf
+        // Reopen the hidden shelf and type before the next frame.
+        route(mut w.app,mut w.win,mut w.scene,key_event(107,1))
+        w.type_text("植物志")
+        assert w.app.query=="植物志"
+    }
+}
+
+test "Keyboard search ignores empty Enter and keeps the sidebar preference" {
+    provide { std.sys.Host, std.os.Libc, ui.WindowHost, ui.desktop.Host.Memory, Sqlite, Files } {
+        let store = init_store(":memory:")
+        defer close_library(store)
+        let w = workflow(store,"")
+        w.key(98)
+        assert !w.app.shelf && !w.app.want_shelf
+        w.key(107)
+        assert w.app.shelf && !w.app.want_shelf
+        w.key(13,0)
+        assert !w.app.within && w.scene.focused()==search_id()
+        w.type_text("  ")
+        let before = w.app.doc
+        w.key(13,2)
+        assert w.app.doc==before && !w.app.within && w.scene.focused()==search_id()
+        w.key(27,0)
+        assert w.app.shelf && !w.app.want_shelf
+        w.key(103)
+        assert w.app.within && w.scene.focused()==find_id()
+    }
+}
+
+test "Keyboard search returns from a compact collection to the article on one Escape" {
+    provide { std.sys.Host, std.os.Libc, ui.WindowHost, ui.desktop.Host.Memory, Sqlite, Files } {
+        let store = init_store(":memory:")
+        defer close_library(store)
+        let w = workflow(store,"")
+        w.event(ui.engine.EV_RESIZE,480*16,650*16)
+        w.key(107)
+        w.type_text("雨天书单")
+        assert metrics(w.app).page==0.0 && w.app.matches.len()==1
+        w.key(27,0)
+        assert w.app.query.is_empty() && !w.app.shelf && metrics(w.app).page>0.0
+        assert w.scene.focused().is_none() && w.scene.rect_of(page_id()) is .Some(_)
+    }
+}

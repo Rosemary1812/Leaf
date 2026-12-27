@@ -89,19 +89,31 @@ fn apply_actions(mut s: App, mut win: ui.Window, mut scene: ui.Scene<Msg>)
     let pending = move s.actions
     s.actions = []
     for action in pending {
+        let start_find = action is .Next(_) && !s.within && s.query.trim().is_empty()
         let focus: Option<ui.Id> = if action is .Search { .Some(search_id()) }
-            else if action is .Find || (action is .Next(_) && !s.within && s.query.is_empty()) { .Some(find_id()) }
+            else if action is .Find || start_find { .Some(find_id()) }
             else if action is .EndFind || action is .Escape || action is .Show(_) || action is .Jump(_) { .Some(ui.Id.none()) }
             else { Option<ui.Id>.None }
         let previous = s.active
-        if action is .Next(_) && !s.within && s.query.is_empty() {
+        if start_find {
             begin_find(mut s, mut win)
         } else {
             perform(mut s, mut win, action.clone())
         }
         if s.active != previous || action is .Show(_) { keep_heading_visible(mut s) }
         scene.invalidate()
-        if focus is .Some(id) { ui.dispatch_with(mut scene, mut s, .Focus(id), draw, on) }
+        if focus is .Some(id) {
+            ui.dispatch_with(mut scene, mut s, .Focus(id), draw, on)
+            if id.is_none() { continue }
+            let empty = if action is .Search { s.query.is_empty() } else { s.find_text.is_empty() }
+            if empty { continue }
+            // The field owns its selection. A newly opened search bar takes
+            // focus at the next layout, before it can receive Select All.
+            if scene.needs_routes_step() { let _ = scene.step_host_with(s, mut win, draw) }
+            if scene.focused() == id {
+                scene.input_with(mut s, .Key { key: .Char('a'), mods: ui.Mods { cmd: true } }, draw, on)
+            }
+        }
     }
 }
 
@@ -212,8 +224,11 @@ fn route(mut s: App, mut win: ui.Window, mut scene: ui.Scene<Msg>, ev: ui.engine
         return
     }
     if ev.kind == ui.engine.EV_KEY {
-        let editing = scene.focused() == search_id() || scene.focused() == find_id()
-        if shortcut(ui.engine.mac_key(ev.a),ui.engine.mac_mods(ev.mods),editing) is .Some(msg) {
+        let key = ui.engine.mac_key(ev.a)
+        let searching = scene.focused() == search_id()
+        if key is .Enter && searching && s.query.trim().is_empty() { return }
+        let editing = searching || scene.focused() == find_id()
+        if shortcut(key,ui.engine.mac_mods(ev.mods),editing) is .Some(msg) {
             send(mut s, mut win, mut scene, move msg)
             return
         }

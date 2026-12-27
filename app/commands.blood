@@ -88,7 +88,10 @@ fn perform(mut s: App, mut win: ui.Window, move msg: Msg)
         }
         .Search => {
             end_find(mut s, mut win)
-            if !s.shelf { toggle_panel(mut s, true); reshape(mut s, mut win) }
+            if !s.shelf {
+                show_shelf(mut s)
+                reshape(mut s, mut win)
+            }
             s.sheet = .Closed
         }
         .Find => { s.sheet = .Closed; begin_find(mut s, mut win) }
@@ -99,7 +102,10 @@ fn perform(mut s: App, mut win: ui.Window, move msg: Msg)
             s.notice = ""
             if s.sheet != .Closed { s.sheet = .Closed }
             else if s.within { end_find(mut s, mut win) }
-            else if !s.query.is_empty() { edit_query(mut s, mut win, false, "") }
+            else if !s.query.is_empty() {
+                edit_query(mut s, mut win, false, "")
+                if metrics(s).page == 0.0 { read_page(mut s); reshape(mut s, mut win) }
+            }
             else if s.full { s.full = false; adapt_panels(mut s); reshape(mut s, mut win) }
             else if metrics(s).page == 0.0 { read_page(mut s); reshape(mut s, mut win) }
             else { clear_selection(mut s.article) }
