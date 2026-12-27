@@ -534,3 +534,43 @@ test "Enter follows the focused collection field without editing its query" {
         assert w.app.hit==1 && w.app.pinned==.Some(local[1])
     }
 }
+
+test "Minimum thumb and hidden column preserve exact long article jumps" {
+    provide { std.sys.Host, std.os.Libc, ui.WindowHost, ui.desktop.Host.Memory, Sqlite, Files } {
+        let root = visible_fixture()?
+        defer { std.os.remove_all(root) ?? () }
+        let path = "$root/长篇.md"
+        let text = std.text.repeat("## 山路\n\n山路弯弯，过了山腰的茶园，再顺着溪水向前走一段。\n\n",600)
+        std.sys.Fs.write(path,std.bytes.of_str(text))?
+        let store = init_store(":memory:")
+        defer close_library(store)
+        set_pref(store,"window-width",480)
+        set_pref(store,"window-height",650)
+        let w = workflow(store,path)
+        let id = panes_id().child("center").child("body").child("rail")
+        let rail = w.scene.rect_of(id) ?? ui.Rect.zero()
+        let span = extent(w.app)
+        assert rail.h>300.0 && rail.h*rail.h/(rail.h+ui.engine.points(span))<24.0
+        let x = ((rail.x+rail.w*0.5)*16.0).to_i32()
+        // Press one point below the top of a minimum-sized thumb.
+        for block in [0u64,279,750,1199] {
+            reveal(mut w.app,block)
+            frame(w.app,mut w.win,mut w.scene)
+            let offset = w.app.page.offset()
+            let y = ((rail.y+(rail.h-24.0)*offset.to_f32()/span.to_f32()+1.0)*16.0).to_i32()
+            w.event(ui.engine.EV_MOVE,x,y)
+            w.event(ui.engine.EV_DOWN,x,y)
+            w.event(ui.engine.EV_UP,x,y)
+            assert w.app.page.offset()==offset && w.app.pinned==.Some(block)
+        }
+        reveal(mut w.app,397)
+        w.key(98)
+        for width in [510i32,350,602,436,550,480] {
+            w.event(ui.engine.EV_RESIZE,width*16,650*16)
+            assert metrics(w.app).page==0.0
+        }
+        w.key(27,0)
+        assert w.app.pinned==.Some(397) && w.app.article.style.width==432.0
+        assert w.app.tops[397]-w.app.page.offset()==ui.engine.units(20.0)
+    }
+}

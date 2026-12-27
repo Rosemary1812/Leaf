@@ -139,7 +139,8 @@ priv fn owned_xwindow(c: u64, windows: [u8], pid: u32) -> u32 needs { Incoming }
 priv fn xwindow(c: u64, root: u32) -> u32 needs { Incoming } {
     if std.os.target() is .Linux {
         let pid = xatom(c,c"_NET_WM_PID")
-        let windows = xread(c,root,xatom(c,c"_NET_CLIENT_LIST"),33,32,0)
+        let listing = xatom(c,c"_NET_CLIENT_LIST")
+        let windows = xread(c,root,listing,33,32,0)
         let listed = owned_xwindow(c,windows.view_of(),pid)
         if listed!=0 { return listed }
 
@@ -152,10 +153,10 @@ priv fn xwindow(c: u64, root: u32) -> u32 needs { Incoming } {
         if count<=0 { return 0 }
         let children = xbytes(Incoming.children(reply),count.to_u64()*4)
         let child = owned_xwindow(c,children.view_of(),pid)
-        if child!=0 || windows.is_empty() { return child }
+        if child!=0 { return child }
         // A reparenting manager may have moved the client under a frame
         // during the round trips above. Consult its updated list once.
-        let updated = xread(c,root,xatom(c,c"_NET_CLIENT_LIST"),33,32,0)
+        let updated = xread(c,root,listing,33,32,0)
         return owned_xwindow(c,updated.view_of(),pid)
     }
     0
