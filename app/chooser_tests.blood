@@ -1,0 +1,114 @@
+namespace leaf
+
+// The production picker blocks in Process.run_status. Start the driver first
+// and let it wait for the real Zenity window on a dedicated Xvfb server.
+// No shell interpolation, clipboard or translated titles are involved.
+priv fn chooser_driver(path: str) -> std.sys.Command {
+    let cmd = std.sys.command("timeout")
+    for arg in ["15s","xdotool","search","--sync","--onlyvisible","--class","[Zz]enity",
+                "windowfocus","--sync","%1","sleep","0.5"] {
+        std.sys.arg(mut cmd,arg)
+    }
+    if path.is_empty() {
+        for arg in ["key","--window","0","Escape"] { std.sys.arg(mut cmd,arg) }
+    } else {
+        // Target the focused GTK widget via XTEST, not an XSendEvent to
+        // the toplevel. Ctrl+L accepts an absolute file or folder path.
+        for arg in ["key","--window","0","ctrl+l","sleep","0.25","key","--window","0","ctrl+a",
+                    "type","--window","0","--args","1","--delay","18",path.clone(),
+                    "sleep","0.5","key","--window","0","Return"] {
+            std.sys.arg(mut cmd,arg)
+        }
+    }
+    cmd
+}
+
+priv fn choose_native(mut s: App, mut win: ui.Window, mut scene: ui.Scene<Msg>, drops: u64,
+                      folder: bool, path: str)
+    needs { tools.DesktopDriver, Incoming, ui.WindowHost, ui.desktop.Host, Sqlite, Files, std.sys.Fs,
+            std.sys.Process, std.sys.Clock, std.os.Libc, std.sys.Stdio } fails { std.sys.IoError } {
+    let shortcut = if folder { "ctrl+shift+o" } else { "ctrl+o" }
+    std.sys.Stdio.eprintln("Chooser $shortcut -> $path")
+    let cmd = std.sys.command("xdotool")
+    for arg in ["search","--onlyvisible","--pid","${std.sys.Process.pid()}","key","--window","%1",shortcut] {
+        std.sys.arg(mut cmd,arg)
+    }
+    assert std.sys.Process.run_status(cmd)?.status is .Code(0)
+    let driver = std.sys.spawn_stdin(chooser_driver(path))?
+    let active = exercise_window(mut s,mut win,mut scene,drops,"",false)
+    let out = std.sys.PipeChild.close(move driver)?
+    if !out.stderr.is_empty() { std.sys.Stdio.eprintln(out.stderr) }
+    assert active && out.status is .Code(0)
+    assert exercise_window(mut s,mut win,mut scene,drops,"",false)
+    assert s.notice.is_empty()
+}
+
+priv fn chooser_click(mut s: App, mut win: ui.Window, mut scene: ui.Scene<Msg>, x: f32, y: f32)
+    needs { Incoming, ui.WindowHost, ui.desktop.Host, Sqlite, Files, std.sys.Fs, std.sys.Process, std.os.Libc } {
+    for kind in [ui.engine.EV_DOWN,ui.engine.EV_UP] {
+        route(mut s,mut win,mut scene,ui.engine.HostEvent {
+            kind, mods:0, a:(x*16.0).to_i32(), b:(y*16.0).to_i32(), t_ns:0 })
+    }
+    let _ = scene.step_host_with(s,mut win,draw)
+}
+
+priv fn chooser_navigation(mut s: App, mut win: ui.Window, mut scene: ui.Scene<Msg>)
+    needs { Incoming, ui.WindowHost, ui.desktop.Host, Sqlite, Files, std.sys.Fs, std.sys.Process, std.os.Libc } {
+    let g = metrics(s)
+    let row = s.article.rows[1]
+    let glyph = row.glyphs[0]
+    let x = g.left+(g.page-g.column)*0.5+glyph.x+glyph.w*0.5
+    let y = BAR+ui.engine.points(s.tops[1])+row.lines[0].y+row.step*0.5
+    chooser_click(mut s,mut win,mut scene,x,y)
+    assert s.docs[s.doc].path == "notes/Birch.md"
+    // First document row below the search box, tabs and collection title.
+    chooser_click(mut s,mut win,mut scene,82.0,BAR+155.0)
+    assert s.docs[s.doc].path == "Alder.md"
+}
+
+test "Linux native choosers" {
+    provide { std.sys.Host, std.os.Libc, ui.WindowHost, ui.desktop.DesktopSys, ui.desktop.Host.Live,
+              Sqlite, Files, Incoming, tools.DesktopDriver } {
+        if !std.os.linux() || (std.sys.Env.var("BLOODSLIDE_CHOOSER_TEST") ?? "") != "1" { return }
+        assert (std.sys.Env.var("CI") ?? "") == "true"
+        assert (std.sys.Env.var("XAUTHORITY") ?? "").contains("xvfb-run.")
+        let root = visible_fixture()?
+        defer { std.os.remove_all(root) ?? () }
+        let solo = "$root/solo file.md"
+        let shelf = "$root/shelf"
+        std.sys.Fs.make_dir_all("$shelf/notes")?
+        std.sys.Fs.write(solo,std.bytes.of_str("# Single document\n\nPrivate fixture.\n"))?
+        std.sys.Fs.write("$shelf/Alder.md",std.bytes.of_str("# Alder\n\n[Browse Birch](notes/Birch.md)\n"))?
+        std.sys.Fs.write("$shelf/notes/Birch.md",std.bytes.of_str("# Birch\n\nAn exact specimen.\n"))?
+
+        let store = init_store(":memory:")
+        defer close_library(store)
+        let s = new_app(store)
+        let win = reader_window(s)
+        assert win.is_open()
+        defer win.close()
+        let drops = incoming_attach()
+        defer incoming_close(drops)
+        initial_document(mut s,mut win,"")
+        defer release_article(mut s.article,mut win)
+        let scene = ui.Scene.open<Msg>(512,s.width,s.height)
+        scene.prefer(.Instant)
+        paint(mut s,mut win,mut scene)
+        assert exercise_window(mut s,mut win,mut scene,drops,"",false)
+        choose_native(mut s,mut win,mut scene,drops,false,solo)?
+        assert s.file_only && s.root == solo && s.docs[s.doc].path == "solo file.md"
+        choose_native(mut s,mut win,mut scene,drops,false,"")?
+        assert s.file_only && s.root == solo
+        choose_native(mut s,mut win,mut scene,drops,true,shelf)?
+        assert !s.file_only && s.root == shelf && s.docs.len() == 2 && s.docs[s.doc].path == "Alder.md"
+        chooser_navigation(mut s,mut win,mut scene)
+        assert exercise_window(mut s,mut win,mut scene,drops,"k",true)
+        assert scene.focused() == search_id()
+        for key in ["s","p","e","c","i","m","e","n"] { assert tools.desktop_key(key,false) }
+        assert exercise_window(mut s,mut win,mut scene,drops,"",false)
+        assert s.query == "specimen" && s.matches.len() == 1
+        assert exercise_window(mut s,mut win,mut scene,drops,"Return",false)
+        assert s.docs[s.doc].path == "notes/Birch.md"
+        assert !exercise_window(mut s,mut win,mut scene,drops,"q",true) && s.quit
+    }
+}
