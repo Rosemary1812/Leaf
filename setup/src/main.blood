@@ -23,7 +23,14 @@ fn install() needs { std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.Stdio, st
     }
     if std.sys.Fs.exists("../pkg")? {
         let stamp = std.sys.Fs.read_text("../pkg/.bloodslide-revision") ?? ""
-        if stamp.trim() == REVISION { return }
+        if stamp.trim() == REVISION {
+            for member in ["ui", "abi", "image", "verify", "walk", "watch", "zip"] {
+                if !std.sys.Fs.exists("../pkg/$member/package.blood")? {
+                    fail std.sys.io(.NotFound, "incomplete SDK, move pkg aside and run setup again")
+                }
+            }
+            return
+        }
         fail std.sys.io(.Exists, "move the existing pkg directory first")
     }
     let repo = std.sys.Env.var("BLOODSLIDE_BLOOD_REPO") ?? "https://github.com/anomalyco/blood.git"
@@ -39,7 +46,7 @@ fn install() needs { std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.Stdio, st
         fail std.sys.io(.Invalid, "unexpected upstream Blood revision")
     }
     let _ = output(["git", git, "archive", "--format=tar", "--output=$dir/sdk.tar", REVISION,
-        "pkg/ui", "pkg/abi", "pkg/image", "pkg/verify", "pkg/walk", "pkg/watch"])?
+        "pkg/ui", "pkg/abi", "pkg/image", "pkg/verify", "pkg/walk", "pkg/watch", "pkg/zip"])?
     let _ = output([if std.os.windows() { "tar.exe" } else { "tar" }, "-xf", "$dir/sdk.tar", "-C", dir.clone()])?
     std.sys.write_text("$dir/pkg/.bloodslide-revision", REVISION)?
     std.sys.Fs.rename("$dir/pkg", "../pkg")?
