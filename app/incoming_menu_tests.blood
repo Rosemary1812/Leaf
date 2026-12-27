@@ -1,0 +1,62 @@
+namespace leaf
+
+test "macOS reader menu preserves text order and retries a full inbox" {
+    provide { std.sys.Host, std.os.Libc, ui.WindowHost, ui.desktop.Host.Memory, Sqlite, Files, Incoming, DelegateFixture } {
+        if !(std.os.target() is .MacOs) || (std.sys.Env.var("BLOODSLIDE_MEDIA_TEST") ?? "")!="1" { return }
+        let pool = Incoming.push()
+        defer Incoming.pop(pool)
+        let delegate = Incoming.autorelease(DelegateFixture.create(mac_class(c"UiAppDelegate")))
+        let item = Incoming.autorelease(DelegateFixture.create(mac_class(c"NSMenuItem")))
+        let store = init_store(":memory:")
+        defer close_library(store)
+        let s = new_app(store)
+        s.offscreen = true
+        let win = ui.Window.open(s.width,s.height,"Bloodslide",.Light,.Headless { scale:.Scale1x })
+        assert win.is_open()
+        defer win.close()
+        bind_reader_menu(delegate,win.host_handle())
+        initial_document(mut s,mut win,"")
+        defer release_article(mut s.article,mut win)
+        let scene = ui.Scene.open<Msg>(512,s.width,s.height)
+        scene.prefer(.Instant)
+        frame(s,mut win,mut scene)
+        let events = event_buffer()
+
+        // Interleave both menu commands and text in one native inbox drain.
+        assert win.post_event(ui.engine.EV_MENU,0,10,0)
+        Incoming.set_tag(item,4)
+        menu_command_cb(delegate,0,item)
+        for ch in "abc".chars() { assert win.post_event(ui.engine.EV_TEXT,0,0,ch.to_i32()) }
+        Incoming.set_tag(item,35)
+        menu_command_cb(delegate,0,item)
+        for ch in "中文".chars() { assert win.post_event(ui.engine.EV_TEXT,0,0,ch.to_i32()) }
+        poll_reader(mut s,mut win,mut scene,delegate.word,mut events,0)
+        assert s.query=="abc" && s.find_text=="中文" && scene.focused()==find_id()
+        assert s.size==17
+
+        // Ordinary shortcuts still pass through the standard key handler.
+        for _ in 0..2 { assert win.post_event(ui.engine.EV_KEY,1,61,0) }
+        poll_reader(mut s,mut win,mut scene,delegate.word,mut events,0)
+        assert s.size==19
+
+        // Fill the real inbox. Reset then increase must run in order, once.
+        let filled = 0u64
+        while filled<1024 && win.post_event(ui.engine.EV_MODS,0,0,0) { filled += 1 }
+        assert filled>0 && filled<1024
+        for tag in [28i64,10i64] {
+            Incoming.set_tag(item,tag)
+            menu_command_cb(delegate,0,item)
+        }
+        assert Incoming.count(pending_commands(delegate))==2
+        for _ in 0..(filled/32+2) {
+            poll_reader(mut s,mut win,mut scene,delegate.word,mut events,0)
+        }
+        assert Incoming.count(pending_commands(delegate))==0 && s.size==18
+        incoming_close(delegate.word)
+        assert pending_commands(delegate).word==0
+        assert Incoming.associated(delegate,Incoming.selector(c"bloodslideWindowHost"))==0
+        menu_command_cb(delegate,0,item)
+        poll_reader(mut s,mut win,mut scene,delegate.word,mut events,0)
+        assert s.size==18
+    }
+}

@@ -17,7 +17,7 @@ priv fn mac_drop_item(text: std.ffi.CStr, kind: DropObject) -> DropObject needs 
 }
 
 test "macOS drop accepts one local file URL and never substitutes another item" {
-    provide { Incoming } { assert incoming_take(0).is_empty() }
+    provide { Incoming } { assert incoming_take(0) is .Idle }
     if std.os.target() is .MacOs {
         provide { Incoming, MacDropFixture } {
             let pool = Incoming.push()
@@ -29,19 +29,19 @@ test "macOS drop accepts one local file URL and never substitutes another item" 
             Incoming.append(items,first)
             Incoming.append(items,second)
             assert !save_mac_path(drop_items_path(items))
-            assert incoming_take(0).is_empty()
+            assert incoming_take(0) is .Idle
             Incoming.remove_at(items,1)
             assert save_mac_path(drop_items_path(items))
             assert !save_mac_path(drop_items_path(Incoming.array(mac_class(c"NSArray"),second)))
-            assert incoming_take(0)=="/private/tmp/中文 File#+.md"
-            assert incoming_take(0).is_empty()
+            assert incoming_take(0) == .Path("/private/tmp/中文 File#+.md")
+            assert incoming_take(0) is .Idle
             let local = mac_drop_item(c"file://localhost/private/tmp/中文%20笔记.md",file_type())
             assert save_mac_path(drop_items_path(Incoming.array(mac_class(c"NSArray"),local)))
-            assert incoming_take(0)=="/private/tmp/中文 笔记.md"
+            assert incoming_take(0) == .Path("/private/tmp/中文 笔记.md")
 
             let literal = mac_drop_item(c"file:///private/tmp/%2520.md",file_type())
             assert save_mac_path(drop_items_path(Incoming.array(mac_class(c"NSArray"),literal)))
-            assert incoming_take(0)=="/private/tmp/%20.md"
+            assert incoming_take(0) == .Path("/private/tmp/%20.md")
 
             let plain = Incoming.string(mac_class(c"NSString"),c"public.utf8-plain-text")
             let text = mac_drop_item(c"file:///private/tmp/other.md",plain)
@@ -51,7 +51,7 @@ test "macOS drop accepts one local file URL and never substitutes another item" 
             let comment = mac_drop_item(c"file:///private/tmp/other.md\r\n# extra",file_type())
             for item in [text,web,remote,lines,comment] {
                 assert !save_mac_path(drop_items_path(Incoming.array(mac_class(c"NSArray"),item)))
-                assert incoming_take(0).is_empty()
+                assert incoming_take(0) is .Idle
             }
         }
     }

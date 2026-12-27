@@ -27,17 +27,38 @@ priv fn menu_action(menu: DropObject, delegate: DropObject, id: i64, title: std.
     }
 }
 
-priv fn install_reader_menu() needs { Incoming } {
+// The SDK protects custom event kinds from eviction when the inbox fills.
+// Leave its own EV_MENU and FD_WAKE_EVENT_KIND for their original consumers.
+priv const READER_MENU: u32 = 0x42534c44 // BSLD
+
+priv fn bind_reader_menu(delegate: DropObject, host: u64) needs { Incoming } {
+    if std.os.target() is .MacOs {
+        let number = Incoming.number(mac_class(c"NSNumber"),host)
+        Incoming.associate(delegate,Incoming.selector(c"bloodslideWindowHost"),number.word,1)
+        let queue = Incoming.empty_list(mac_class(c"NSMutableArray"))
+        Incoming.associate(delegate,Incoming.selector(c"bloodslidePendingCommands"),queue.word,1)
+    }
+}
+
+priv fn unbind_reader_menu(handle: u64) needs { Incoming } {
+    if std.os.target() is .MacOs && handle != 0 {
+        let delegate = DropObject { word:handle }
+        Incoming.associate(delegate,Incoming.selector(c"bloodslideWindowHost"),0,0)
+        Incoming.associate(delegate,Incoming.selector(c"bloodslidePendingCommands"),0,0)
+    }
+}
+
+priv fn install_reader_menu(host: u64) -> u64 needs { Incoming } {
     if std.os.target() is .MacOs {
         let app = Incoming.app(mac_class(c"NSApplication"))
         let bar = Incoming.main_menu(app) ?? DropObject {}
         let delegate = Incoming.delegate(app) ?? DropObject {}
-        if bar.word == 0 || delegate.word == 0 { return }
-        let key = Incoming.selector(c"bloodslideCommands")
-        if Incoming.associated(mac_class(c"NSString"),key) != 0 { return }
-        let queue = Incoming.empty_list(mac_class(c"NSMutableArray"))
-        Incoming.associate(mac_class(c"NSString"),key,queue.word,1)
+        if bar.word == 0 || delegate.word == 0 || host == 0 { return 0 }
+        bind_reader_menu(delegate,host)
+        let key = Incoming.selector(c"bloodslideReaderMenu")
+        if Incoming.associated(bar,key) != 0 { return delegate.word }
         let files = reader_menu(bar,1,c"文件")
+        Incoming.associate(bar,key,files.word,1)
         menu_action(files,delegate,2,c"打开 Markdown…",c"o")
         menu_action(files,delegate,3,c"打开文件夹…",c"O")
         menu_action(files,delegate,41,c"重新加载",c"r")
@@ -60,36 +81,58 @@ priv fn install_reader_menu() needs { Incoming } {
         menu_action(view,delegate,11,c"切换文档栏",c"b")
         menu_action(view,delegate,12,c"切换目录",c"")
         menu_action(view,delegate,8,c"切换深浅模式",c"")
+        return delegate.word
     }
+    0
 }
 
-priv fn command_queue() -> DropObject needs { Incoming } {
+// AppKit consumes menu key equivalents while dispatching native events. Post
+// into that same host inbox now so earlier text stays ahead of the command
+// and the following text reaches the newly focused field.
+priv fn post_menu_command(delegate: DropObject, tag: i64) -> bool needs { Incoming, ui.WindowHost } {
     if std.os.target() is .MacOs {
-        return DropObject { word: Incoming.associated(mac_class(c"NSString"),Incoming.selector(c"bloodslideCommands")) }
+        let number = DropObject { word: Incoming.associated(delegate,Incoming.selector(c"bloodslideWindowHost")) }
+        if number.word != 0 {
+            return ui.WindowHost.post_event(Incoming.unsigned(number),READER_MENU.to_u64(),0,tag,0)==1
+        }
+    }
+    false
+}
+
+priv fn pending_commands(delegate: DropObject) -> DropObject needs { Incoming } {
+    if std.os.target() is .MacOs {
+        return DropObject { word:Incoming.associated(delegate,Incoming.selector(c"bloodslidePendingCommands")) }
     }
     DropObject {}
 }
 
 @c_fn("bloodslide_menu_command")
-pub fn menu_command_cb(_delegate: DropObject, _cmd: u64, item: DropObject) {
+pub fn menu_command_cb(delegate: DropObject, _cmd: u64, item: DropObject) {
     if std.os.target() is .MacOs {
-        provide { Incoming } {
-            let queue = command_queue()
-            if queue.word != 0 && Incoming.count(queue) < 128 { Incoming.append(queue,item) }
+        provide { Incoming, ui.WindowHost } {
+            let queue = pending_commands(delegate)
+            if queue.word == 0 { return }
+            let tag = Incoming.tag(item)
+            if tag > 0 && tag <= 41 && (Incoming.count(queue) != 0 || !post_menu_command(delegate,tag)) {
+                Incoming.append(queue,Incoming.number(mac_class(c"NSNumber"),tag.to_u64()))
+            }
         }
     }
 }
 
-fn incoming_command() -> u32 needs { Incoming } {
-    if std.os.target() is .MacOs {
-        let queue = command_queue()
-        if queue.word != 0 && Incoming.count(queue) != 0 {
-            let tag = Incoming.tag(Incoming.at(queue,0))
+// A full inbox can reject a post. As soon as poll frees slots, append deferred
+// commands behind the remaining events, before pumping AppKit again.
+priv fn retry_menu_commands(handle: u64) needs { Incoming, ui.WindowHost } {
+    if std.os.target() is .MacOs && handle != 0 {
+        let delegate = DropObject { word:handle }
+        let queue = pending_commands(delegate)
+        if queue.word == 0 { return }
+        while Incoming.count(queue) != 0 {
+            let tag = Incoming.unsigned(Incoming.at(queue,0))
+            if !post_menu_command(delegate,tag.to_i64()) { break }
             Incoming.remove_at(queue,0)
-            if tag > 0 && tag <= 41 { return tag.to_u32() }
         }
     }
-    0
 }
 
 priv fn reader_mac_window() -> Option<DropObject> needs { Incoming } {

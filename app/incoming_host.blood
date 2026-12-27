@@ -138,6 +138,8 @@ extern service Incoming {
     fn add(menu: DropObject, title: DropObject, action: u64, key: DropObject) -> DropObject
     @objc("setTag:") fn set_tag(item: DropObject, tag: i64)
     @objc("tag") fn tag(item: DropObject) -> i64
+    @objc("numberWithUnsignedLongLong:") fn number(cls: DropObject, value: u64) -> DropObject
+    @objc("unsignedLongLongValue") fn unsigned(number: DropObject) -> u64
     @objc("setTarget:") fn target(item: DropObject, delegate: DropObject)
     @objc("setKeyEquivalentModifierMask:") fn modifiers(item: DropObject, flags: u64)
     @objc("array") fn empty_list(cls: DropObject) -> DropObject

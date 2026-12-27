@@ -46,6 +46,16 @@ priv fn deliver_drop(hwnd: u64, paths: Vec<str>) needs { WindowsDropFixture, Inc
     }
 }
 
+priv fn capture_drop(s: App, mut win: ui.Window, mut scene: ui.Scene<Msg>, label: str)
+    needs { ui.WindowHost, std.sys.Env } {
+    if (std.sys.Env.var("BLOODSLIDE_MEDIA_CAPTURE") ?? "")!="1" { return }
+    // Render the live scene into the window's own readback texture.
+    scene.invalidate()
+    let kind = scene.step_host_with(s,mut win,draw)
+    let _ = win.present_offscreen(mut scene,kind,false)
+    assert win.screenshot("dist/drop-$label.png")
+}
+
 test "Native Windows file and folder drops" {
     provide { std.sys.Host, std.os.Libc, FontConfig, ui.WindowHost, ui.desktop.DesktopSys, ui.desktop.Host.Live,
               Sqlite, Files, Incoming, WindowsDropFixture, tools.DesktopDriver } {
@@ -69,7 +79,7 @@ test "Native Windows file and folder drops" {
         let win = reader_window(s)
         assert win.is_open()
         defer win.close()
-        let hwnd = incoming_attach()
+        let hwnd = incoming_attach(win.host_handle())
         assert hwnd!=0
         defer incoming_close(hwnd)
         initial_document(mut s,mut win,"")
@@ -80,12 +90,20 @@ test "Native Windows file and folder drops" {
         assert exercise_window(mut s,mut win,mut scene,hwnd,"",false)
         assert s.root==folder && !s.file_only && s.docs.len()==2
         assert find_docs(s.docs,"文集甲").len()==1 && find_docs(s.docs,"文集乙").len()==1
+        assert s.notice.is_empty()
+        capture_drop(s,mut win,mut scene,"before")
+        let previous = s.doc
         deliver_drop(hwnd,[first,second])
         assert exercise_window(mut s,mut win,mut scene,hwnd,"",false)
-        assert s.root==folder && !s.file_only && s.docs.len()==2 && s.notice.is_empty()
+        assert s.root==folder && !s.file_only && s.docs.len()==2
+        assert s.doc==previous && s.notice=="请拖入一个本地 Markdown 文件或文件夹。"
+        capture_drop(s,mut win,mut scene,"multiple")
+        assert exercise_window(mut s,mut win,mut scene,hwnd,"Escape",false)
+        assert s.notice.is_empty() && s.root==folder && s.docs.len()==2 && s.doc==previous
+        capture_drop(s,mut win,mut scene,"dismissed")
         deliver_drop(hwnd,[single.clone()])
         assert exercise_window(mut s,mut win,mut scene,hwnd,"",false)
-        assert s.root==single && s.file_only && s.docs.len()==1
+        assert s.root==single && s.file_only && s.docs.len()==1 && s.notice.is_empty()
         assert s.docs[0].path=="独立 阅读.md" && s.docs[0].index.contains("单篇内容")
     }
 }

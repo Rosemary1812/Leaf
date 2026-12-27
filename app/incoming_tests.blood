@@ -9,7 +9,7 @@ test "Picker paths preserve spaces and reject malformed multi-selection output" 
 }
 
 test "Finder delivers one local selection and never replays a stale selection" {
-    provide { Incoming } { assert incoming_take(0) == "" }
+    provide { Incoming } { assert incoming_take(0) is .Idle }
     if std.os.target() is .MacOs {
         provide { Incoming } {
             let pool = Incoming.push()
@@ -18,10 +18,10 @@ test "Finder delivers one local selection and never replays a stale selection" {
             let files = Incoming.array(mac_class(c"NSArray"),path)
             open_files_cb(DropObject {},0,0,files)
             assert !save_mac_path(path)
-            assert incoming_take(0) == "/private/tmp/中文 File.md"
-            assert incoming_take(0) == ""
+            assert incoming_take(0) == .Path("/private/tmp/中文 File.md")
+            assert incoming_take(0) is .Idle
             assert save_mac_path(path)
-            assert incoming_take(0) == "/private/tmp/中文 File.md"
+            assert incoming_take(0) == .Path("/private/tmp/中文 File.md")
         }
     }
 }
@@ -100,7 +100,7 @@ test "XDND proxy delivery" {
                 let _ = Incoming.send(c,0,proxy,0,msg.view_of())
             }
             let _ = xatom(c,c"XdndProxy")
-            assert incoming_take(handle).is_empty()
+            assert incoming_take(handle) is .Idle
             let request = x_fixture_event(c,30)
             assert request.len() == 32
             let prop = std.bytes.load_u32_le(request.view_of(),24)
@@ -117,8 +117,8 @@ test "XDND proxy delivery" {
             note.put_u32_le(20,prop)
             let _ = Incoming.send(c,0,proxy,0,note.view_of())
             let _ = xatom(c,c"XdndProxy")
-            assert incoming_take(handle) == "/tmp/中 +a.md"
-            assert incoming_take(handle).is_empty()
+            assert incoming_take(handle) == .Path("/tmp/中 +a.md")
+            assert incoming_take(handle) is .Idle
         }
     }
 }
@@ -145,7 +145,7 @@ extern service DelegateFixture {
 }
 
 test "Finder selector reaches the host delegate before NSApplication startup" {
-    provide { Incoming } { assert incoming_take(0).is_empty() }
+    provide { Incoming } { assert incoming_take(0) is .Idle }
     if std.os.target() is .MacOs {
         provide { Incoming, DelegateFixture } {
             incoming_prepare()
@@ -157,8 +157,8 @@ test "Finder selector reaches the host delegate before NSApplication startup" {
             let file = Incoming.string(mac_class(c"NSString"),c"/tmp/中文 文件.md")
             let files = Incoming.array(mac_class(c"NSArray"),file)
             DelegateFixture.open(delegate,0,files)
-            assert incoming_take(0) == "/tmp/中文 文件.md"
-            assert incoming_take(0).is_empty()
+            assert incoming_take(0) == .Path("/tmp/中文 文件.md")
+            assert incoming_take(0) is .Idle
         }
     }
 }

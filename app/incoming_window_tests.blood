@@ -48,7 +48,7 @@ test "Native reader window" {
         let win = reader_window(s)
         assert win.is_open()
         defer win.close()
-        let drops = incoming_attach()
+        let drops = incoming_attach(win.host_handle())
         defer incoming_close(drops)
         initial_document(mut s,mut win,path)
         defer release_article(mut s.article,mut win)
@@ -103,6 +103,17 @@ test "Native reader window" {
         assert is_star(store,path,"中文 阅读.md")
         assert exercise_window(mut s,mut win,mut scene,drops,"=",true)
         assert s.size == 18
+        if std.os.macos() {
+            // Send the shortcut and text to this instance before the next poll.
+            for key in ["f","k"] {
+                assert tools.desktop_key(key,true,0)
+                for ch in ["a","b","c"] { assert tools.desktop_key(ch,false,0) }
+                assert exercise_window(mut s,mut win,mut scene,drops,"",false)
+                if key=="f" { assert s.within && s.find_text=="abc" && scene.focused()==find_id() }
+                else { assert s.query=="abc" && scene.focused()==search_id() }
+                assert exercise_window(mut s,mut win,mut scene,drops,"Escape",false)
+            }
+        }
         bookmark(s)
         assert position(store,path,"中文 阅读.md") == s.pct
     }

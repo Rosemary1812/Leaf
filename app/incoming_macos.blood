@@ -25,13 +25,13 @@ priv fn file_type() -> DropObject needs { Incoming } {
     DropObject {}
 }
 
-priv fn register_drop_views() needs { Incoming } {
+priv fn register_drop_views(host: u64) -> u64 needs { Incoming } {
     if std.os.target() is .MacOs {
         let pool = Incoming.push()
         defer Incoming.pop(pool)
-        install_reader_menu()
+        let delegate = install_reader_menu(host)
         let view = mac_class(c"UiMetalView")
-        if view.word == 0 { return }
+        if view.word == 0 { return delegate }
         let windows = Incoming.windows(Incoming.app(mac_class(c"NSApplication")))
         let types = Incoming.array(mac_class(c"NSArray"),file_type())
         for i in 0..Incoming.count(windows) {
@@ -43,7 +43,9 @@ priv fn register_drop_views() needs { Incoming } {
                 if Incoming.instance(child,view) != 0 { Incoming.register(child,types) }
             }
         }
+        return delegate
     }
+    0
 }
 
 priv fn save_mac_path(path: DropObject) -> bool needs { Incoming } {

@@ -28,12 +28,12 @@ Package {
             "getFileSystemRepresentation:maxLength:", "geteuid", "getpid", "initWithTitle:",
             "insertItemWithTitle:action:keyEquivalent:atIndex:", "isKindOfClass:", "isMiniaturized",
             "isZoomed", "mainMenu", "mainScreen", "memcpy",
-            "new", "objc_autoreleasePoolPop", "objc_autoreleasePoolPush", "objc_getAssociatedObject",
+            "new", "numberWithUnsignedLongLong:", "objc_autoreleasePoolPop", "objc_autoreleasePoolPush", "objc_getAssociatedObject",
             "objc_getClass", "objc_setAssociatedObject", "objectAtIndex:", "pasteboardItems",
             "registerForDraggedTypes:", "removeObjectAtIndex:", "replyToOpenOrPrint:",
             "sel_registerName", "setKeyEquivalentModifierMask:", "setString:forType:", "setSubmenu:", "setTag:",
             "setTarget:", "sharedApplication", "sqlite3_*", "stringForType:",
-            "stringWithUTF8String:", "styleMask", "subviews", "tag",
+            "stringWithUTF8String:", "styleMask", "subviews", "tag", "unsignedLongLongValue",
             "visibleFrame", "windows", "xcb_*", "zoom:"
         ]
         macos: Link { frameworks: ["AppKit", "Foundation"], libs: ["sqlite3"] }

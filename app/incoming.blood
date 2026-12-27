@@ -7,18 +7,26 @@ fn incoming_prepare() needs { Incoming } {
     if std.os.macos() { install_mac_handlers() }
 }
 
-fn incoming_attach() -> u64 needs { Incoming } {
-    if std.os.macos() { register_drop_views() }
+fn incoming_attach(host: u64 = 0) -> u64 needs { Incoming } {
+    if std.os.macos() { return register_drop_views(host) }
     if std.os.windows() { return win_attach() }
     if std.os.linux() { return xattach() }
     0
 }
 
-fn incoming_take(handle: u64) -> str needs { Incoming } {
-    if std.os.macos() { return take_mac_selection() }
+fn incoming_close(handle: u64) needs { Incoming } {
+    if std.os.macos() { unbind_reader_menu(handle) }
+    if std.os.linux() { xclose(handle) }
+}
+
+@derive(Eq)
+enum IncomingSelection { Idle, Rejected, Path(str) }
+
+fn incoming_take(handle: u64) -> IncomingSelection needs { Incoming } {
     if std.os.windows() && handle != 0 { return take_windows_drop(handle) }
-    if std.os.linux() && handle != 0 { return take_x11_drop(handle) }
-    ""
+    let path = if std.os.macos() { take_mac_selection() }
+        else if std.os.linux() && handle != 0 { take_x11_drop(handle) } else { "" }
+    if path.is_empty() { .Idle } else { .Path(move path) }
 }
 
 priv fn picker_path(text: str) -> str {

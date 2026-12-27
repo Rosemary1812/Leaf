@@ -211,7 +211,7 @@ priv fn xattach() -> u64 needs { Incoming } {
     0
 }
 
-fn incoming_close(handle: u64) needs { Incoming } {
+priv fn xclose(handle: u64) needs { Incoming } {
     if std.os.target() is .Linux && handle != 0 {
         let state = std.hot.box_into_inner<XDrop>(handle)
         Incoming.disconnect(state.c)

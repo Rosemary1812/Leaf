@@ -36,17 +36,18 @@ pub fn drop_window(hwnd: u64, msg: u32, w: u64, l: u64, _id: u64, _data: u64) ->
     0
 }
 
-priv fn take_windows_drop(hwnd: u64) -> str needs { Incoming } {
+priv fn take_windows_drop(hwnd: u64) -> IncomingSelection needs { Incoming } {
     if std.os.target() is .Windows {
         let handle = Incoming.take(hwnd,c"Bloodslide.PendingDrop")
-        if handle == 0 { return "" }
+        if handle == 0 { return .Idle }
         defer Incoming.finish(handle)
         let buf = Vec.filled<u16>(4098,0)
-        if Incoming.query(handle,0xffffffff,mut buf.slice_mut(0,4098),4098) != 1 { return "" }
+        if Incoming.query(handle,0xffffffff,mut buf.slice_mut(0,4098),4098) != 1 { return .Rejected }
         let n = Incoming.query(handle,0,mut buf.slice_mut(0,4098),4098).to_u64()
-        if n == 0 || n > 4096 { return "" }
+        if n == 0 || n > 4096 { return .Rejected }
         let path = (try std.utf16.utf16_to_utf8_strict(buf.view_of()[0..n])).unwrap_or("")
-        if path.len() <= 4096 { return path.replace("\\","/") }
+        if !path.is_empty() && path.len() <= 4096 { return .Path(path.replace("\\","/")) }
+        return .Rejected
     }
-    ""
+    .Idle
 }
