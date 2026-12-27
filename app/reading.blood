@@ -121,7 +121,8 @@ priv fn display(mut s: App, mut win: ui.Window, index: u64, same: bool, cleared:
     let style = article_style(s)
     prepare_article(mut s.article, mut win, s.root, s.docs[index].path, s.docs[index].blocks, style)
     arrange(mut s)
-    if !s.found.is_empty() {
+    // A refresh updates highlights without undoing a later manual page turn.
+    if !same && !s.found.is_empty() {
         let at = s.found[s.hit]
         reveal(mut s, at)
     } else {

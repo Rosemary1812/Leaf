@@ -317,3 +317,35 @@ test "Workflow keeps a single file private until the replacement directory is ex
         assert index_search(store,path,"私有内容").len()==1
     }
 }
+
+test "Workflow keeps a manually turned page when a search is open during refresh" {
+    provide { std.sys.Host, std.os.Libc, ui.WindowHost, ui.desktop.Host.Memory, Sqlite, Files } {
+        let root = visible_fixture()?
+        defer { std.os.remove_all(root) ?? () }
+        std.sys.Fs.write("$root/a.md",std.bytes.of_str(workflow_article()))?
+        std.sys.Fs.write("$root/b.md",std.bytes.of_str("# 另一篇"))?
+        let store = init_store(":memory:")
+        defer close_library(store)
+        for key in [107i32,102] {
+            let w = workflow(store,root)
+            w.key(key)
+            w.type_text("凤尾蕨")
+            assert w.app.found.len()==2 && w.app.hit==0
+            let first = w.app.page.offset()
+            w.key(63277,0)
+            let turned = w.app.page.offset()
+            let pct = w.app.pct
+            assert turned>first && pct>0 && pct<10000
+            // Ctrl+R and an editor replacing a neighboring file use the
+            // same reload path. Neither is a new request to jump to a match.
+            w.key(114)
+            assert w.app.pct==pct && w.app.hit==0 && w.app.found.len()==2
+            std.sys.Fs.write("$root/replacement",std.bytes.of_str("# 更新 $key"))?
+            std.sys.Fs.rename("$root/replacement","$root/b.md")?
+            reload(mut w.app,mut w.win)
+            assert w.app.pct==pct && w.app.docs[1].index.contains("更新 $key")
+            w.key(13,0)
+            assert w.app.hit==1 && w.app.page.offset()>turned
+        }
+    }
+}
