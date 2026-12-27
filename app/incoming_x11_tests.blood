@@ -27,15 +27,40 @@ test "X11 tracks both maximize axes and does not replace the normal size during 
     assert !bounds.maximized && bounds.width==950.0 && bounds.height==720.0
 }
 
-priv fn check_state_request(c: u64, target: u32, prop: u32, action: u32, first: u32, second: u32)
-    needs { Incoming } {
-    let msg = x_fixture_event(c,33)
-    assert msg.len()==32 && msg[1]==32
-    assert std.bytes.load_u32_le(msg.view_of(),4)==target
-    assert std.bytes.load_u32_le(msg.view_of(),8)==prop
-    assert std.bytes.load_u32_le(msg.view_of(),12)==action
-    assert std.bytes.load_u32_le(msg.view_of(),16)==first
-    assert std.bytes.load_u32_le(msg.view_of(),20)==second
+// XCB flush only writes to the producer's socket. A round trip on the WM
+// connection cannot order requests made by either of the other two clients.
+priv fn state_request(stage: str, c: u64, target: u32, prop: u32, action: u32, first: u32, second: u32) -> bool
+    needs { Incoming, std.sys.Clock, std.sys.Stdio } {
+    if std.os.target() is .Linux {
+        let end = std.sys.Clock.now()+1_500_000_000
+        let skipped = 0u64
+        while std.sys.Clock.now()<end {
+            let ptr = Incoming.poll(c)
+            if ptr==0 {
+                if Incoming.broken(c)!=0 { break }
+                std.sys.Clock.sleep(std.time.millis(5))
+                continue
+            }
+            let msg = xbytes(ptr,32)
+            Incoming.release(ptr)
+            let kind = msg[0]&127
+            if kind==0 {
+                std.sys.Stdio.eprintln("X11 $stage XCB error ${msg[1]}, opcode ${msg[10]}")
+                return false
+            }
+            if kind!=33 { skipped+=1; continue }
+            let win = std.bytes.load_u32_le(msg.view_of(),4)
+            let atom = std.bytes.load_u32_le(msg.view_of(),8)
+            if win!=target || atom!=prop { skipped+=1; continue }
+            let op = std.bytes.load_u32_le(msg.view_of(),12)
+            let a = std.bytes.load_u32_le(msg.view_of(),16)
+            let b = std.bytes.load_u32_le(msg.view_of(),20)
+            std.sys.Stdio.eprintln("X11 $stage XID $win format ${msg[1]} action $op atoms $a $b, expected 32 $action $first $second")
+            return msg[1]==32 && op==action && a==first && b==second
+        }
+        std.sys.Stdio.eprintln("X11 $stage missing _NET_WM_STATE $prop for XID $target, skipped $skipped, connection ${Incoming.broken(c)}")
+    }
+    false
 }
 
 // No window manager runs on the CI Xvfb. Subscribe on a separate connection
@@ -85,7 +110,7 @@ test "X11 window state" {
 
             assert tools.xvfb_key(target,"F11")
             assert exercise_window(mut s,mut win,mut scene,handle,"",false)
-            check_state_request(c,target,state,2,full,0)
+            assert state_request("F11",c,target,state,2,full,0)
             xset(c,target,state,4,full)
             let _ = xatom(c,c"_NET_WM_STATE")
             assert exercise_window(mut s,mut win,mut scene,handle,"",false)
@@ -95,8 +120,8 @@ test "X11 window state" {
             assert bounds.width==800.0 && bounds.height==600.0
 
             assert exercise_window(mut s,mut win,mut scene,handle,"Escape",false)
-            check_state_request(c,target,state,2,full,0)
             assert !s.full && s.shelf && s.outline
+            assert state_request("Escape",c,target,state,2,full,0)
             let empty = 0u32
             let _ = Incoming.change(c,0,target,state,4,32,0,mut empty)
             let _ = xatom(c,c"_NET_WM_STATE")
@@ -110,7 +135,7 @@ test "X11 window state" {
             incoming_record(mut bounds,handle,1920.0,1040.0,s.full)
             assert bounds.maximized && bounds.width==800.0 && bounds.height==600.0
             incoming_restore(handle,bounds)
-            check_state_request(c,target,state,1,horz,vert)
+            assert state_request("restore",c,target,state,1,horz,vert)
         }
     }
 }
