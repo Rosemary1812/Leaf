@@ -22,7 +22,7 @@ priv fn palette(plum: bool, night: bool) -> Palette {
         Palette {
             paper: ui.Color.from_rgb(0x25191f, 1.0),
             side: ui.Color.from_rgb(0x301f29, 1.0),
-            toolbar: ui.Color.from_rgb(0x2c1d26, 1.0),
+            toolbar: ui.Color.from_rgb(0x25191f, 1.0),
             fg: ui.Color.from_rgb(0xeddee6, 1.0),
             ink: ui.Color.from_rgb(0xfff2f8, 1.0),
             detail: ui.Color.from_rgb(0xdcbbcf, 1.0),
@@ -38,7 +38,7 @@ priv fn palette(plum: bool, night: bool) -> Palette {
         Palette {
             paper: ui.Color.from_rgb(0x1c1c1c, 1.0),
             side: ui.Color.from_rgb(0x252525, 1.0),
-            toolbar: ui.Color.from_rgb(0x222222, 1.0),
+            toolbar: ui.Color.from_rgb(0x1c1c1c, 1.0),
             fg: ui.Color.from_rgb(0xe3e3e3, 1.0),
             ink: ui.Color.from_rgb(0xfafafa, 1.0),
             detail: ui.Color.from_rgb(0xc6c6c6, 1.0),
@@ -53,13 +53,13 @@ priv fn palette(plum: bool, night: bool) -> Palette {
     } else if plum {
         Palette {
             paper: ui.Color.from_rgb(0xfdf9fb, 1.0),
-            side: ui.Color.from_rgb(0xf4eaf0, 1.0),
-            toolbar: ui.Color.from_rgb(0xfaf1f6, 1.0),
+            side: ui.Color.from_rgb(0xf8f3f6, 1.0),
+            toolbar: ui.Color.from_rgb(0xfdf9fb, 1.0),
             fg: ui.Color.from_rgb(0x482c3e, 1.0),
             ink: ui.Color.from_rgb(0x4e2139, 1.0),
             detail: ui.Color.from_rgb(0x68485b, 1.0),
             emphasis: ui.Color.from_rgb(0x79254f, 1.0),
-            selected: ui.Color.from_rgb(0xe6cedc, 1.0),
+            selected: ui.Color.from_rgb(0xefdee6, 1.0),
             hover: ui.Color.from_rgb(0xefdee8, 1.0),
             rule: ui.Color.from_rgb(0xe5d4df, 1.0),
             band: ui.Color.from_rgb(0xf5eaf1, 1.0),
@@ -69,15 +69,15 @@ priv fn palette(plum: bool, night: bool) -> Palette {
     } else {
         Palette {
             paper: ui.Color.from_rgb(0xffffff, 1.0),
-            side: ui.Color.from_rgb(0xf5f5f5, 1.0),
-            toolbar: ui.Color.from_rgb(0xfafafa, 1.0),
+            side: ui.Color.from_rgb(0xf7f7f7, 1.0),
+            toolbar: ui.Color.from_rgb(0xffffff, 1.0),
             fg: ui.Color.from_rgb(0x303030, 1.0),
             ink: ui.Color.from_rgb(0x1c1c1c, 1.0),
             detail: ui.Color.from_rgb(0x555555, 1.0),
             emphasis: ui.Color.from_rgb(0x242424, 1.0),
-            selected: ui.Color.from_rgb(0xdedede, 1.0),
+            selected: ui.Color.from_rgb(0xe5e5e5, 1.0),
             hover: ui.Color.from_rgb(0xeaeaea, 1.0),
-            rule: ui.Color.from_rgb(0xe1e1e1, 1.0),
+            rule: ui.Color.from_rgb(0xe7e7e7, 1.0),
             band: ui.Color.from_rgb(0xf5f5f5, 1.0),
             hit: ui.Color.from_rgb(0x303030, 1.0),
             hit_text: ui.Color.from_rgb(0xffffff, 1.0)

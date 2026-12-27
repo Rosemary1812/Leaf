@@ -18,25 +18,30 @@ fn document_rows(mut v: ui.View<Msg>, s: App, p: Palette) {
     let group = ""
     let path_style = label_style(mut v,p.detail,12.0,true)
     let regular = label_style(mut v,p.fg,14.0,false)
-    let bold = label_style(mut v,p.ink,14.0,true)
+    let bold = label_style(mut v,p.emphasis,14.0,true)
     let idle = v.style(ui.Style { radius: 6.0, hover_bg: .Some(p.hover), clip_children: true })
     let selected = v.style(ui.Style { radius: 6.0, bg: .Some(p.selected), clip_children: true })
-    let emphasis = surface(mut v,p.emphasis)
+    let width = metrics(s).left-24.0
     for i in s.matches {
         let path = s.docs[i].path
         let folder = folder_name(path)
         if folder != group {
             group = folder.clone()
-            v.text_box("group-$i",if group.is_empty() { "根目录" } else { group },.Fill,.Fixed(31.0),path_style)
+            let title = if group.is_empty() { "根目录" } else { group.clone() }
+            v.row("group-$i",ui.Box { h: .Fixed(30.0), align: .Center, pad: ui.Insets { left: 9.0 } }) { mut v =>
+                let text = fit_label(mut v,title,width-18.0,ui.Font.sized(12.0,ui.FACE_SEMIBOLD))
+                v.text_box("path",text,.Fill,.Fixed(17.0),path_style)
+            }
         }
         let current = i == s.doc
         let mark = if s.stars.contains(path) { Icon.Starred } else { Icon.File }
-        v.row_ix(i,ui.Box { h: .Fixed(35.0), gap: 5.0, align: .Center,
+        v.row_ix(i,ui.Box { h: .Fixed(34.0), gap: 7.0, align: .Center,
                 style: if current { selected } else { idle },
-                pad: ui.Insets { left: if current { 0.0 } else { 8.0 }, right: 6.0 } }) { mut v =>
-            if current { v.rect("accent",ui.Box { w: .Fixed(3.0), h: .Fill, style: emphasis }) }
+                pad: ui.Insets { left: 8.0, right: 8.0 } }) { mut v =>
             icon(mut v,mark,if current { p.emphasis } else { p.detail })
-            v.text_box("name",display_name(path),.Fill,.Fixed(17.0),if current { bold } else { regular })
+            let font = ui.Font.sized(14.0,if current { ui.FACE_SEMIBOLD } else { ui.FACE_REGULAR })
+            let text = fit_label(mut v,display_name(path),width-43.0,font)
+            v.text_box("name",text,.Fill,.Fixed(19.0),if current { bold } else { regular })
         }
         v.on_click(.Show(i))
         v.describe(0,path)
@@ -74,8 +79,8 @@ fn shelf_view(mut v: ui.View<Msg>, s: App, p: Palette, g: Geometry) {
     let title = if s.section == .Recent { "最近打开" } else if s.section == .Stars { "我的收藏" }
         else if s.query.trim().is_empty() { s.folder.clone() } else { "搜索结果" }
     let n = if s.section == .Documents { s.matches.len() } else { s.saved.len() }
-    v.col("shelf",ui.Box { w: .Fixed(width), h: .Fill, style: side, gap: 11.0,
-          pad: ui.Insets { left: 14.0, top: 16.0, right: 14.0, bottom: 16.0 } }) { mut v =>
+    v.col("shelf",ui.Box { w: .Fixed(width), h: .Fill, style: side, gap: 9.0,
+          pad: ui.Insets { left: 12.0, top: 13.0, right: 12.0, bottom: 9.0 } }) { mut v =>
         let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(width-1.0,0.0,1.0,g.height), fill:p.rule })
         search_box(mut v,p,false,s.query)
         v.row("sections",ui.Box { h: .Fixed(33.0) }) { mut v =>
@@ -85,24 +90,26 @@ fn shelf_view(mut v: ui.View<Msg>, s: App, p: Palette, g: Geometry) {
         }
         if !s.within && !s.query.is_empty() { results_bar(mut v,s,p) }
         v.col("files",ui.Box { h: .Fill }) { mut v =>
-            v.row("title",ui.Box { h: .Fixed(33.0), pad: ui.Insets { left: 9.0 } }) { mut v =>
-                v.text_box("count","$title    $n",.Fill,.Fixed(33.0),label_style(mut v,p.detail,12.0,true))
+            v.row("title",ui.Box { h: .Fixed(35.0), align: .Center, gap: 7.0,
+                    pad: ui.Insets { left: 8.0, right: 9.0 } }) { mut v =>
+                if s.section == .Documents { icon(mut v,.Folder,p.detail) }
+                let name = fit_label(mut v,title,width-103.0,ui.Font.sized(13.0,ui.FACE_SEMIBOLD))
+                v.text_box("label",name,.Fill,.Fixed(18.0),label_style(mut v,p.detail,13.0,true))
+                v.text("count","$n",label_style(mut v,p.detail,12.0,false))
             }
             let key = if s.section == .Recent { "recent" } else if s.section == .Stars { "stars" }
                 else if s.query.is_empty() { "documents" } else { "results" }
-            v.scroll(key,ui.Box { h: .Fill, gap: 1.0 }) { mut v =>
+            v.scroll(key,ui.Box { h: .Fill, gap: 2.0 }) { mut v =>
                 if s.section == .Documents { document_rows(mut v,s,p) }
                 else { saved_rows(mut v,s,p) }
             }
         }
-        v.row("palettes",ui.Box { h: .Fixed(33.0) }) { mut v =>
-            tab(mut v,p,"mono","黑白灰",!s.plum,.Format(.Plum(false)))
-            tab(mut v,p,"plum","紫红色",s.plum,.Format(.Plum(true)))
-        }
         let status = if !s.offscreen && !library_persistent(s.store) { "仅本次会话" }
-            else if s.root.is_empty() { "内置示例" } else { "自动刷新" }
-        v.row("status",ui.Box { h: .Fixed(20.0), pad: ui.Insets { left: 7.0 } }) { mut v =>
-            v.text_box("readonly","只读    ·    $status",.Fill,.Fixed(20.0),label_style(mut v,p.detail,12.0,false))
+            else if s.root.is_empty() { "示例" } else { "自动刷新" }
+        v.row("palettes",ui.Box { h: .Fixed(30.0), align: .Center, pad: ui.Insets { left: 8.0 } }) { mut v =>
+            v.text_box("status",status,.Fill,.Fixed(17.0),label_style(mut v,p.detail,12.0,false))
+            palette_choice(mut v,s,p,false)
+            palette_choice(mut v,s,p,true)
         }
     }
 }

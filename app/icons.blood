@@ -4,7 +4,7 @@ namespace leaf
 // Every icon is painted at the host backing scale.
 @derive(Copy, Eq)
 enum Icon {
-    Sidebar, Outline, Back, Forward, Folder, File, Search, Star, Starred,
+    Sidebar, Outline, Back, Forward, Folder, File, Save, Check, Search, Star, Starred,
     Moon, Sun, Full, Restore, Previous, Next, Close, Minus, Plus, Type
 }
 
@@ -13,15 +13,38 @@ priv fn stroke(mut c: ui.canvas.Ctx, pen: ui.canvas.StrokeStyle, x0: f32, y0: f3
 }
 
 priv fn trace_icon(mut c: ui.canvas.Ctx, kind: Icon, ink: ui.Color) {
-    let pen = ui.canvas.StrokeStyle { width: 1.65, ink }
+    let pen = ui.canvas.StrokeStyle { width: 1.45, ink }
     match kind {
-        .Sidebar | .Outline => {
-            let x = if kind == .Sidebar { 6.5 } else { 11.5 }
-            stroke(mut c, pen, 3.0, 3.0, 15.0, 3.0)
-            stroke(mut c, pen, 3.0, 15.0, 15.0, 15.0)
-            stroke(mut c, pen, 2.0, 4.0, 2.0, 14.0)
-            stroke(mut c, pen, 16.0, 4.0, 16.0, 14.0)
-            stroke(mut c, pen, x, 3.0, x, 15.0)
+        .Sidebar => {
+            stroke(mut c, pen, 2.0, 2.5, 16.0, 2.5)
+            stroke(mut c, pen, 2.0, 15.5, 16.0, 15.5)
+            stroke(mut c, pen, 2.0, 2.5, 2.0, 15.5)
+            stroke(mut c, pen, 16.0, 2.5, 16.0, 15.5)
+            stroke(mut c, pen, 6.5, 2.5, 6.5, 15.5)
+        }
+        .Outline => {
+            stroke(mut c, pen, 2.0, 3.0, 2.0, 13.5)
+            stroke(mut c, pen, 2.0, 8.5, 5.0, 8.5)
+            stroke(mut c, pen, 2.0, 13.5, 5.0, 13.5)
+            stroke(mut c, pen, 6.0, 3.5, 16.0, 3.5)
+            stroke(mut c, pen, 8.0, 8.5, 16.0, 8.5)
+            stroke(mut c, pen, 8.0, 13.5, 14.0, 13.5)
+        }
+        .Save => {
+            stroke(mut c, pen, 2.5, 2.5, 11.5, 2.5)
+            stroke(mut c, pen, 11.5, 2.5, 15.5, 6.5)
+            stroke(mut c, pen, 15.5, 6.5, 15.5, 15.5)
+            stroke(mut c, pen, 15.5, 15.5, 2.5, 15.5)
+            stroke(mut c, pen, 2.5, 15.5, 2.5, 2.5)
+            stroke(mut c, pen, 6.0, 2.5, 6.0, 6.0)
+            stroke(mut c, pen, 6.0, 6.0, 10.5, 6.0)
+            stroke(mut c, pen, 5.5, 15.5, 5.5, 10.0)
+            stroke(mut c, pen, 5.5, 10.0, 12.5, 10.0)
+            stroke(mut c, pen, 12.5, 10.0, 12.5, 15.5)
+        }
+        .Check => {
+            stroke(mut c, pen, 3.0, 9.0, 7.0, 13.0)
+            stroke(mut c, pen, 7.0, 13.0, 15.0, 5.0)
         }
         .Back | .Forward => {
             let x = if kind == .Back { 11.5 } else { 6.5 }
@@ -54,6 +77,10 @@ priv fn trace_icon(mut c: ui.canvas.Ctx, kind: Icon, ink: ui.Color) {
             stroke(mut c, pen, 14.0, 6.5, 14.0, 15.5)
             stroke(mut c, pen, 14.0, 15.5, 4.0, 15.5)
             stroke(mut c, pen, 4.0, 15.5, 4.0, 2.5)
+            stroke(mut c, pen, 10.0, 2.5, 10.0, 6.5)
+            stroke(mut c, pen, 10.0, 6.5, 14.0, 6.5)
+            stroke(mut c, pen, 6.5, 9.5, 11.5, 9.5)
+            stroke(mut c, pen, 6.5, 12.0, 11.5, 12.0)
         }
         .Search => {
             c.arc(ui.canvas.Pt.new(7.5,7.5), 5.5, 0.0, 6.284, pen)
