@@ -55,6 +55,8 @@ extern service Incoming {
     @target(os = "linux")
     fn property_data(reply: u64) -> u64 = "xcb_get_property_value"
     @target(os = "linux")
+    fn events(c: u64, win: u32, mask: u32, mut value: u32) -> u32 = "xcb_change_window_attributes"
+    @target(os = "linux")
     fn change(c: u64, mode: u8, win: u32, prop: u32, kind: u32, bits: u8, count: u32, mut value: u32) -> u32 = "xcb_change_property"
     @target(os = "linux")
     fn tree(c: u64, root: u32) -> u32 = "xcb_query_tree"

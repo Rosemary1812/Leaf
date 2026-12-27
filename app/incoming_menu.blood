@@ -114,6 +114,7 @@ priv fn reader_mac_window() -> Option<DropObject> needs { Incoming } {
 }
 
 fn incoming_fullscreen(handle: u64) -> Option<bool> needs { Incoming } {
+    if std.os.linux() && handle != 0 { return xfullscreen(handle) }
     // Win32 consumes F11 in WndProc and drops WS_OVERLAPPEDWINDOW.
     // A maximized window retains WS_CAPTION, unlike a fullscreen one.
     if std.os.target() is .Windows && handle != 0 {

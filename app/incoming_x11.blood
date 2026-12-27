@@ -7,6 +7,12 @@ priv struct XDrop {
     c: u64
     target: u32
     proxy: u32
+    root: u32
+    wm: XStateAtoms
+    mode: XMode = XMode {}
+    dirty: bool = false
+    fullscreen_event: Option<bool> = .None
+    geometry: XGeometry = XGeometry {}
     enter: u32
     leave: u32
     position: u32
@@ -21,6 +27,67 @@ priv struct XDrop {
     source: u32 = 0
     offered: bool = false
     waiting: bool = false
+}
+
+// The host consumes F11 itself. It does not forward EWMH state changes,
+// including those initiated by the window manager rather than the app.
+@derive(Copy)
+priv struct XStateAtoms { state: u32, fullscreen: u32, horizontal: u32, vertical: u32, hidden: u32 }
+
+@derive(Copy)
+priv struct XMode {
+    fullscreen: bool = false
+    horizontal: bool = false
+    vertical: bool = false
+    hidden: bool = false
+}
+
+priv fn window_mode(atoms: XStateAtoms, values: [u8]) -> XMode {
+    let mode = XMode {}
+    for i in 0..values.len()/4 {
+        let atom = std.bytes.load_u32_le(values,i*4)
+        if atom==atoms.fullscreen { mode.fullscreen = true }
+        else if atom==atoms.horizontal { mode.horizontal = true }
+        else if atom==atoms.vertical { mode.vertical = true }
+        else if atom==atoms.hidden { mode.hidden = true }
+    }
+    mode
+}
+
+priv fn xrefresh(mut d: XDrop) needs { Incoming } {
+    let values = xread(d.c,d.target,d.wm.state,4,32,0)
+    let mode = window_mode(d.wm,values.view_of())
+    if mode.fullscreen!=d.mode.fullscreen { d.fullscreen_event = .Some(mode.fullscreen) }
+    d.mode = mode
+    d.dirty = false
+}
+
+// Report only transitions. Replaying an old state on every frame would
+// undo toolbar/Escape requests while waiting for the WM to acknowledge.
+priv fn xfullscreen(handle: u64) -> Option<bool> {
+    let d = std.hot.box_take<XDrop>(handle)
+    let event = d.fullscreen_event
+    d.fullscreen_event = .None
+    std.hot.box_put(handle,move d)
+    event
+}
+
+priv fn xmaximize(handle: u64) needs { Incoming } {
+    if std.os.target() is .Linux {
+        let d = std.hot.box_take<XDrop>(handle)
+        let msg = Vec.filled<u8>(32,0)
+        msg[0] = 33 // ClientMessage
+        msg[1] = 32
+        msg.put_u32_le(4,d.target)
+        msg.put_u32_le(8,d.wm.state)
+        msg.put_u32_le(12,1) // _NET_WM_STATE_ADD
+        msg.put_u32_le(16,d.wm.horizontal)
+        msg.put_u32_le(20,d.wm.vertical)
+        msg.put_u32_le(24,1) // application
+        let _ = Incoming.send(d.c,0,d.root,0x180000,msg.view_of())
+        let _ = Incoming.flush(d.c)
+        std.hot.box_put(handle,move d)
+    }
 }
 
 priv fn xbytes(ptr: u64, len: u64) -> Vec<u8> needs { Incoming } {
@@ -112,13 +179,20 @@ priv fn xattach() -> u64 needs { Incoming } {
         xset(c,proxy,aware,4,5)
         xset(c,target,route,33,proxy)
         xset(c,target,aware,4,5)
-        let state = XDrop { c,target,proxy,
+        // Event selection is per connection, independent of the toolkit.
+        let mask = 0x400000u32 // PropertyChangeMask
+        let _ = Incoming.events(c,target,0x800,mut mask) // CWEventMask
+        let wm = XStateAtoms { state:xatom(c,c"_NET_WM_STATE"), fullscreen:xatom(c,c"_NET_WM_STATE_FULLSCREEN"),
+            horizontal:xatom(c,c"_NET_WM_STATE_MAXIMIZED_HORZ"), vertical:xatom(c,c"_NET_WM_STATE_MAXIMIZED_VERT"),
+            hidden:xatom(c,c"_NET_WM_STATE_HIDDEN") }
+        let state = XDrop { c,target,proxy,root,wm,
             enter: xatom(c,c"XdndEnter"), leave: xatom(c,c"XdndLeave"),
             position: xatom(c,c"XdndPosition"), status: xatom(c,c"XdndStatus"),
             drop: xatom(c,c"XdndDrop"), finished: xatom(c,c"XdndFinished"),
             copy: xatom(c,c"XdndActionCopy"), selection: xatom(c,c"XdndSelection"),
             payload: xatom(c,c"_BLOODSLIDE_URI"), uri: xatom(c,c"text/uri-list"),
             types: xatom(c,c"XdndTypeList") }
+        xrefresh(mut state)
         return std.hot.box_new(move state)
     }
     0
@@ -163,6 +237,10 @@ priv fn local_uri(text: str) -> str {
 
 priv fn xevent(mut d: XDrop, bytes: [u8]) -> str needs { Incoming } {
     let kind = bytes[0] & 127
+    if kind==28 && std.bytes.load_u32_le(bytes,4)==d.target && std.bytes.load_u32_le(bytes,8)==d.wm.state {
+        d.dirty = true
+        return ""
+    }
     if kind == 31 && d.waiting && std.bytes.load_u32_le(bytes,8) == d.proxy &&
         std.bytes.load_u32_le(bytes,12) == d.selection && std.bytes.load_u32_le(bytes,16) == d.uri {
         let path = ""
@@ -220,6 +298,8 @@ priv fn take_x11_drop(handle: u64) -> str needs { Incoming } {
             path = xevent(mut state,msg.view_of())
             if !path.is_empty() { break }
         }
+        // Coalesce PropertyNotify bursts into one read, with no round trip on idle frames.
+        if state.dirty { xrefresh(mut state) }
         std.hot.box_put(handle,move state)
         return path
     }
