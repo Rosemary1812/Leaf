@@ -99,7 +99,8 @@ test "Linux native choosers" {
         assert scene.focused() == search_id()
         for key in ["s","p","e","c","i","m","e","n"] { assert tools.desktop_key(key,false,reader_xid(drops)) }
         assert exercise_window(mut s,mut win,mut scene,drops,"",false)
-        assert s.query == "specimen" && s.matches.len() == 1
+        assert s.query == "specimen"
+        assert s.matches == [1u64]
         assert exercise_window(mut s,mut win,mut scene,drops,"Return",false)
         assert s.docs[s.doc].path == "notes/Birch.md"
         assert !exercise_window(mut s,mut win,mut scene,drops,"q",true) && s.quit

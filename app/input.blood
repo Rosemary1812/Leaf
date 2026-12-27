@@ -102,15 +102,19 @@ fn apply_actions(mut s: App, mut win: ui.Window, mut scene: ui.Scene<Msg>)
         }
         if s.active != previous || action is .Show(_) { keep_heading_visible(mut s) }
         scene.invalidate()
+        // A field accepts its next edit only after seeing the new value.
+        // Several edits may arrive in a single native event batch.
+        if action is .Input(_,_) { let _ = scene.step_host_with(s, mut win, draw) }
         if focus is .Some(id) {
             ui.dispatch_with(mut scene, mut s, .Focus(id), draw, on)
             if id.is_none() { continue }
+            // Mount the field before the next event, even when empty. The
+            // shortcut and the first characters can arrive in the same poll.
+            if scene.focused() != id || scene.needs_routes_step() {
+                let _ = scene.step_host_with(s, mut win, draw)
+            }
             let empty = if action is .Search { s.query.is_empty() } else { s.find_text.is_empty() }
-            if empty { continue }
-            // The field owns its selection. A newly opened search bar takes
-            // focus at the next layout, before it can receive Select All.
-            if scene.needs_routes_step() { let _ = scene.step_host_with(s, mut win, draw) }
-            if scene.focused() == id {
+            if !empty && scene.focused() == id {
                 scene.input_with(mut s, .Key { key: .Char('a'), mods: ui.Mods { cmd: true } }, draw, on)
             }
         }

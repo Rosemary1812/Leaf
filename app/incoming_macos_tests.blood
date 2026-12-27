@@ -39,6 +39,10 @@ test "macOS drop accepts one local file URL and never substitutes another item" 
             assert save_mac_path(drop_items_path(Incoming.array(mac_class(c"NSArray"),local)))
             assert incoming_take(0)=="/private/tmp/中文 笔记.md"
 
+            let literal = mac_drop_item(c"file:///private/tmp/%2520.md",file_type())
+            assert save_mac_path(drop_items_path(Incoming.array(mac_class(c"NSArray"),literal)))
+            assert incoming_take(0)=="/private/tmp/%20.md"
+
             let plain = Incoming.string(mac_class(c"NSString"),c"public.utf8-plain-text")
             let text = mac_drop_item(c"file:///private/tmp/other.md",plain)
             let web = mac_drop_item(c"https://example.invalid/private/tmp/other.md",file_type())

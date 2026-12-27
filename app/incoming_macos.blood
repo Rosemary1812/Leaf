@@ -104,12 +104,18 @@ priv fn drop_items_path(items: DropObject) -> DropObject needs { Incoming } {
     if std.os.target() is .MacOs {
         if items.word != 0 && Incoming.count(items) == 1 {
             let text = Incoming.value(Incoming.at(items,0),file_type()) ?? DropObject {}
-            // NSURL.path discards a remote file URL's host. Check the entire
-            // single line first, allowing three bytes per escaped path byte.
+            // Decode once. NSURL handles mixed UTF-8 and escapes differently
+            // across releases, and its path property drops the host.
             let uri = mac_file_text(text,16+3*4096+1)
-            if !uri.contains("\n") && !uri.contains("\r") && !local_uri(uri).is_empty() {
-                let url = Incoming.url(mac_class(c"NSURL"),text) ?? DropObject {}
-                if url.word != 0 && Incoming.file(url) != 0 { return Incoming.path(url) ?? DropObject {} }
+            if !uri.contains("\n") && !uri.contains("\r") {
+                let path = local_uri(uri)
+                if !path.is_empty() {
+                    provide { std.mem.Arena } {
+                        if (try std.ffi.CStr.from_str(path)) is .Ok(value) {
+                            return Incoming.string(mac_class(c"NSString"),value)
+                        }
+                    }
+                }
             }
         }
     }

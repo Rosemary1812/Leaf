@@ -22,10 +22,15 @@ priv fn workflow(store: Store, path: str) -> Workflow
     Workflow { app:move s, win:move win, scene:move scene }
 }
 
+priv fn Workflow.route_only(mut w: Workflow, kind: u32, a: i32, b: i32, mods: u32 = 0, delay: u64 = 1_000_000)
+    needs { ui.WindowHost, ui.desktop.Host, Sqlite, Files, std.sys.Fs, std.sys.Process, std.os.Libc } {
+    w.tick+=delay
+    route(mut w.app,mut w.win,mut w.scene,ui.engine.HostEvent { kind,a,b,mods,t_ns:w.tick })
+}
+
 priv fn Workflow.event(mut w: Workflow, kind: u32, a: i32, b: i32, mods: u32 = 0)
     needs { ui.WindowHost, ui.desktop.Host, Sqlite, Files, std.sys.Fs, std.sys.Process, std.os.Libc } {
-    w.tick+=20_000_000
-    route(mut w.app,mut w.win,mut w.scene,ui.engine.HostEvent { kind,a,b,mods,t_ns:w.tick })
+    w.route_only(kind,a,b,mods,20_000_000)
     frame(w.app,mut w.win,mut w.scene)
 }
 
@@ -414,5 +419,37 @@ test "Keyboard search returns from a compact collection to the article on one Es
         w.key(27,0)
         assert w.app.query.is_empty() && !w.app.shelf && metrics(w.app).page>0.0
         assert w.scene.focused().is_none() && w.scene.rect_of(page_id()) is .Some(_)
+    }
+}
+
+// A single poll delivers several edits before the next frame is drawn.
+priv fn Workflow.batch_text(mut w: Workflow, text: str)
+    needs { ui.WindowHost, ui.desktop.Host, Sqlite, Files, std.sys.Fs, std.sys.Process, std.os.Libc } {
+    for ch in text.chars() { w.route_only(ui.engine.EV_TEXT,0,ch.to_i32()) }
+}
+
+test "Batched input in the search field keeps every character" {
+    provide { std.sys.Host, std.os.Libc, ui.WindowHost, ui.desktop.Host.Memory, Sqlite, Files } {
+        let root = visible_fixture()?
+        defer { std.os.remove_all(root) ?? () }
+        std.sys.Fs.write("$root/Alder.md",std.bytes.of_str("# Alder\n"))?
+        std.sys.Fs.write("$root/Birch.md",std.bytes.of_str("# Birch\n\nAn exact specimen. 中文检索。\n"))?
+        let store = init_store(":memory:")
+        defer close_library(store)
+        let w = workflow(store,root)
+        assert w.app.docs.len()==2 && w.app.doc==0
+        w.route_only(ui.engine.EV_KEY,107,0,1)
+        assert w.scene.focused()==search_id()
+        w.batch_text("specimen")
+        frame(w.app,mut w.win,mut w.scene)
+        assert w.app.query=="specimen"
+        assert w.app.matches==[1u64]
+        w.key(13,0)
+        assert w.app.doc==1
+        w.route_only(ui.engine.EV_KEY,102,0,1)
+        w.batch_text("中文检索")
+        frame(w.app,mut w.win,mut w.scene)
+        assert w.app.find_text=="中文检索"
+        assert w.app.found==[1u64] && w.app.query=="specimen"
     }
 }

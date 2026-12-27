@@ -158,9 +158,6 @@ extern service Incoming {
     @objc("draggingPasteboard") fn board(sender: DropObject) -> DropObject
     @objc("pasteboardItems") fn items(board: DropObject) -> Option<DropObject>
     @objc("stringForType:") fn value(item: DropObject, kind: DropObject) -> Option<DropObject>
-    @objc("URLWithString:") fn url(cls: DropObject, text: DropObject) -> Option<DropObject>
-    @objc("isFileURL") fn file(url: DropObject) -> u8
-    @objc("path") fn path(url: DropObject) -> Option<DropObject>
     @objc("getFileSystemRepresentation:maxLength:") fn path_bytes(path: DropObject, @ptr mut bytes: [u8], cap: u64) -> u8
 }
 
