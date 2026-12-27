@@ -1,0 +1,133 @@
+namespace reader
+
+@derive(Copy, Eq)
+pub enum SaveResult { Saved, Conflict, ReadOnly, Invalid, Failed }
+
+priv fn save_error(code: i32) -> SaveResult {
+    if code==std.os.EACCES || code==std.os.EPERM || code==std.os.EROFS { return .ReadOnly }
+    if code==std.os.ENOENT || code==std.os.ENOTDIR || code==std.os.EISDIR ||
+       code==std.os.ELOOP || code==std.os.EAGAIN { return .Conflict }
+    .Failed
+}
+
+priv fn saveable(text: str) -> bool {
+    text.len()<=FILE_BYTES && std.bytes.find_byte(text,0,text.len(),0)==text.len() && !text.trim().is_empty()
+}
+
+priv fn entry_stat(dir: std.os.DirFd, name: str) -> std.sys.Stat needs { std.os.Libc } fails { std.os.Errno } {
+    std.sys.stat_meta(dir.fstatat(name,std.os.AT_SYMLINK_NOFOLLOW)?)
+}
+
+// Only unlink the temporary entry created by this operation, never a replacement.
+priv fn discard_temp(dir: std.os.DirFd, name: str, temp: std.os.Fd) needs { std.os.Libc } {
+    let original = temp.fstat() ?? return
+    let mine = std.sys.stat_meta(original).file_id()
+    let found = entry_stat(dir,name) ?? return
+    if mine.is_some() && found.file_id()==mine { dir.unlink_at_bytes(name,0) ?? () }
+}
+
+priv fn publish(dir: std.os.DirFd, name: str, current: std.os.Fd, before: std.sys.Stat, source: str,
+                mut published: Option<std.sys.FileId>) -> SaveResult
+    needs { std.os.Libc, std.sys.Fs, SaveWindows } fails { std.os.Errno, std.sys.IoError } {
+    let (pid,seed) = std.sys.Fs.temp_seed(name)
+    let tmp = ".bloodslide-$pid-$seed.tmp"
+    let fd = dir.open_at_bytes(tmp,std.sys.open_flags(.CreateNew),384)?
+    defer std.os.close_quiet(move fd)
+    defer { if published.is_none() { discard_temp(dir,tmp,fd) } }
+    std.os.write_all(fd,source)?
+    if !std.os.windows() { std.os.fchmod(fd.borrow().raw_fd(), (before.mode & 511).to_u32())? }
+    std.os.sync(fd)?
+    let staged = std.sys.Fs.stat_fd(fd)?
+    if staged.len!=source.len() || staged.nlink!=1 || staged.file_id().is_none() { return .Failed }
+    // Check both names again after flushing. Other editors may replace the
+    // original without taking our advisory lock, even during a short save.
+    if entry_stat(dir,tmp)?!=staged || std.sys.Fs.stat_fd(current)?!=before || entry_stat(dir,name)?!=before {
+        return .Conflict
+    }
+    if std.os.windows() {
+        if !win_publish(dir,fd,name) { return .Failed }
+    } else {
+        dir.rename_at_bytes(tmp,dir,name)?
+    }
+    published = staged.file_id()
+    .Saved
+}
+
+priv fn save_at(dir: std.os.DirFd, name: str, baseline: str, source: str, mut expected: Option<std.sys.Stat>) -> SaveResult
+    needs { std.os.Libc, std.sys.Fs, SaveWindows } fails { std.os.Errno, std.sys.IoError } {
+    let before = entry_stat(dir,name)?
+    if !(before.kind is .File) || before.nlink!=1 || before.file_id().is_none() { return .Conflict }
+    if (before.mode & 146)==0 { return .ReadOnly }
+    if before.len!=baseline.len() { return .Conflict }
+    if expected is .Some(last) && before.file_id()!=last.file_id() { return .Conflict }
+
+    // Require actual write permission without ever truncating or creating the
+    // target. Use this same handle for the comparison and the nonblocking lock.
+    let flags = std.sys.open_flags(.ReadWriteNoFollow) | std.os.O_NONBLOCK
+    let current = dir.open_at_bytes(name,flags,0)?
+    defer std.os.close_quiet(move current)
+    if !visible_handle(current.borrow(),false) { return .Conflict }
+    std.os.flock(current,.ExclusiveNonBlocking)?
+    if std.sys.Fs.stat_fd(current)?!=before { return .Conflict }
+    let content = std.sys.Fs.read_regular_bounded_fd(current,FILE_BYTES)?
+    if (std.text.from_utf8_slice(content) ?? "")!=baseline || std.sys.Fs.stat_fd(current)?!=before {
+        return .Conflict
+    }
+    if source==baseline {
+        if entry_stat(dir,name)?!=before { return .Conflict }
+        expected = .Some(before)
+        return .Saved
+    }
+    let published: Option<std.sys.FileId> = .None
+    let result = publish(dir,name,current,before,source,mut published)?
+    if result!=.Saved { return result }
+    // Windows updates last-write time when the final writer closes.
+    dir.sync()?
+    let after = entry_stat(dir,name)?
+    if after.file_id()!=published || after.nlink!=1 || after.len!=source.len() { return .Conflict }
+    expected = .Some(after)
+    .Saved
+}
+
+priv fn save_inside(dir: std.os.DirFd, parts: Vec<str>, i: u64, selected: u64,
+                    baseline: str, source: str, mut expected: Option<std.sys.Stat>) -> SaveResult
+    needs { std.os.Libc, std.sys.Fs, SaveWindows } fails { std.os.Errno, std.sys.IoError } {
+    let name = parts[i]
+    if i+1==parts.len() { return save_at(dir,name,baseline,source,mut expected)? }
+    let next = dir.open_dir_at_nofollow(name)?
+    defer std.os.DirFd.close_quiet(move next)
+    if !visible_handle(next.borrow(),i+1<selected) { return .Conflict }
+    save_inside(next,parts,i+1,selected,baseline,source,mut expected)?
+}
+
+/// Save only the selected Markdown file, preserving the last successful
+/// identity for subsequent edits. Never build a path from a Markdown link.
+pub fn save_document_checked(root: str, single: bool, path: str, baseline: str, source: str,
+                             mut expected: Option<std.sys.Stat>) -> SaveResult needs { std.sys.Fs, std.os.Libc, SaveWindows } {
+    if !accepts(path) || !saveable(source) || !saveable(baseline) { return .Invalid }
+    let parts = components(root) ?? return .Invalid
+    let selected = parts.len()
+    if single {
+        if parts.is_empty() || parts[selected-1]!=path { return .Invalid }
+    } else {
+        for name in path.split("/") {
+            if std.os.windows() && !windows_component(name) { return .Invalid }
+            parts.push(name.clone())
+        }
+    }
+    let start = if std.os.windows() && drive_rooted(root) { root[0..3].clone() } else if root.starts_with("/") { "/" } else { "." }
+    try {
+        let base = std.os.DirFd.open_dir_nofollow(start)?
+        defer std.os.DirFd.close_quiet(move base)
+        save_inside(base,parts,0,selected,baseline,source,mut expected)?
+    } catch {
+        std.os.Errno { code } => save_error(code),
+        std.sys.IoError { .. } => .Failed,
+    }
+}
+
+pub fn save_document(root: str, single: bool, path: str, baseline: str, source: str,
+                     expected: Option<std.sys.Stat> = .None) -> SaveResult needs { std.sys.Fs, std.os.Libc, SaveWindows } {
+    let stamp = expected
+    save_document_checked(root,single,path,baseline,source,mut stamp)
+}

@@ -10,9 +10,14 @@ priv fn fixture_dir() -> str needs { std.os.Libc } fails { std.os.Errno } {
     let base = if std.os.macos() { "/private/tmp" } else { "/tmp" }
     let tmp = std.os.temp_dir(base,"reader")?
     defer { std.os.remove_all(tmp) ?? () }
-    let parts = tmp.split("/")
-    let name = parts[parts.len()-1]
-    let root = "$base/shelf$name"
+    let parts = tmp.replace("\\","/").split("/")
+    let name = parts.pop() ?? ""
+    // The Windows test runner also uses a dot-prefixed TEMP directory.
+    if std.os.windows() && parts.len()>1 && parts[parts.len()-1].starts_with(".bt.blood-tmp-") {
+        let _ = parts.pop() ?? ""
+    }
+    let parent = std.text.join(parts,"/")
+    let root = "$parent/shelf$name"
     std.os.mkdir(root,448)?
     root
 }

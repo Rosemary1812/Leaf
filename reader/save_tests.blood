@@ -1,0 +1,125 @@
+namespace reader
+
+test "Save document keeps exact UTF-8, whitespace, mode and selection scope across consecutive edits" {
+    provide { std.sys.Host, std.os.Libc, SaveWindows } {
+        let root = fixture_dir()?
+        defer { std.os.remove_all(root) ?? () }
+        std.os.mkdir("$root/笔 记",448)?
+        let path = "笔 记/一.MARKDOWN"
+        let file = "$root/$path"
+        let original = "# 中文\r\n\r\n**粗体**  \r\n"
+        let changed = "# 中文\r\n\r\n**修订**  \r\n"
+        fixture_file(file,original)?
+        fixture_file("$root/一.MARKDOWN","另一篇")?
+        let first = collect_as(file,true)?
+        let stamp = first[0].stamp
+        assert stamp.is_some()
+        assert save_document_checked(file,true,"一.MARKDOWN",original,changed,mut stamp) is .Saved
+        assert std.sys.Fs.read_text(file)?==changed
+        let next = collect_as(file,true)?
+        assert next[0].stamp==stamp && stamp!=first[0].stamp
+        if stamp is .Some(after) && first[0].stamp is .Some(before) {
+            assert before.mode==after.mode
+            assert before.file_id()!=after.file_id()
+        }
+        assert save_document_checked(root,false,path,changed,"# 完成",mut stamp) is .Saved
+        assert std.sys.Fs.read_text(file)?=="# 完成"
+        assert std.sys.Fs.read_text("$root/一.MARKDOWN")?=="另一篇"
+    }
+}
+
+test "Save document refuses changed bytes, same-name replacements and external removals" {
+    provide { std.sys.Host, std.os.Libc, SaveWindows } {
+        let root = fixture_dir()?
+        defer { std.os.remove_all(root) ?? () }
+        let file = "$root/a.md"
+        fixture_file(file,"# B")?
+        let initial = collect(root)?
+        let stamp = initial[0].stamp
+        // The caller's original text may be stale even if size and identity match.
+        assert save_document_checked(root,false,"a.md","# A","# C",mut stamp) is .Conflict
+        assert std.sys.Fs.read_text(file)?=="# B"
+        assert stamp==initial[0].stamp
+        std.os.rename(file,"$root/moved.md")?
+        assert save_document(file,true,"a.md","# B","# C") is .Conflict
+        assert !std.sys.Fs.exists(file)?
+        fixture_file(file,"# B")?
+        assert save_document_checked(file,true,"a.md","# B","# C",mut stamp) is .Conflict
+        assert stamp==initial[0].stamp
+        assert std.sys.Fs.read_text(file)?=="# B"
+        assert std.sys.Fs.read_text("$root/moved.md")?=="# B"
+        assert save_document(file,true,"a.md","# B","# C") is .Saved
+        assert std.sys.Fs.read_text(file)?=="# C"
+    }
+}
+
+test "Save document validates input and exact selection before staging" {
+    provide { std.sys.Host, std.os.Libc, SaveWindows } {
+        let root = fixture_dir()?
+        defer { std.os.remove_all(root) ?? () }
+        let file = "$root/a.md"
+        fixture_file(file,"one")?
+        fixture_file("$root/b.md","one")?
+        assert save_document(file,true,"b.md","one","two") is .Invalid
+        assert save_document(root,true,"a.md","one","two") is .Invalid
+        assert !(save_document(file,false,"b.md","one","two") is .Saved)
+        assert save_document("",false,"a.md","one","two") is .Invalid
+        for path in ["/a.md","../a.md","d/../a.md","c:/a.md","d\\a.md","a.txt",".a.md",".d/a.md"] {
+            assert save_document(root,false,path,"one","two") is .Invalid
+        }
+        for text in [""," \r\n","bad\0data"] {
+            assert save_document(file,true,"a.md","one",text) is .Invalid
+        }
+        let data = Vec.filled<u8>(FILE_BYTES,97)
+        let full = std.text.from_utf8_slice(data.view_of()) ?? ""
+        assert full.len()==FILE_BYTES
+        assert save_document(root,false,"a.md","one","${full}x") is .Invalid
+        assert std.sys.Fs.read_text(file)?=="one"
+        assert std.sys.Fs.read_text("$root/b.md")?=="one"
+        assert save_document(root,false,"a.md","one",full) is .Saved
+        assert collect_as(file,true)?[0].source==full
+    }
+}
+
+test "Save document never writes through linked files or linked directories" {
+    provide { std.sys.Host, std.os.Libc, SaveWindows } {
+        let base = fixture_dir()?
+        defer { std.os.remove_all(base) ?? () }
+        let root = "$base/notes"
+        let outside = "$base/other"
+        std.os.mkdir(root,448)?
+        std.os.mkdir(outside,448)?
+        fixture_file("$outside/a.md","one")?
+        if std.os.windows() {
+            std.r#test.make_dir_link("$root/link",outside)?
+        } else {
+            std.os.symlink(outside,"$root/link")?
+            std.os.symlink("$outside/a.md","$root/soft.md")?
+            assert save_document(root,false,"soft.md","one","two") is .Conflict
+        }
+        assert !(save_document(root,false,"link/a.md","one","two") is .Saved)
+        assert !(save_document("$root/link/a.md",true,"a.md","one","two") is .Saved)
+        std.os.link("$outside/a.md","$root/a.md")?
+        assert save_document(root,false,"a.md","one","two") is .Conflict
+        assert std.sys.Fs.read_text("$root/a.md")?=="one"
+        assert std.sys.Fs.read_text("$outside/a.md")?=="one"
+    }
+}
+
+test "Save document respects read-only files and an active writer" {
+    provide { std.sys.Host, std.os.Libc, SaveWindows } {
+        let root = fixture_dir()?
+        defer { std.os.remove_all(root) ?? () }
+        let file = "$root/a.md"
+        fixture_file(file,"one")?
+        let fd = std.os.open_bytes(file,std.sys.open_flags(.ReadWriteNoFollow),0)?
+        defer std.os.close_quiet(move fd)
+        std.os.flock(fd,.ExclusiveNonBlocking)?
+        assert save_document(root,false,"a.md","one","two") is .Conflict
+        std.os.flock(fd,.Unlock)?
+        std.os.fchmod(fd.borrow().raw_fd(),256)?
+        defer { std.os.fchmod(fd.borrow().raw_fd(),384) ?? () }
+        assert save_document(root,false,"a.md","one","two") is .ReadOnly
+        assert std.sys.Fs.read_text(file)?=="one"
+    }
+}

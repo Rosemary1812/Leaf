@@ -7,6 +7,7 @@ priv const FILE_LIMIT: u64 = 256
 pub struct File {
     pub path: str
     pub source: str
+    pub stamp: Option<std.sys.Stat> = .None
 }
 
 @derive(Eq)
@@ -114,9 +115,10 @@ priv fn read_one(parent: std.os.DirFd, name: str, path: str, mut docs: Collectio
     }
     let bytes = std.sys.Fs.read_regular_bounded_fd(fd, FILE_BYTES)?
     let after = std.sys.Fs.stat_fd(fd)?
-    if after.nlink!=1 || after.len!=bytes.len() || after.len!=st.len { fail invalid() }
+    if after!=st || after.len!=bytes.len() { fail invalid() }
     let previous = docs.files.len()
     append(mut docs, path, bytes)?
+    if docs.files.len()>previous { docs.files[previous].stamp = .Some(after) }
     // Distinguish an in-progress save of the active file from an actual removal.
     if docs.required==path && previous==docs.files.len() { fail invalid() }
 }
