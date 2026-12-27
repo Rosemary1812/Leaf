@@ -29,6 +29,7 @@ static struct {
     Obj sheet,adj;
     int width,size,n,remaining,shift;
     double top,start,end,ratio,last;
+    double deferred_target,old_span;
 } plan;
 static const char key[]="leaf-deferred";
 static unsigned pending;
@@ -61,6 +62,16 @@ static int update(void *unused) {
     if (height<=0) return 0;
     plan.top=gtk_adjustment_get_value(adj);
     double span=gtk_adjustment_get_upper(adj)-height;
+    // GTK clamps a correction against the old range until layout finishes.
+    // Ignore duplicate idle callbacks and yield to any intervening user scroll.
+    if (plan.deferred_target>0) {
+        if (plan.top==plan.old_span) {
+            if (span==plan.old_span) return 0;
+            gtk_adjustment_set_value(adj,plan.deferred_target);
+            plan.top=gtk_adjustment_get_value(adj);
+        }
+        plan.deferred_target=0;
+    }
     // Keep the saved fraction while the initial allocation settles. Any new
     // scroll from the user immediately takes precedence.
     // A shrinking range can temporarily clamp the old offset to its end.
@@ -76,7 +87,14 @@ static int update(void *unused) {
     plan.shift=0;
     if (plan.remaining) gtk_container_foreach(plan.sheet,expand,NULL);
     // Keep the next line in the same place as earlier paragraphs are measured.
-    if (plan.shift) gtk_adjustment_set_value(adj,plan.top+plan.shift);
+    if (plan.shift) {
+        double target=plan.top+plan.shift;
+        if (target>span) {
+            plan.old_span=span;
+            plan.deferred_target=target;
+        }
+        gtk_adjustment_set_value(adj,target);
+    }
     return 0;
 }
 
@@ -108,6 +126,7 @@ void leaf_text_plan(Obj page,Obj sheet,int width,int size) {
     plan.width=width;
     plan.size=size;
     plan.n=plan.remaining=0;
+    plan.deferred_target=0;
     plan.ratio=-1;
     changed(adj,NULL);
 }
@@ -156,6 +175,7 @@ void leaf_text_restore(Obj adj,double value) {
 #ifdef _WIN32
     if (adj==plan.adj && plan.width) {
         double span=gtk_adjustment_get_upper(adj)-gtk_adjustment_get_page_size(adj);
+        plan.deferred_target=0;
         plan.ratio=span>0 ? value/span : -1;
         plan.last=value;
     }
