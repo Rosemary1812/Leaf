@@ -1,7 +1,5 @@
 name: Windows long article navigation
 on:
-  push:
-    branches: [feat/windows-desktop]
   pull_request:
     branches: [main]
     paths: ['app/longread.c', 'tests/windows/anchor.c', '.github/workflows/windows-anchor.yml']
@@ -16,6 +14,8 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
+      - shell: bash
+        run: git show 9458ad3dce286b26a97d244c0810402f88b660c6:app/longread.c > old.c
       - uses: msys2/setup-msys2@44f5200f40cc9c28b5d3fdc83540783f92d61f5e
         with:
           msystem: UCRT64
@@ -24,7 +24,6 @@ jobs:
         shell: msys2 {0}
         run: |
           mkdir before
-          git show 9458ad3dce286b26a97d244c0810402f88b660c6:app/longread.c > old.c
           gcc -std=c11 -O2 -Wall tests/windows/anchor.c old.c -o before/anchor.exe $(pkg-config --cflags --libs gtk+-3.0)
           (cd before && ./anchor.exe) || echo "Baseline failed as expected"
           gcc -std=c11 -O2 -Wall tests/windows/anchor.c app/longread.c -o anchor.exe $(pkg-config --cflags --libs gtk+-3.0)

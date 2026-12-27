@@ -66,18 +66,20 @@ static int update(void *unused) {
     // Ignore duplicate idle callbacks and yield to any intervening user scroll.
     if (plan.deferred_target>0) {
         if (plan.top==plan.old_span) {
-            if (span==plan.old_span) return 0;
-            gtk_adjustment_set_value(adj,plan.deferred_target);
-            plan.top=gtk_adjustment_get_value(adj);
-        }
-        plan.deferred_target=0;
+            if (span!=plan.old_span) {
+                gtk_adjustment_set_value(adj,plan.deferred_target);
+                plan.top=gtk_adjustment_get_value(adj);
+                plan.old_span=span;
+            }
+            if (span>=plan.deferred_target) plan.deferred_target=0;
+        } else plan.deferred_target=0;
     }
     // Keep the saved fraction while the initial allocation settles. Any new
     // scroll from the user immediately takes precedence.
     // A shrinking range can temporarily clamp the old offset to its end.
     // This is still a restore, not an explicit scroll to the final page.
     if (plan.top!=plan.last && !(plan.last>span && plan.top==span)) plan.ratio=-1;
-    if (plan.ratio<0 && span>0 && plan.top==span) plan.ratio=1;
+    if (!plan.deferred_target && plan.ratio<0 && span>0 && plan.top==span) plan.ratio=1;
     if (span>0 && plan.ratio>=0) {
         plan.top=plan.last=(int)(span*plan.ratio+.5);
         gtk_adjustment_set_value(adj,plan.top);
@@ -88,11 +90,11 @@ static int update(void *unused) {
     if (plan.remaining) gtk_container_foreach(plan.sheet,expand,NULL);
     // Keep the next line in the same place as earlier paragraphs are measured.
     if (plan.shift) {
-        double target=plan.top+plan.shift;
+        double target=(plan.deferred_target ? plan.deferred_target : plan.top)+plan.shift;
         if (target>span) {
             plan.old_span=span;
             plan.deferred_target=target;
-        }
+        } else plan.deferred_target=0;
         gtk_adjustment_set_value(adj,target);
     }
     return 0;
