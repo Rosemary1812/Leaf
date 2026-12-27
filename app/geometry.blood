@@ -24,16 +24,21 @@ priv fn geometry(width: f32, height: f32, column: u64, shelf: bool, outline: boo
         else if outline && width >= 970.0 { OUTLINE } else { 0.0 }
     let page = std.num.max(0.0, width - left - right)
     let body = std.num.max(1.0, height - BAR - if find { FIND_BAR } else { 0.0 })
-    let gutters = if page >= 440.0 { 48.0 } else { 28.0 }
+    // A compact panel covers the page. Keep laying out the article at
+    // the width it will have when the panel closes, including on reload.
+    let reading_width = if page == 0.0 { width } else { page }
+    let gutters = if reading_width >= 440.0 { 48.0 } else { 28.0 }
     Geometry { width, height, left, right, page, body,
-        column: std.num.max(1.0, std.num.min(column.to_f32(), page - gutters)) }
+        column: std.num.max(1.0, std.num.min(column.to_f32(), reading_width - gutters)) }
 }
 
 test "compact window panels take turns with the article" {
     let g = geometry(350.0, 530.0, 700, true, false, false)
     assert g.page == 0.0 && g.left == 350.0
     let page = geometry(350.0, 530.0, 700, false, false, true)
-    assert page.column == 322.0 && page.body == 434.0
+    assert page.column == 322.0 && page.body == 434.0 && g.column == page.column
+    let outline = geometry(480.0, 650.0, 700, false, true, true)
+    assert outline.page == 0.0 && outline.right == 480.0 && outline.column == 432.0
     let wide = geometry(1360.0, 810.0, 700, true, true, false)
     assert wide.column == 700.0 && wide.body == 760.0
     assert wide.page + wide.left + wide.right == wide.width

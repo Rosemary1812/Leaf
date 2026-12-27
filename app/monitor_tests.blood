@@ -137,3 +137,24 @@ test "moving the selected folder reports loss once and restoration once" {
         assert !await_edit(mut m,400)
     }
 }
+
+test "Folder refresh notices a document once while unrelated log writes continue" {
+    provide { Files, std.sys.Host, std.os.Libc } {
+        let root = visible_fixture()?
+        defer { std.os.remove_all(root) ?? () }
+        let path = "$root/note.md"
+        std.sys.Fs.write(path,std.bytes.of_str("# Before"))?
+        std.sys.Fs.write("$root/log.txt",std.bytes.of_str("start"))?
+        let m = watch_open()
+        defer watch_end(move m)
+        watch_update(mut m,root,false)
+        std.sys.Fs.write(path,std.bytes.of_str("# New text"))?
+        let refreshes: u64 = 0
+        for i in 0..24 {
+            std.sys.Fs.write("$root/log.txt",std.bytes.of_str("$i"))?
+            if await_edit(mut m,60) { refreshes+=1 }
+        }
+        assert refreshes==1
+        assert !await_edit(mut m,350)
+    }
+}

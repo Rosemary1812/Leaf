@@ -12,6 +12,7 @@ struct Monitor {
     priv poll_at: u64 = 0
     priv retry_at: u64 = 0
     priv due: u64 = 0
+    priv scan_deadline: u64 = 0
     priv root_changed: bool = false
 }
 
@@ -86,6 +87,7 @@ priv fn monitor_select(mut m: Monitor, root: str, file_only: bool) needs { Files
     m.poll_at = 0
     m.retry_at = 0
     m.due = 0
+    m.scan_deadline = 0
     m.root_changed = false
     m.fallback_at = 0
     m.contents = []
@@ -110,6 +112,7 @@ fn watch_sync(mut m: Monitor, root: str, file_only: bool, mut seed: WatchSeed)
     monitor_select(mut m,root,file_only)
     let loaded = std.mem.replace<WatchSeed>(mut seed,WatchSeed {})
     m.poll_at = 0
+    m.scan_deadline = 0
     if file_only {
         m.stamp = loaded.snapshot.single
     } else {
@@ -182,14 +185,21 @@ fn watch_dirty(mut m: Monitor) -> bool needs { Files, std.sys.Fs, std.sys.Clock,
             monitor_attach(mut m)
         }
     }
-    if monitor_batch(mut m) || changed { m.due = now.saturating_add(150_000_000) }
-    // If the kernel watcher is unavailable, check the same metadata at 2 Hz.
-    if !m.file_only && m.events is .None && now>=m.fallback_at {
-        m.fallback_at = now.saturating_add(500_000_000)
-        if m.due==0 { m.due = now.saturating_add(150_000_000) }
+    let event = monitor_batch(mut m) || changed
+    let fallback = !m.file_only && m.events is .None && now>=m.fallback_at
+    if fallback { m.fallback_at = now.saturating_add(500_000_000) }
+    if event || (fallback && m.due==0) {
+        m.due = now.saturating_add(150_000_000)
+        // A busy folder may never go quiet. Bound the delay from the first
+        // event and still compare document/image metadata before reloading.
+        if !m.file_only {
+            if m.scan_deadline==0 { m.scan_deadline = now.saturating_add(500_000_000) }
+            m.due = std.num.min(m.due,m.scan_deadline)
+        }
     }
     if m.due==0 || now<m.due { return false }
     m.due = 0
+    m.scan_deadline = 0
     let notify = m.root_changed
     m.root_changed = false
     m.file_only || monitor_changes(mut m) || notify

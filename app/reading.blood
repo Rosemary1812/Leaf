@@ -67,7 +67,7 @@ fn restore_progress(mut s: App, pct: u64) {
 }
 
 fn reshape(mut s: App, mut win: ui.Window) needs { ui.WindowHost } {
-    if !s.loaded || metrics(s).page == 0.0 { return }
+    if !s.loaded { return }
     let style = article_style(s)
     let pin = s.pinned
     let first = s.page.shown().anchor
