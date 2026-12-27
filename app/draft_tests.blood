@@ -1,0 +1,108 @@
+namespace leaf
+
+test "Draft saves establish a clean checkpoint without losing undo or redo" {
+    let original = "# 溪谷\r\n\r\n散步"
+    let d = draft_start(original.clone())
+    assert !draft_dirty(d) && draft_baseline(d)==original
+    assert draft_replace(mut d,8,2,"远山")==.Some(8)
+    assert draft_text(d)=="# 远山\r\n\r\n散步"
+    assert draft_dirty(d) && draft_baseline(d)==original
+    draft_saved(mut d)
+    assert !draft_dirty(d)
+    assert draft_history(mut d,false)==.Some(8)
+    assert draft_text(d)==original && draft_dirty(d)
+    assert draft_baseline(d)=="# 远山\r\n\r\n散步"
+    assert draft_history(mut d,true)==.Some(8)
+    assert !draft_dirty(d)
+    assert draft_history(mut d,false)==.Some(8)
+    assert draft_replace(mut d,12,18,"读书")==.Some(18)
+    assert draft_history(mut d,true) is .None
+    assert draft_text(d)=="# 溪谷\r\n\r\n读书"
+    assert draft_history(mut d,false)==.Some(18)
+    assert draft_history(mut d,false) is .None
+    assert draft_replace(mut d,2,8,"远山")==.Some(8)
+    assert !draft_dirty(d)
+}
+
+test "Draft moves and deletes extended graphemes and CRLF as single units" {
+    let text = "中e\u{301}👩‍💻\r\n!"
+    let stops: Vec<u64> = [0,3,6,17,19,20]
+    for i in 1..stops.len() {
+        let lo = stops[i-1]
+        let hi = stops[i]
+        for offset in lo..hi {
+            assert draft_right(text,offset)==hi
+            assert draft_left(text,offset+1)==lo
+        }
+    }
+    assert draft_left(text,0)==0 && draft_right(text,text.len())==text.len()
+    assert draft_right("",0)==0 && draft_left("",0)==0
+    let d = draft_start(text.clone())
+    assert draft_replace(mut d,15,9,"")==.Some(6)
+    assert draft_text(d)=="中e\u{301}\r\n!"
+    assert draft_history(mut d,false)==.Some(17)
+    assert draft_text(d)==text && !draft_dirty(d)
+    assert draft_replace(mut d,17,19,"")==.Some(17)
+    assert draft_text(d)=="中e\u{301}👩‍💻!"
+}
+
+test "Draft caret follows a grapheme joined by an edit and history restores the seam" {
+    let d = draft_start("👩💻")
+    assert draft_replace(mut d,4,4,"\u{200D}")==.Some(11)
+    assert draft_text(d)=="👩‍💻"
+    assert draft_history(mut d,false)==.Some(4)
+    assert draft_text(d)=="👩💻" && !draft_dirty(d)
+    assert draft_history(mut d,true)==.Some(11)
+    assert draft_text(d)=="👩‍💻"
+    let lines = draft_start("a\rX\nb")
+    assert draft_replace(mut lines,2,3,"")==.Some(3)
+    assert draft_text(lines)=="a\r\nb"
+}
+
+test "Draft Enter keeps the first line ending without rewriting mixed source or pasted lines" {
+    let blank = Draft {}
+    assert draft_text(blank).is_empty() && draft_baseline(blank).is_empty()
+    assert !draft_dirty(blank) && draft_newline(blank)=="\n"
+    let d = draft_start("a\r\nb\nc")
+    let eol = draft_newline(d)
+    assert eol=="\r\n"
+    assert draft_replace(mut d,6,6,eol)==.Some(8)
+    assert draft_replace(mut d,8,8,"d\ne")==.Some(11)
+    assert draft_text(d)=="a\r\nb\nc\r\nd\ne"
+    assert draft_newline(draft_start("a\nb\r\nc"))=="\n"
+    assert draft_newline(draft_start("a\rb"))=="\r"
+}
+
+test "Draft ignores identical, out-of-bounds and NUL edits without consuming redo" {
+    assert draft_text(draft_start("a\0b")).is_empty()
+    let d = draft_start("文")
+    assert draft_replace(mut d,0,3,"")==.Some(0)
+    assert draft_text(d).is_empty()
+    assert draft_history(mut d,false)==.Some(3)
+    assert draft_replace(mut d,3,0,"文") is .None
+    assert draft_replace(mut d,4,0,"") is .None
+    assert draft_replace(mut d,0,4,"") is .None
+    assert draft_replace(mut d,0,0,"abc\0d") is .None
+    assert draft_text(d)=="文" && !draft_dirty(d)
+    assert draft_history(mut d,true)==.Some(0)
+    assert draft_text(d).is_empty()
+}
+
+test "Draft enforces one MiB after grapheme expansion and retains full-file undo" {
+    assert draft_text(draft_start(std.text.repeat("a",1_048_577))).is_empty()
+    let full = std.text.repeat("a",1_048_576)
+    let d = draft_start(full.clone())
+    assert draft_replace(mut d,0,0,"x") is .None
+    assert draft_replace(mut d,0,2,"中") is .None
+    assert !draft_dirty(d)
+    assert draft_replace(mut d,0,3,"中")==.Some(3)
+    assert draft_replace(mut d,2,1,"文")==.Some(3)
+    assert draft_text(d).len()==1_048_576
+    let next = std.text.repeat("b",1_048_576)
+    assert draft_replace(mut d,0,1_048_576,next)==.Some(1_048_576)
+    assert draft_text(d)==next
+    assert draft_history(mut d,false)==.Some(1_048_576)
+    assert draft_text(d).starts_with("文a") && draft_text(d).len()==1_048_576
+    assert draft_history(mut d,true)==.Some(1_048_576)
+    assert draft_text(d)==next
+}
