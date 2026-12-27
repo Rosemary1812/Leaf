@@ -1,0 +1,41 @@
+namespace leaf
+
+// Session-only history remembers the source position of a link or outline jump.
+struct Place {
+    root: str = ""
+    path: str = ""
+    pct: u64 = 0
+}
+
+fn push_place(mut entries: Vec<Place>, move next: Place) {
+    if entries.len() >= 64 {
+        entries = entries.slice(entries.len()-63, entries.len())
+    }
+    entries.push(move next)
+}
+
+// Only skip stale entries when the user navigates. A briefly missing
+// file may already have returned by the time they press Back or Forward.
+fn take_place(mut entries: Vec<Place>, root: str, docs: Vec<Document>) -> Place {
+    while !entries.is_empty() {
+        let dest = entries.pop() ?? Place {}
+        if dest.root != root { return dest }
+        for i in 0..docs.len() {
+            if docs[i].path == dest.path { return dest }
+        }
+    }
+    Place {}
+}
+
+// Keep the existing on-disk unit (ten-thousandths) across native backends.
+// A non-scrollable layout must not overwrite the last meaningful progress.
+fn saved_progress(offset: i64, range: i64, previous: u64) -> u64 {
+    if range <= 0 { return previous }
+    let at = std.num.clamp(offset, 0, range)
+    ((at * 10000 + range / 2) / range).to_u64()
+}
+
+fn progress_offset(pct: u64, range: i64) -> i64 {
+    if range <= 0 { return 0 }
+    (std.num.min(10000, pct).to_i64() * range + 5000) / 10000
+}

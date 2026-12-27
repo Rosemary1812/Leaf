@@ -1,12 +1,5 @@
 namespace leaf
 
-// Session-only history remembers the source position of a link or outline jump.
-struct Place {
-    root: str = ""
-    path: str = ""
-    pct: u64 = 0
-}
-
 fn here(s: App) -> Place {
     Place { root: shelf_key(s), path: s.docs[s.doc].path.clone(), pct: s.pct }
 }
@@ -19,27 +12,9 @@ fn navigation_buttons(s: App) needs { Gtk } {
 fn remember_jump(mut s: App) needs { Gtk } {
     if !s.loaded || s.moving { return }
     let loc = here(s)
-    if s.trail.len() >= 64 {
-        let remain: Vec<Place> = []
-        for i in 1..s.trail.len() { remain.push(s.trail[i].clone()) }
-        s.trail = move remain
-    }
-    s.trail.push(move loc)
+    push_place(mut s.trail,move loc)
     s.ahead = []
     navigation_buttons(s)
-}
-
-// Only skip stale entries when the user navigates. A briefly missing
-// file may already have returned by the time they press Back or Forward.
-fn take_place(mut entries: Vec<Place>, root: str, docs: Vec<Document>) -> Place {
-    while !entries.is_empty() {
-        let dest = entries.pop() ?? Place {}
-        if dest.root != root { return dest }
-        for i in 0..docs.len() {
-            if docs[i].path == dest.path { return dest }
-        }
-    }
-    Place {}
 }
 
 fn travel(mut s: App, back: bool) needs { Gtk, Library, std.sys.Fs, std.os.Libc } {
@@ -63,7 +38,7 @@ fn travel(mut s: App, back: bool) needs { Gtk, Library, std.sys.Fs, std.os.Libc 
     }
     s.moving = false
     if shelf_key(s)==dest.root && s.docs[s.doc].path==dest.path {
-        if back { s.ahead.push(move previous) } else { s.trail.push(move previous) }
+        if back { push_place(mut s.ahead,move previous) } else { push_place(mut s.trail,move previous) }
         s.pct = dest.pct
         s.waiting = true
         s.restore = true

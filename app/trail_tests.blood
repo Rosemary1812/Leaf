@@ -1,0 +1,22 @@
+namespace leaf
+
+test "back and forward keep the newest 64 places in order" {
+    let entries: Vec<Place> = []
+    for i in 0..80 {
+        push_place(mut entries, Place { root: "a", path: "$i.md", pct: i })
+    }
+    assert entries.len() == 64
+    assert entries[0].path == "16.md"
+    assert entries[63].pct == 79
+}
+
+test "progress survives a short layout, a change of scale and clamping" {
+    assert saved_progress(80, 0, 7600) == 7600
+    assert saved_progress(500, 400, 0) == 10000
+    assert saved_progress(-4, 400, 900) == 0
+    assert progress_offset(12400, 6400) == 6400
+    assert progress_offset(saved_progress(250, 400, 0), 800) == 500
+    for p in 0..10001 {
+        assert saved_progress(progress_offset(p, 200001), 200001, 0) == p
+    }
+}
