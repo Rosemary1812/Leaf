@@ -35,6 +35,7 @@ priv struct FlowEdge {
     end: u64
     kind: u32
     label: str
+    caption: ui.Rect = ui.Rect.zero()
 }
 priv struct Flow {
     horizontal: bool = false
@@ -217,6 +218,39 @@ priv fn label_width(win: ui.Window, label: str, size: f32) -> f32 needs { ui.Win
     width
 }
 
+priv fn edge_ends(graph: Flow, edge: FlowEdge) -> (ui.canvas.Pt,ui.canvas.Pt) {
+    let src = graph.nodes[edge.start].box
+    let dst = graph.nodes[edge.end].box
+    if graph.horizontal {
+        (ui.canvas.Pt.new(src.right(),src.y+src.h*0.5),ui.canvas.Pt.new(dst.x,dst.y+dst.h*0.5))
+    } else {
+        (ui.canvas.Pt.new(src.x+src.w*0.5,src.bottom()),ui.canvas.Pt.new(dst.x+dst.w*0.5,dst.y))
+    }
+}
+
+priv fn intersects(a: ui.Rect, b: ui.Rect) -> bool {
+    a.x < b.right() && b.x < a.right() && a.y < b.bottom() && b.y < a.bottom()
+}
+
+// Keep each label on its own route. A crossing with no room for both
+// captions is better read as selectable Mermaid source.
+priv fn place_flow_labels(mut graph: Flow, width: f32) -> bool {
+    for i in 0..graph.edges.len() {
+        if graph.edges[i].label.is_empty() { continue }
+        let (a,b) = edge_ends(graph,graph.edges[i])
+        let r = graph.edges[i].caption
+        r.x = (a.x+b.x-r.w)*0.5
+        r.y = (a.y+b.y-r.h)*0.5
+        if r.x<0.0 || r.right()>width || r.y<0.0 || r.bottom()>graph.height { return false }
+        for node in graph.nodes { if intersects(r,node.box) { return false } }
+        for j in 0..i {
+            if !graph.edges[j].label.is_empty() && intersects(r,graph.edges[j].caption) { return false }
+        }
+        graph.edges[i].caption = r
+    }
+    true
+}
+
 // Preserve LR where it fits. Switch to a vertical layout before letting any
 // rank run out of space. If even that fails, keep selectable Mermaid source.
 priv fn layout_flow(win: ui.Window, source: str, width: f32) -> Flow needs { ui.WindowHost } {
@@ -235,9 +269,14 @@ priv fn layout_flow(win: ui.Window, source: str, width: f32) -> Flow needs { ui.
         tallest = std.f32.max(tallest,h)
         node.box = ui.Rect.new(0.0,0.0,std.f32.max(48.0,w),h)
     }
-    for edge in graph.edges {
+    let column = widest+14.0
+    for edge in mut graph.edges {
         if !edge.label.is_empty() {
-            gap = std.f32.max(gap,label_width(win,edge.label,12.0)+20.0)
+            let w = label_width(win,edge.label,12.0)+8.0
+            edge.caption = ui.Rect.new(0.0,0.0,w,18.0)
+            gap = std.f32.max(gap,w+28.0)
+            // At a vertical fork or join the midpoints are half a column apart.
+            column = std.f32.max(column,2.0*(w+2.0))
         }
     }
     let breadth: u64 = 0
@@ -247,9 +286,8 @@ priv fn layout_flow(win: ui.Window, source: str, width: f32) -> Flow needs { ui.
         breadth = std.num.max(breadth,count)
     }
     if widest*ranks.to_f32()+gap*(ranks-1).to_f32() > width { graph.horizontal = false }
-    if !graph.horizontal && (widest+14.0)*breadth.to_f32()-14.0 > width { return Flow {} }
-    if !graph.horizontal && gap > width*0.5 { return Flow {} }
-    let dx = widest + (if graph.horizontal { gap } else { 14.0 })
+    if !graph.horizontal && widest+column*(breadth-1).to_f32() > width { return Flow {} }
+    let dx = if graph.horizontal { widest+gap } else { column }
     let dy = tallest + (if graph.horizontal { 16.0 } else { 48.0 })
     graph.height = tallest + dy*(if graph.horizontal { breadth-1 } else { ranks-1 }).to_f32()
     for i in 0..graph.nodes.len() {
@@ -269,5 +307,6 @@ priv fn layout_flow(win: ui.Window, source: str, width: f32) -> Flow needs { ui.
         let box = graph.nodes[i].box
         graph.nodes[i].box = ui.Rect.new((width-box.w)*0.5 + dx*x,(graph.height-box.h)*0.5 + dy*y,box.w,box.h)
     }
+    if !place_flow_labels(mut graph,width) { return Flow {} }
     graph
 }

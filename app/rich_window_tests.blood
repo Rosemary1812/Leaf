@@ -37,3 +37,57 @@ test "nested scripts paint differently from adjacent digits" {
         }
     }
 }
+
+// Replace one label without reflow. Only pixels on that branch should change,
+// even when the host has no CJK glyphs and can only render the ASCII marker.
+test "converging flowchart labels stay on their own branch" {
+    provide { std.sys.Host, std.os.Libc, FontConfig, ui.WindowHost, Sqlite, Files } {
+        if (std.sys.Env.var("BLOODSLIDE_MEDIA_TEST") ?? "") != "1" { return }
+        prefer_cjk()
+        let root = visible_fixture()?
+        defer { std.os.remove_all(root) ?? () }
+        let store = init_store(":memory:")
+        defer close_library(store)
+        let s = new_app(store)
+        s.offscreen = true
+        s.width = 640.0
+        s.height = 420.0
+        adapt_panels(mut s)
+        let win = ui.Window.open(s.width,s.height,"Bloodslide",.Light,.Headless { scale:.Scale1x })
+        assert win.is_open()
+        defer win.close()
+        defer release_article(mut s.article,mut win)
+        let scene = ui.Scene.open<Msg>(512,s.width,s.height)
+        scene.prefer(.Instant)
+        for direction in ["TD","LR"] {
+            let source = "~~~mermaid\ngraph $direction; A --> B; A --> C; A --> D; B -->|甲甲| E; C -->|乙乙| E; D -->|丙丙| E\n~~~"
+            s.docs = documents([reader.File { path:"branches.md", source }])
+            display(mut s,mut win,0,false,false)
+            let before = media_frame(s,mut win,mut scene,"$root/graph.png")?
+            if (std.sys.Env.var("BLOODSLIDE_MEDIA_CAPTURE") ?? "")=="1" {
+                assert win.screenshot("dist/branches-$direction.png")
+            }
+            let graph = s.article.rows[0].graph
+            assert graph.edges.len()==6 && graph.horizontal==(direction=="LR")
+            let g = metrics(s)
+            for i in 3..6 {
+                let (a,b) = edge_ends(s.article.rows[0].graph,s.article.rows[0].graph.edges[i])
+                let original = s.article.rows[0].graph.edges[i].label.clone()
+                let x = (a.x+b.x+g.page-g.column)*0.5
+                let y = (a.y+b.y)*0.5+s.article.rows[0].top+BAR
+                s.article.rows[0].graph.edges[i].label = "XX"
+                let after = media_frame(s,mut win,mut scene,"$root/graph.png")?
+                s.article.rows[0].graph.edges[i].label = move original
+                let changed: u64 = 0
+                let width = before.w.to_u64()
+                for k in 0..before.pixels.len()/4 {
+                    if before.pixels[k*4]==after.pixels[k*4] { continue }
+                    assert ((k%width).to_f32()-x).abs()<=17.0
+                    assert ((k/width).to_f32()-y).abs()<=10.0
+                    changed+=1
+                }
+                assert changed>12
+            }
+        }
+    }
+}

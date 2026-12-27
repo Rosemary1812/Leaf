@@ -104,3 +104,32 @@ test "dense flowcharts keep every branch and diamond inside the canvas budget" {
         }
     }
 }
+
+test "wide merge labels keep their order after a narrow column switches orientation" {
+    provide { ui.WindowHost } {
+        let win = ui.Window.headless(.Light)
+        let source = "graph LR; A --> B; A --> C; A --> D; B -->|守住边界| E; C -->|匹配正常| E; D -->|跳过空值| E"
+        for width in [900.0f32,350.0] {
+            let graph = layout_flow(win,source,width)
+            assert graph.edges.len()==6 && graph.horizontal==(width==900.0)
+            for i in 3..6 {
+                let r = graph.edges[i].caption
+                assert r.x>=0.0 && r.right()<=width && r.y>=0.0 && r.bottom()<=graph.height
+                assert r.w>=label_width(win,graph.edges[i].label,12.0)
+                if i==3 { continue }
+                let prev = graph.edges[i-1].caption
+                if graph.horizontal { assert prev.bottom()<r.y }
+                else { assert prev.right()<r.x }
+            }
+        }
+    }
+}
+
+test "overlapping crossing labels fall back to selectable Mermaid source" {
+    let source = "graph LR; A; B; C; D; A -->|左| D; B -->|右| C"
+    let blocks = book.parse("~~~mermaid\n$source\n~~~")
+    let a = provide { ui.WindowHost } { test_article(blocks,700.0) }
+    assert a.rows[0].graph.nodes.is_empty() && !a.rows[0].lines.is_empty()
+    select_article(mut a,blocks)
+    assert article_selection(a,blocks)==source
+}
