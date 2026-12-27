@@ -109,15 +109,22 @@ jobs:
           else
             blood test 'leaf.Native reader window' --engine native --show-output
           fi
-      - name: Verify initial placement against the Windows work area
+      - name: Verify Windows placement and native file and folder drops
         if: ${{ !cancelled() && steps.build.outcome == 'success' && runner.os == 'Windows' }}
         env:
           BLOODSLIDE_WINDOW_TEST: '1'
-        run: blood test 'leaf.Native Windows first launch centered' --engine native --show-output
+        run: |
+          blood test 'leaf.Native Windows first launch centered' --engine native --show-output
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          blood test 'leaf.Native Windows file and folder drops' --engine native --show-output --timeout 60
       - name: Exercise Linux file and folder pickers on an isolated X server
         if: ${{ !cancelled() && steps.build.outcome == 'success' && runner.os == 'Linux' }}
         env:
           BLOODSLIDE_CHOOSER_TEST: '1'
+          HOME: /tmp/shelf.bloodslide.${{ github.run_id }}-${{ github.run_attempt }}
+          GTK_THEME: Adwaita
+          GDK_SCALE: '1'
+          GDK_DPI_SCALE: '1'
           GDK_BACKEND: x11
           GSK_RENDERER: cairo
           GSETTINGS_BACKEND: memory

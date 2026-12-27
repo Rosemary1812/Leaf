@@ -57,10 +57,18 @@ test "Linux native choosers" {
         assert (std.sys.Env.var("CI") ?? "") == "true"
         assert (std.sys.Env.var("XAUTHORITY") ?? "").contains("xvfb-run.")
         prefer_cjk()
-        let root = visible_fixture()?
-        defer { std.os.remove_all(root) ?? () }
+        // Keep the chooser's home private, with exactly two visible entries.
+        // Reject a real profile even if the test flag was set on a workstation.
+        assert std.sys.Env.var("RUNNER_ENVIRONMENT") is .Some("github-hosted")
+        let root = std.sys.Env.var("HOME") ?? ""
+        assert root.starts_with("/tmp/shelf.bloodslide.") && (std.path.parent(root) ?? "")=="/tmp"
+        std.sys.Fs.make_dir_all(root)?
         let solo = "$root/solo file.md"
         let shelf = "$root/shelf"
+        assert !std.sys.Fs.exists(solo)? && !std.sys.Fs.exists(shelf)?
+        std.os.mkdir(shelf,448)?
+        defer { std.os.remove_all(shelf) ?? () }
+        defer { std.os.unlink(solo) ?? () }
         std.sys.Fs.make_dir_all("$shelf/notes")?
         std.sys.Fs.write(solo,std.bytes.of_str("# Single document\n\nPrivate fixture.\n"))?
         std.sys.Fs.write("$shelf/Alder.md",std.bytes.of_str("# Alder\n\n[Browse Birch](notes/Birch.md)\n"))?

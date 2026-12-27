@@ -39,25 +39,16 @@ fn drive_picker(path: str) needs { std.sys.Env, std.sys.Clock, std.sys.Fs, std.s
         let _ = xdo(["key","Escape"])?
         return
     }
-    let _ = xdo(["key","ctrl+l"])?
-    std.sys.Clock.sleep(std.time.millis(280))
-    let _ = xdo(["key","ctrl+a"])?
-    // Browse the fixture parent. Pressing Return on a full file path can
-    // leave GTK focused on its first subdirectory instead of opening the file.
-    let parent = std.path.parent(path) ?? ""
-    // In SELECT_FOLDER mode GTK accepts the typed directory directly.
+    // The hosted Zenity 4.0.1 runner uses Adwaita at 96 dpi on a private
+    // display. Alt+Home avoids timing-dependent location autocompletion.
+    let home = std.sys.Env.var("HOME") ?? ""
     let folder = path.ends_with("/shelf")
-    let location = if folder { path.clone() } else { "$parent/" }
-    let _ = xdo(["type","--delay","12",location])?
-    std.sys.Clock.sleep(std.time.millis(750))
-    if folder { trace_picker("folder-input") }
-    let _ = xdo(["key","Return"])?
-    std.sys.Clock.sleep(std.time.millis(650))
-    if picker_xid()!=id { return }
-    // The private directory contains exactly one folder and one Markdown file.
-    // In folder mode "Open" accepts the selection, Return would descend into it.
-    let _ = xdo(["key",if folder { "Home" } else { "End" }])?
-    std.sys.Clock.sleep(std.time.millis(250))
+    if (std.path.parent(path) ?? "")!=home {
+        let _ = xdo(["key","Escape"])?
+        fail std.sys.io(.Invalid,"not a fixture below the private home")
+    }
+    let _ = xdo(["key","alt+Home"])?
+    std.sys.Clock.sleep(std.time.millis(800))
     let geometry = xdo(["getwindowgeometry","--shell",id.clone()])?
     let width = 0u32
     let height = 0u32
@@ -69,6 +60,12 @@ fn drive_picker(path: str) needs { std.sys.Env, std.sys.Clock, std.sys.Fs, std.s
         let _ = xdo(["key","Escape"])?
         fail std.sys.io(.Invalid,"no usable GTK file chooser")
     }
+    // Click the folder or Markdown row, then the dialog's OK button.
+    // A keyboard End can target the location field while it is animating.
+    let row = if folder { "92" } else { "124" }
+    let _ = xdo(["mousemove","--window",id.clone(),"203",row])?
+    let _ = xdo(["click","1"])?
+    std.sys.Clock.sleep(std.time.millis(250))
     let tag = if folder { "folder" } else { "file" }
     trace_picker(tag)
     let _ = xdo(["mousemove","--window",id.clone(),"${width-40}","${height-29}"])?
