@@ -1,0 +1,61 @@
+# Blood 桌面版迁移与验证
+
+[迁移计划 #4](https://github.com/Rosemary1812/bloodslide/issues/4) · [变更 #6](https://github.com/Rosemary1812/bloodslide/pull/6) · [原版 6b02e7c](https://github.com/Rosemary1812/bloodslide/tree/6b02e7c)
+
+应用、构建、打包、基准和回归测试都由 Blood 实现。移除了原来的 9 个 C 源文件、1 个头文件、2 个 Objective-C 文件、20 个 Python 文件和 3 个 Shell 脚本。GitHub Actions 负责准备编译器和操作系统依赖、运行 Blood 命令、传递构建产物。
+
+## 迁移时保留的边界
+
+- **窗口和文字**　[阅读器](../app/desktop.blood)使用官方 UI，借助可变高度列表绘制可见区。重排时保留阅读位置或刚跳转的标题。查找、复制与字数使用同一份可见文本。例如示例中的分式变成斜线分数，计数由 603 变为 595。
+- **文件和书库**　[导入](../reader/reader.blood)按用户选择的单篇或目录逐级检查路径。原子保存、保存中暂时为空和删除是不同事件。加载旧 SQLite 库时补充范围字段，保留收藏、进度和偏好。新索引建立失败会回滚，当前文集可在内存搜索。若旧库依赖系统 SQLite 缺失的全文检索模块，旧索引可能保留，清空失败时会提示。
+- **依赖**　Blood 通过平台接口访问 SQLite、文件系统、窗口、菜单和拖放。官方 UI 自带原生后端。[准备工具](../setup/src/main.blood)按固定提交取出未经修改的上游包。Linux 随包提供 wgpu，图形文件对话框调用 Zenity 或 KDialog。签名、图标处理和部分归档使用系统工具。
+
+## 验证路径
+
+按[源码构建说明](../README.md#从源码构建)安装 Blood 0.0.22 并准备 SDK，然后在项目根目录运行。打包和解压验证使用新建的 `dist/`，重复验证前先移走上次的输出。
+
+```sh
+blood check app reader book tools
+blood lint app reader book tools
+blood run tools.main -- build
+BLOOD_NO_VERDICT_CACHE=1 BLOODSLIDE_MEDIA_TEST=1 blood test leaf reader book tools --engine native --timeout 60
+blood run tools.main -- package
+blood run tools.main -- verify
+blood run tools.main -- benchmark
+```
+
+上面的环境变量写法适用于 POSIX Shell。Windows 请按 [Desktop 工作流](../.github/workflows/desktop.yml) 设置环境。Linux 上的验证还需 sqlite3 命令行工具。默认套件中受环境开关保护的窗口测试会提前返回，真实系统交互以工作流里的独立步骤为准。
+
+| 验收面 | 如何判断 |
+| --- | --- |
+| 阅读与交互 | [事件测试](../app/workflow_tests.blood)按真实布局定位按钮，覆盖选择文集、中文搜索、重复标题、历史跳转、收藏、恢复进度、刷新和清空。文件选择与剪贴板在该组离屏测试中使用模拟服务。 |
+| 文件和书库 | [读取测试](../reader/filesystem_tests.blood)和[书库测试](../app/library_tests.blood)使用临时目录与独立库，覆盖旧结构升级、文件与同名目录互换、多窗口索引隔离、链接与异常输入。 |
+| 图像与长文 | 启用 `BLOODSLIDE_MEDIA_TEST=1` 后使用真实渲染后端。[图像测试](../app/media_window_tests.blood)检查图片更新、图表和窄窗。[长文测试](../app/anchor_window_tests.blood)让目标之前的内容增高超过 300 逻辑点，再检查目标标题仍距正文顶部 20 逻辑点，允许 1 点绘制误差。 |
+| 三端归档 | 在含空格和中文的不同路径重新解压，启动归档内程序，检查三幅场景 PNG 有效且内容不同。真实窗口分别验证翻页、篇内查找、文集搜索、收藏和字号。剪贴板用例仅使用 GitHub 托管的临时桌面和示例文本。 |
+| Windows x64 | 检查 PerMonitorV2、居中、滚轮累积和 ZIP 文件清单。向测试窗口发送系统文件拖放消息，验证中文文件、目录和多选处理。[独立进程](../tools/windows_acceptance.blood)打开中文文件，确认标题和消息响应，按 End 后正常关闭，重新读取进度和窗口偏好。 |
+| Linux x86-64 | 确认实际加载包内 wgpu。在 Xvfb 下检查 XDND、Zenity、链接与侧栏。用独立 XCB 连接模拟窗口管理器响应，核对全屏和最大化请求。[独立进程](../tools/linux_acceptance.blood)翻页、收藏后退出，再核对索引、进度和偏好。 |
+| macOS arm64 | macOS 15 构建，核对系统库、最低版本与临时签名。macOS 26 再验同一 ZIP。[LaunchServices](../tools/mac_acceptance.blood)打开两篇中文文件，验证复用同一个进程、外部原子保存后更新索引、正常退出后保存偏好。 |
+
+## 性能样本
+
+以下数据取三轮独立进程的中位数，时间单位为毫秒。使用解压后程序、992 × 621、1× 缩放。各 runner 的图形设备和调度条件不同，结果用于同一环境内复验。没有清空操作系统文件缓存。
+
+| 环境 | 进程至示例 PNG | 长文首帧 | 滚动 P50 / P95 | 256 篇读取和索引 | 峰值 MiB |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| [本机 Apple M5，macOS 27.2.1](https://github.com/Rosemary1812/bloodslide/tree/adf744f) | 53.30 | 60.32 | 0.87 / 1.92 | 25.41 | 64.6 |
+| [macOS 15 arm64](https://github.com/Rosemary1812/bloodslide/actions/runs/52111657025/job/161135847087) | 363.65 | 374.25 | 2.59 / 3.24 | 47.64 | 51.9 |
+| [Ubuntu 24.04，Mesa](https://github.com/Rosemary1812/bloodslide/actions/runs/52111657025/job/161135846799) | 223.64 | 209.76 | 9.98 / 10.48 | 60.41 | 272.7 |
+| [Windows Server 2025，WARP](https://github.com/Rosemary1812/bloodslide/actions/runs/52111657025/job/161135847153) | 155.27 | 395.76 | 44.64 / 62.02 | 172.13 | 62.5 |
+
+1. [进程至 PNG](../tools/main.blood)包括程序启动、示例文章渲染、PNG 编码和写盘、进程退出。计时不涵盖用户交互。
+2. [长文](../app/benchmark.blood)复用 #2 的 174,178 字节样本，含 866 块和 97 个标题。从新建私有书库及渲染器开始，读入、解析、索引至首帧像素回读。进程创建与样本生成在计时外。接着每帧下滚 64 逻辑点，共 120 帧。逐帧读回像素，不等待显示器刷新，不能由此推算实机帧率。
+3. [文集](../app/benchmark_collection.blood)含 256 篇中文文章，共 1,879,954 字节。分别用「中文」「图书馆」「图书馆中文」「无此匹配」查询 100 次，逐次比对内存结果。峰值为整个基准进程的驻留内存或 Windows 峰值工作集，包含渲染器与书库。
+
+另外从独立归档启动实际窗口，各记录一次。Windows 从创建进程至窗口可应答为 149 ms。Linux 从创建进程至窗口可见为 202 ms，至翻页和收藏落库为 548 ms。macOS 15 从系统打开请求至文档索引可读为 393 ms，含每次 150 ms 的轮询间隔。这三项的计时终点各不相同。
+
+## 对照与限制
+
+- [阅读截图](screenshots/blood-ui.png)和[场景 GIF](screenshots/blood-ui.gif)使用同一篇《本地搜索》，左侧是原 macOS 15 窗口，右侧是新版 macOS 实际离屏渲染。GIF 依次展示正文、查找和深色模式。
+- [长文截图](screenshots/blood-anchor.png)和[跳转 GIF](screenshots/blood-anchor.gif)对照 Windows 640 × 420 的原 GTK 回归窗口和新版离屏阅读器。开头、增高段和目标相同，新样本在目标后补了段落让目标标题有足够的滚动空间。GIF 是真实帧组成的场景对照，不用于测量流畅度。
+- 尚未覆盖不同物理显示器之间的缩放切换、中文输入法候选窗、首次启动权限提示和真实桌面环境下的全部拖放路径。X11 使用隔离显示服务器，Wayland 的输入法、拖放和状态回报受宿主限制。macOS 产物仅临时签名，尚未公证。
+- 如需回退，先退出应用并备份书库，再使用原版提交的构建。不要让两版同时写同一书库。旧版没有新加的范围字段，恢复旧版行为时优先使用升级前备份。
