@@ -124,26 +124,39 @@ priv fn xread(c: u64, window: u32, atom: u32, kind: u32, bits: u8, remove: u8) -
     []
 }
 
+priv fn owned_xwindow(c: u64, windows: [u8], pid: u32) -> u32 needs { Incoming } {
+    if std.os.target() is .Linux {
+        let process = Incoming.process().to_u32()
+        for i in 0..windows.len()/4 {
+            let win = std.bytes.load_u32_le(windows,i*4)
+            let owner = xread(c,win,pid,6,32,0)
+            if owner.len()==4 && std.bytes.load_u32_le(owner.view_of(),0)==process { return win }
+        }
+    }
+    0
+}
+
 priv fn xwindow(c: u64, root: u32) -> u32 needs { Incoming } {
     if std.os.target() is .Linux {
         let pid = xatom(c,c"_NET_WM_PID")
         let windows = xread(c,root,xatom(c,c"_NET_CLIENT_LIST"),33,32,0)
-        if windows.is_empty() {
-            // Xvfb without a window manager has no EWMH client list.
-            let reply = Incoming.tree_reply(c,Incoming.tree(c,root),0)
-            if reply == 0 { return 0 }
-            defer Incoming.release(reply)
-            let count = Incoming.child_count(reply)
-            if count <= 0 { return 0 }
-            windows = xbytes(Incoming.children(reply),count.to_u64()*4)
-        }
-        for i in 0..windows.len()/4 {
-            let win = std.bytes.load_u32_le(windows.view_of(),i*4)
-            let owner = xread(c,win,pid,6,32,0)
-            if owner.len() == 4 && std.bytes.load_u32_le(owner.view_of(),0) == Incoming.process().to_u32() {
-                return win
-            }
-        }
+        let listed = owned_xwindow(c,windows.view_of(),pid)
+        if listed!=0 { return listed }
+
+        // The window manager publishes the client list asynchronously. It
+        // can still contain only older windows when this reader first maps.
+        let reply = Incoming.tree_reply(c,Incoming.tree(c,root),0)
+        if reply==0 { return 0 }
+        defer Incoming.release(reply)
+        let count = Incoming.child_count(reply)
+        if count<=0 { return 0 }
+        let children = xbytes(Incoming.children(reply),count.to_u64()*4)
+        let child = owned_xwindow(c,children.view_of(),pid)
+        if child!=0 || windows.is_empty() { return child }
+        // A reparenting manager may have moved the client under a frame
+        // during the round trips above. Consult its updated list once.
+        let updated = xread(c,root,xatom(c,c"_NET_CLIENT_LIST"),33,32,0)
+        return owned_xwindow(c,updated.view_of(),pid)
     }
     0
 }

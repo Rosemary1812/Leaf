@@ -101,6 +101,26 @@ test "X11 window state" {
             let screen = Incoming.screens(Incoming.setup(c))
             assert index==0 && screen.data!=0
             let root = std.bytes.load_u32_le(xbytes(screen.data,4).view_of(),0)
+            // Use an unmapped private tree. Never replace a real WM's
+            // client list, even if this test is run outside Xvfb.
+            let island = Incoming.generate(c)
+            let other = Incoming.generate(c)
+            let reader = Incoming.generate(c)
+            for child in [island,other,reader] {
+                let parent = if child==island { root } else { island }
+                let _ = Incoming.create(c,0,child,parent,0,0,1,1,0,1,0,0,0)
+            }
+            let listing = xatom(c,c"_NET_CLIENT_LIST")
+            let pid = xatom(c,c"_NET_WM_PID")
+            xset(c,other,pid,6,0)
+            xset(c,island,listing,33,other)
+            assert xwindow(c,island)==0
+            xset(c,reader,pid,6,Incoming.process().to_u32())
+            assert xwindow(c,island)==reader
+            xset(c,island,listing,33,reader)
+            assert xwindow(c,island)==reader
+            assert xwindow(c,root)==target
+
             let mask = 0x80000u32 // SubstructureNotifyMask
             let _ = Incoming.events(c,root,0x800,mut mask)
             let state = xatom(c,c"_NET_WM_STATE")
