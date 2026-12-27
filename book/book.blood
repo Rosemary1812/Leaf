@@ -53,6 +53,7 @@ priv struct Line {
     priv standalone_image: bool = false
     priv alt_start: u64 = 0
     priv math: bool = false
+    priv origin: MathOrigin = MathOrigin {}
     priv pending: std.bytes.Bytes = std.bytes.Bytes.new()
 }
 

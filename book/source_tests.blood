@@ -66,3 +66,75 @@ test "source positions separate table rows and display math from surrounding pro
     expect_origin(text,4,"${prefix}前文\r\n","\x24\x24\r\nx^2\r\n\x24\x24","\x24\x24\r\n","")
     expect_origin(text,5,"${prefix}前文\r\n\x24\x24\r\nx^2\r\n\x24\x24\r\n","后文","后","后")
 }
+
+test "source positions honor decoded entities escapes and folded inline code" {
+    let s = "**山**前 &amp; 多 \\* 字 [名&amp;称](名.md) 末"
+    expect_origin(s,0,"",s,"**山**前 &amp; 多 \\*","山前 & 多 *")
+    expect_origin(s,0,"",s,"**山**前 &amp; 多 \\* 字 [名&amp;","山前 & 多 * 字 名&")
+    let code = "例 \x60 甲\r\n乙 \x60 完成"
+    expect_origin(code,0,"",code,"例 \x60 甲\r\n","例 甲 ")
+    let header = "| 甲 | 乙 |\n|---|---|\n"
+    let row = "| x\\|y | \x60a\\|b\x60 |"
+    expect_origin("$header$row",1,header,row,"| x\\|","x|")
+    expect_origin("$header$row",1,header,row,"| x\\|y | \x60a\\|","x|y\ta|")
+}
+
+test "source positions preserve reference definitions blank lines and prefix-only headings" {
+    let prefix = "[说明]: 路径.md\r"
+    let line = "  [说明] **说明**  "
+    let text = "$prefix$line\r\r##\r\r---\r\r> - [] 注意\r"
+    expect_origin(text,0,prefix,line,"  [说明] **说","说明 说")
+    expect_origin(text,1,"$prefix$line\r\r","##","##","")
+    expect_origin(text,2,"$prefix$line\r\r##\r\r","---","","")
+    expect_origin(text,3,"$prefix$line\r\r##\r\r---\r\r","> - [] 注意","> - [] 注","• [] 注")
+}
+
+test "source positions preserve prose on either side of inline math" {
+    let line = "看看 \x24x^2\x24 还有 \x24a_1\x24 尾声"
+    expect_origin(line,0,"",line,"看看 \x24x^2\x24 还","看看 x2 还")
+    expect_origin(line,0,"",line,"看看 \x24x^2\x24 还有 \x24a_1\x24 尾","看看 x2 还有 a1 尾")
+}
+
+test "source positions always stay inside non-overlapping physical rows" {
+    for input in [
+        "  # 题头 ###\r\n\r\n####\r\n\r\n内容  \n结尾\r\n> 一\r> 二\r"
+        "A\n---\n\n > - [x] 已完成  \n>   含 **链接**\n>   - 再来\n> \n> 引用"
+        "~~~\n~~~\n\n~~~rust\nfn main() {\n}\n~~~\n\n\t第一行\n\t\t末行"
+        "- [ ] \n- [x] 完成\n- [ ]\n- 后续\n\n* * *"
+        "1. 文\n2. 文\n   > 引用\n3. 文\n\n图片 ![](a.jpg)\n\n![](b.png)"
+        "散文\n|a|b|\n|---|---|\n|甲|\n|乙|丙|\n\n<footer>x\n</footer>\n\n---"
+        "\u{feff}###\n\n「链接」 [重复][a] 欢迎\n\n[a]: q.md\n"
+        "左 \x24X^2\x24 右 **粗体**\n\x24\x24 A_1 \x24\x24\n后\n\x24\x24\nB^2\n\x24\x24"
+    ] {
+        let bytes: [u8] = input
+        let rows = parse(input)
+        let last: u64 = 0
+        for i in 0..rows.len() {
+            let b = rows[i]
+            let start = b.source_start
+            let end = b.source_end
+            assert start>=last && start<end && end<=bytes.len
+            assert start==0 || newline(bytes[start-1]) || (start==3 && input.starts_with("\u{feff}"))
+            assert end==bytes.len || newline(bytes[end])
+            for at in [0u64,b.text.len()] {
+                let r = source_range(input,rows,i,at)
+                assert r is .Some(_)
+                if r is .Some(v) {
+                    assert v.start==start && v.end==end && start<=v.caret && v.caret<=end
+                    assert boundary(input,v.caret)
+                }
+            }
+            last = end
+        }
+    }
+}
+
+test "source positions admit a genuinely empty draft and reject stale line boundaries" {
+    let zero: Vec<Block> = [Block { kind:"para" }]
+    assert source_range("",zero,0,0) is .Some(_)
+    assert source_range("",zero,0,1) is .None
+    assert source_range("x",zero,0,0) is .None
+    let before = parse("# A\n\nxyz")
+    assert source_range("# AB\n\nxyz",before,0,0) is .None
+    assert source_range("prefix  xyz",before,1,0) is .None
+}

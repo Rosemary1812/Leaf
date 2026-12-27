@@ -182,6 +182,9 @@ priv struct InlScratch {
     priv dstack: DStack
     priv html_tags: TagWriter
     priv pool: Out
+    // Bloodslide: retain transformed ranges only for a requested editor caret.
+    priv locate: bool = false
+    priv decoded: Vec<DecodedRange> = []
 }
 
 priv fn inl_scratch_new() -> InlScratch {
@@ -282,7 +285,12 @@ priv fn inl_parse_rest_ex(sb: [u8], from: u64, first_hit: u64, initial: AutoHit,
                 if nb == 10u8 {
                     tr_flush(mut tr, mut sc.toks); sc.toks.push(Tok.Break { kind: BreakKind.Hard }); i = i + 2u64
                 } else if inl_punct(nb) {
-                    tr_push_byte(mut tr, mut sc.pool, sb, nb); i = i + 2u64
+                    tr_push_byte(mut tr, mut sc.pool, sb, nb)
+                    if sc.locate {
+                        let end = out_len(sc.pool)
+                        sc.decoded.push(DecodedRange { start: end-1, end, from:i, to:i+2 })
+                    }
+                    i = i + 2u64
                 } else {
                     tr_push_src(mut tr, mut sc.pool, sb, i, i + 1u64); i = i + 1u64
                 }
@@ -347,7 +355,11 @@ priv fn inl_parse_rest_ex(sb: [u8], from: u64, first_hit: u64, initial: AutoHit,
             let (next, e) = entity_lookup(sb, i)
             if next != 0u64 {
                 let pst: u64 = tr_open_pool(mut tr, mut sc.pool, sb)
+                let before = out_len(sc.pool)
                 entity_push(mut sc.pool, e)
+                if sc.locate {
+                    sc.decoded.push(DecodedRange { start:before, end:out_len(sc.pool), from:i, to:next })
+                }
                 tr = TextRun.Pool { st: pst, en: out_len(sc.pool) }
                 i = next
             } else {

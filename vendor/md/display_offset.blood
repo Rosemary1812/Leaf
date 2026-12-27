@@ -3,10 +3,38 @@ namespace md
 // Bloodslide extension to the vendored Blood Markdown parser (MIT, see ../LICENSE).
 // Keep the upstream parser's handling of delimiters and resolved references.
 // Only the editor asks for inline offsets. Normal event parsing is unaffected.
-priv fn visible_offset(mut sc: InlScratch, data: [u8], visible: [u8], offset: u64) -> Option<u64> {
-    if offset > visible.len { return .None }
-    if data.eq(visible) { return .Some(offset) }
-    if !inl_parse_into(data,mut sc) { return .None }
+@derive(Copy)
+priv struct DecodedRange {
+    priv start: u64
+    priv end: u64
+    priv from: u64
+    priv to: u64
+}
+
+// The inline parser coalesces escaped punctuation, character references and
+// their plain neighbors into one pool token. Its unaffected bytes remain 1:1.
+priv fn pooled_offset(sc: InlScratch, start: u64, end: u64, at: u64) -> Option<u64> {
+    let result: Option<u64> = .None
+    for d in sc.decoded {
+        if d.end<=start { continue }
+        if d.start>=end { break }
+        if at<d.start { return .Some(d.from-(d.start-at)) }
+        if at<d.end { return .Some(d.from) }
+        result = .Some(d.to+(at-d.end))
+    }
+    result
+}
+
+priv fn visible_offset(mut sc: InlScratch, data: [u8], length: u64, offset: u64) -> Option<u64> {
+    if offset > length { return .None }
+    sc.decoded.clear()
+    sc.locate = true
+    let parsed = inl_parse_into(data,mut sc)
+    sc.locate = false
+    if !parsed {
+        if length == data.len { return .Some(offset) }
+        return .None
+    }
     let pos: u64 = 0
     let result: Option<u64> = .None
     for tok in sc.toks {
@@ -23,7 +51,12 @@ priv fn visible_offset(mut sc: InlScratch, data: [u8], visible: [u8], offset: u6
                 origin = st+a
                 n = b-a
             }
-            .TextPool { st,en } => n = en-st
+            .TextPool { st,en } => {
+                n = en-st
+                if offset>=pos && offset<=pos+n {
+                    result = pooled_offset(sc,st,en,st+(offset-pos))
+                }
+            }
             .Delim { slot } => n = sc.delims[slot].literal
             .Break { .. } => n = 1
             .Open { .. } | .Close { .. } => ()
@@ -33,24 +66,24 @@ priv fn visible_offset(mut sc: InlScratch, data: [u8], visible: [u8], offset: u6
         }
         pos += n
     }
-    if pos != visible.len { return .None }
+    if pos != length { return .None }
     result
 }
 
 /// Map a byte boundary of visible Markdown text into the normalized source.
 /// Synthetic or transformed text can have no direct byte correspondence.
-pub fn Inlines.display_offset(mut sc: Inlines, data: [u8], visible: [u8], offset: u64, cell: bool) -> Option<u64> {
+pub fn Inlines.display_offset(mut sc: Inlines, data: [u8], length: u64, offset: u64, cell: bool) -> Option<u64> {
     if cell && std.bytes.find_byte(data,0,data.len,92) != data.len {
         sc.cell_unesc.clear()
         unescape_pipes_into(mut sc.cell_unesc,data,0,data.len)
-        let .Some(at) = visible_offset(mut sc.inl,sc.cell_unesc.view_of(),visible,offset) else { return .None }
+        let .Some(at) = visible_offset(mut sc.inl,sc.cell_unesc.view_of(),length,offset) else { return .None }
         let original = at
         let i: u64 = 0
-        while i < original && i < data.len {
+        while i <= original && i < data.len {
             if data[i]=='|' && escaped_at_b(data,i) { original += 1 }
             i += 1
         }
         return .Some(original)
     }
-    visible_offset(mut sc.inl,data,visible,offset)
+    visible_offset(mut sc.inl,data,length,offset)
 }

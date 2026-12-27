@@ -49,6 +49,36 @@ priv fn normalized_bound(batch: md.Batch, span: md.Span, pos: u64) -> u64 {
     lo
 }
 
+// Undo the reader's own inline-math substitutions before mapping the
+// underlying Markdown tokens. Track just one caret, never a glyph map.
+@derive(Copy)
+priv struct MathOrigin {
+    priv target: u64 = std.u64.MAX
+    priv caret: u64 = 0
+    priv shown: u64 = 0
+    priv raw: u64 = 0
+}
+
+priv fn track_math(mut pos: MathOrigin, start: u64, shown: u64, raw: u64) {
+    let from = pos.raw+(start-pos.shown)
+    pos.raw = from+raw
+    pos.shown = start+shown
+    if pos.target >= pos.shown { pos.caret = pos.raw+(pos.target-pos.shown) }
+    else if pos.target >= start { pos.caret = from+1 }
+}
+
+priv fn prose_caret(mut inlines: md.Inlines, data: [u8], length: u64, offset: u64) -> u64 {
+    if std.bytes.find_byte(data,0,data.len,36) != data.len {
+        let line = Line { block: Block { kind:"para" }, origin: MathOrigin { target:offset, caret:offset } }
+        prose(mut line,mut inlines,data)
+        if line.origin.shown > 0 && line.block.text.len()==length {
+            let raw = line.origin.raw+(length-line.origin.shown)
+            return inlines.display_offset(data,raw,line.origin.caret,false) ?? 0
+        }
+    }
+    inlines.display_offset(data,length,offset,false) ?? 0
+}
+
 priv fn table_caret(mut inlines: md.Inlines, b: Block, data: [u8], offset: u64) -> u64 {
     let nl = std.bytes.find_byte(data,0,data.len,'\n')
     let cells: Vec<md.Span> = []
@@ -58,7 +88,7 @@ priv fn table_caret(mut inlines: md.Inlines, b: Block, data: [u8], offset: u64) 
         let n = b.cells[i].len()
         if cursor <= n {
             let cell = cells[i]
-            return cell.start+(inlines.display_offset(cell.slice(data),b.cells[i],cursor,true) ?? 0)
+            return cell.start+(inlines.display_offset(cell.slice(data),n,cursor,true) ?? 0)
         }
         cursor -= n+1
     }
@@ -92,7 +122,7 @@ priv fn block_caret(b: Block, batch: md.Batch, i: u64, mut inlines: md.Inlines, 
             if offset < prefix { return b.source_start }
         }
         if prefix <= b.text.len() {
-            at = inlines.display_offset(data,b.text[prefix..b.text.len()],offset-prefix,false) ?? 0
+            at = prose_caret(mut inlines,data,b.text.len()-prefix,offset-prefix)
         }
     }
     if at >= data.len {
@@ -109,8 +139,16 @@ pub fn source_range(source: str, blocks: Vec<Block>, index: u64, offset: u64) ->
     let b = blocks[index]
     let start = b.source_start
     let end = b.source_end
-    if start >= end || end>source.len() || !boundary(b.text,offset) ||
-        !boundary(source,start) || !boundary(source,end) { return .None }
+    // The editor inserts one empty paragraph when the last character is deleted.
+    if source.is_empty() && blocks.len()==1 && start==0 && end==0 &&
+        b.kind=="para" && b.text.is_empty() && offset==0 {
+        return .Some(SourceRange { start:0, end:0, caret:0 })
+    }
+    let bytes: [u8] = source
+    if start >= end || end>bytes.len || !boundary(b.text,offset) ||
+        !boundary(bytes,start) || !boundary(bytes,end) { return .None }
+    if start>0 && !newline(bytes[start-1]) && !(start==3 && source.starts_with("\u{feff}")) { return .None }
+    if end<bytes.len && !newline(bytes[end]) { return .None }
     if source[start..end] == b.text {
         return .Some(SourceRange { start,end,caret:start+offset })
     }
