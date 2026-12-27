@@ -193,13 +193,10 @@ fn reshape(mut s: App, mut win: ui.Window) needs { ui.WindowHost } {
 
 fn resize_window(mut s: App, mut win: ui.Window, width: f32, height: f32) needs { ui.WindowHost } {
     if width <= 0.0 || height <= 0.0 || (s.width == width && s.height == height) { return }
-    if !s.full {
-        if (s.width >= 760.0) != (width >= 760.0) { s.shelf = s.want_shelf && width >= 760.0 }
-        if (s.width >= 970.0) != (width >= 970.0) { s.outline = s.want_outline && width >= 970.0 }
-        if width < 970.0 && s.shelf { s.outline = false }
-    }
+    let switch_width = (s.width >= 880.0) != (width >= 880.0) || (s.width >= 970.0) != (width >= 970.0)
     s.width = width
     s.height = height
+    if !s.full && switch_width { adapt_panels(mut s) }
     reshape(mut s, mut win)
 }
 
@@ -212,6 +209,7 @@ priv fn display(mut s: App, mut win: ui.Window, index: u64, same: bool, cleared:
     if index >= s.docs.len() { return }
     s.notice = ""
     s.sheet = .Closed
+    if !same && (!s.loaded || index!=s.doc) { s.writer = Writing {} }
     s.doc = index
     s.loaded = true
     s.cleared = cleared
@@ -292,15 +290,29 @@ fn open_scoped_selection(mut s: App, mut win: ui.Window, path: str, requested: s
     }
     let same = live && files[i].path == requested
     bookmark(s)
+    // A self-save or another file changing in the folder can trigger a reload.
+    // Retain undo history only while the open file is byte-for-byte unchanged.
+    let keep_writer = same && s.writer.ready && !has_edits(s) && files[i].source==draft_baseline(s.writer.draft)
+    let point = if keep_writer { writing_point(s) } else { Option<u64>.None }
+    if !keep_writer { s.writer = Writing {} }
+    else {
+        s.writer.focused = false
+        s.writer.changed_on_disk = false
+        s.writer.row = .None
+    }
     s.loaded = false
     s.root = move root
     s.docs = move files
+    s.input_bytes = seed.snapshot.bytes
     s.watch_seed = move seed
     s.file_only = !sample && s.watch_seed.snapshot.single is .Some(_)
+    if !live { adapt_panels(mut s) }
     s.folder = if sample { "示例文集" } else if s.file_only { "本地文档" } else { basename(s.root) }
     let keep_clear = live && s.cleared
     let indexed = keep_clear || index_docs(s.store, s.root, s.docs)
+    s.index_current = indexed && !keep_clear && !sample
     display(mut s, mut win, i, same, keep_clear)
+    if point is .Some(cursor) { resume_writing(mut s,win,cursor) }
     if live && !same { s.notice = "原文档已移除，已打开文集中的第一篇。" }
     else if !indexed && !sample { s.notice = "索引未更新，旧索引可能仍保留。本次使用内存搜索。" }
 }
@@ -308,6 +320,12 @@ fn open_scoped_selection(mut s: App, mut win: ui.Window, path: str, requested: s
 fn reload(mut s: App, mut win: ui.Window)
     needs { Sqlite, Files, std.sys.Fs, std.os.Libc, ui.WindowHost } {
     if s.root.is_empty() { return }
+    if has_edits(s) {
+        s.writer.changed_on_disk = true
+        s.notice = "检测到磁盘变化。修改已保留，保存时会核对原文件。"
+        return
+    }
+    s.writer.changed_on_disk = false
     let root = s.root.clone()
     let path = s.docs[s.doc].path.clone()
     open_selection(mut s, mut win, root, path, true)

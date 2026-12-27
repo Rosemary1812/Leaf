@@ -10,7 +10,7 @@ fn file_dialog(folder: bool) -> Option<str> needs { ui.desktop.Host, std.sys.Pro
     match try ui.desktop.open_files(options) {
         .Ok(.Some(files)) => if files.is_empty() { .Some("") } else { .Some(files[0].clone()) }
         .Ok(.None) => .Some("")
-        .Err(.Unsupported) => linux_choose(folder)
+        .Err(.Unsupported) => linux_choose(if folder { Picker.Folder } else { Picker.File })
         .Err(_) => .None
     }
 }
@@ -27,11 +27,15 @@ fn on(mut s: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
 fn toggle_panel(mut s: App, left: bool) {
     if left {
         s.shelf = !s.shelf
-        if !s.full && s.width >= 760.0 { s.want_shelf = s.shelf }
+        if !s.full && s.width >= 880.0 {
+            if s.file_only { s.single_shelf = s.shelf } else { s.want_shelf = s.shelf }
+        }
         if s.shelf && s.width < 970.0 { s.outline = false }
     } else {
         s.outline = !s.outline
-        if !s.full && s.width >= 970.0 { s.want_outline = s.outline }
+        if !s.full && s.width >= 880.0 {
+            if s.file_only { s.single_outline = s.outline } else { s.want_outline = s.outline }
+        }
         if s.outline && s.width < 970.0 { s.shelf = false }
     }
 }
@@ -42,7 +46,31 @@ fn put_clipboard(mut s: App, win: ui.Window, text: str) needs { ui.WindowHost } 
 
 fn perform(mut s: App, mut win: ui.Window, move msg: Msg)
     needs { Sqlite, Files, std.sys.Fs, std.os.Libc, ui.WindowHost, ui.desktop.Host, std.sys.Process } {
+    if pause_for_edits(mut s,msg) { return }
+    if s.writer.focused && !(msg is .ArticleDrag(_,_) || msg is .Scrollbar(_) || msg is .Page(_) ||
+        msg is .Scroll(_) || msg is .Copy || msg is .CopyCode(_) || msg is .SelectAll || msg is .Save ||
+        msg is .SaveAs || msg is .Dismiss || msg is .Discard || msg is .SaveLeave || msg is .Quit) {
+        finish_writing(mut s,mut win)
+    }
+    let save = msg is .SaveLeave
     match move msg {
+        .OpenPath(path) => open_selection(mut s,mut win,path,"",false)
+        .Save => { let _ = save_written(mut s,mut win,false) }
+        .SaveAs => { let _ = save_written(mut s,mut win,true) }
+        .SaveLeave | .Discard => {
+            if s.sheet!=.Unsaved { return }
+            s.sheet = .Closed
+            if !save { discard_written(mut s,mut win) }
+            if !save || save_written(mut s,mut win,false) {
+                if s.leaving is .Some(next) {
+                    let action = next.clone()
+                    s.leaving = .None
+                    perform(mut s,mut win,move action)
+                }
+            }
+            s.leaving = .None
+        }
+        .Follow(link) => follow(mut s,mut win,link)
         .Open(folder) => {
             if file_dialog(folder) is .Some(path) {
                 open_scoped_selection(mut s, mut win, path, "", false, .Some(!folder))
@@ -100,7 +128,7 @@ fn perform(mut s: App, mut win: ui.Window, move msg: Msg)
         .Next(back) => next_match(mut s, mut win, back)
         .Escape => {
             s.notice = ""
-            if s.sheet != .Closed { s.sheet = .Closed }
+            if s.sheet != .Closed { s.sheet = .Closed; s.leaving = .None }
             else if s.within { end_find(mut s, mut win) }
             else if !s.query.is_empty() {
                 edit_query(mut s, mut win, false, "")
@@ -128,8 +156,12 @@ fn perform(mut s: App, mut win: ui.Window, move msg: Msg)
         .Scrollbar(ev) => drag_scrollbar(mut s,win,ev)
         .ArticleDrag(i, ev) => {
             if article_drag(mut s.article, i, ev) {
-                let target = s.article.focus.block
-                follow(mut s, mut win, target)
+                let target = s.docs[s.doc].blocks[s.article.focus.block].link.clone()
+                perform(mut s,mut win,.Follow(target))
+            } else if ev.kind is .End && !s.article.drag_scrolled &&
+                (!same_position(s.article.focus,s.article.anchor) ||
+                    (std.f32.abs(ev.x-ev.start_x)<=3.0 && std.f32.abs(ev.y-ev.start_y)<=3.0)) {
+                begin_inline(mut s,mut win)
             }
         }
         .CopyCode(i) => {
@@ -143,7 +175,7 @@ fn perform(mut s: App, mut win: ui.Window, move msg: Msg)
             let text = article_selection(s.article, s.docs[s.doc].blocks)
             put_clipboard(mut s, win, text)
         }
-        .Dismiss => { s.sheet = .Closed; s.notice = "" }
+        .Dismiss => { s.sheet = .Closed; s.leaving = .None; s.notice = "" }
         .Quit => s.quit = true
         .Focus(_) => ()
     }

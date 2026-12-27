@@ -1,0 +1,122 @@
+namespace leaf
+
+test "Inline saving keeps the insertion point and history across the file watcher" {
+    provide { std.sys.Host, std.os.Libc, ui.WindowHost, ui.desktop.Host.Memory, Sqlite, Files } {
+        let root = visible_fixture()?
+        defer { std.os.remove_all(root) ?? () }
+        let file = "$root/草稿.md"
+        std.sys.Fs.write(file,std.bytes.of_str("一四。"))?
+        let store = init_store(":memory:")
+        defer close_library(store)
+        let w = workflow(store,file)
+        defer { release_article(mut w.app.article,mut w.win); w.win.close() }
+        place_in_text(mut w,0,"一".len())
+        inline_type(mut w,"二")
+        article_event(mut w,key_event(115,1))
+        assert std.sys.Fs.read_text(file)?=="一二四。"
+        reload(mut w.app,mut w.win)
+        inline_type(mut w,"三")
+        assert draft_text(w.app.writer.draft)=="一二三四。"
+        article_event(mut w,key_event(122,1))
+        assert !has_edits(w.app)
+        article_event(mut w,key_event(122,1))
+        assert draft_text(w.app.writer.draft)=="一四。" && has_edits(w.app)
+        for _ in 0..2 { article_event(mut w,key_event(122,3)) }
+        article_event(mut w,key_event(115,1))
+        assert std.sys.Fs.read_text(file)?=="一二三四。" && !has_edits(w.app)
+    }
+}
+
+test "Inline cancelling a change of document or closing the window protects the draft" {
+    provide { std.sys.Host, std.os.Libc, ui.WindowHost, ui.desktop.Host.Memory, Sqlite, Files } {
+        let root = visible_fixture()?
+        defer { std.os.remove_all(root) ?? () }
+        std.sys.Fs.write("$root/a.md",std.bytes.of_str("山水"))?
+        std.sys.Fs.write("$root/b.md",std.bytes.of_str("日月"))?
+        let store = init_store(":memory:")
+        defer close_library(store)
+        let w = workflow(store,root)
+        defer { release_article(mut w.app.article,mut w.win); w.win.close() }
+        place_in_text(mut w,0,"山".len())
+        inline_type(mut w,"与")
+        perform(mut w.app,mut w.win,.Show(1))
+        assert w.app.sheet==.Unsaved && w.app.doc==0
+        article_event(mut w,key_event(27,0))
+        assert w.app.sheet==.Closed && w.app.writer.focused
+        inline_type(mut w,"泉")
+        article_event(mut w,ui.engine.HostEvent { kind:ui.engine.EV_QUIT, a:0, b:0, mods:0, t_ns:0 })
+        assert w.app.sheet==.Unsaved && !w.app.quit
+        perform(mut w.app,mut w.win,.Dismiss)
+        assert !w.app.quit && draft_text(w.app.writer.draft)=="山与泉水"
+        perform(mut w.app,mut w.win,.Show(1))
+        article_event(mut w,key_event(13,0))
+        assert w.app.doc==1 && w.app.sheet==.Closed && !has_edits(w.app)
+        assert std.sys.Fs.read_text("$root/a.md")?=="山与泉水"
+        assert std.sys.Fs.read_text("$root/b.md")?=="日月"
+        frame(w.app,mut w.win,mut w.scene)
+        place_in_text(mut w,0,0)
+        inline_type(mut w,"新")
+        perform(mut w.app,mut w.win,.Quit)
+        perform(mut w.app,mut w.win,.Discard)
+        assert w.app.quit && !has_edits(w.app) && std.sys.Fs.read_text("$root/b.md")?=="日月"
+    }
+}
+
+test "Inline saving refuses outside edits and can safely save the draft as a new file" {
+    provide { std.sys.Host, std.os.Libc, ui.WindowHost, ui.desktop.Host.Memory, Sqlite, Files } {
+        let root = visible_fixture()?
+        defer { std.os.remove_all(root) ?? () }
+        let path = "$root/原始.md"
+        let copy = "$root/副本.md"
+        std.sys.Fs.write(path,std.bytes.of_str("日月"))?
+        let store = init_store(":memory:")
+        defer close_library(store)
+        let w = workflow(store,path)
+        defer { release_article(mut w.app.article,mut w.win); w.win.close() }
+        place_in_text(mut w,0,"日".len())
+        inline_type(mut w,"与")
+        std.sys.Fs.write(path,std.bytes.of_str("山海"))?
+        reload(mut w.app,mut w.win)
+        assert has_edits(w.app) && draft_text(w.app.writer.draft)=="日与月"
+        perform(mut w.app,mut w.win,.Quit)
+        perform(mut w.app,mut w.win,.SaveLeave)
+        assert !w.app.quit && has_edits(w.app) && !w.app.notice.is_empty()
+        assert std.sys.Fs.read_text(path)?=="山海"
+        ui.desktop.MemoryDesktopCtrl.push_save_reply(.None)
+        article_event(mut w,key_event(115,3))
+        assert has_edits(w.app) && w.app.root==path
+        ui.desktop.MemoryDesktopCtrl.push_save_reply(.Some(path.clone()))
+        article_event(mut w,key_event(115,3))
+        assert has_edits(w.app) && std.sys.Fs.read_text(path)?=="山海"
+        ui.desktop.MemoryDesktopCtrl.push_save_reply(.Some(copy.clone()))
+        article_event(mut w,key_event(115,3))
+        assert !has_edits(w.app) && w.app.root==copy
+        assert std.sys.Fs.read_text(path)?=="山海" && std.sys.Fs.read_text(copy)?=="日与月"
+    }
+}
+
+test "Inline composition only changes text once on commit and cannot leak into search" {
+    provide { std.sys.Host, std.os.Libc, ui.WindowHost, ui.desktop.Host.Memory, Sqlite, Files } {
+        let root = visible_fixture()?
+        defer { std.os.remove_all(root) ?? () }
+        let file = "$root/书.md"
+        std.sys.Fs.write(file,std.bytes.of_str("书。"))?
+        let store = init_store(":memory:")
+        defer close_library(store)
+        let w = workflow(store,file)
+        defer { release_article(mut w.app.article,mut w.win); w.win.close() }
+        place_in_text(mut w,0,0)
+        written_input(mut w.app,mut w.win,.Preedit { text:"du", cursor_start:0u32, cursor_end:2u32 })
+        assert !has_edits(w.app) && w.app.article.preedit=="du"
+        article_event(mut w,key_event(32,0))
+        written_input(mut w.app,mut w.win,.Commit { text:"读", composed:true })
+        assert draft_text(w.app.writer.draft)=="读书。" && w.app.article.preedit.is_empty()
+        article_event(mut w,key_event(102,1))
+        inline_type(mut w,"读")
+        assert w.app.within && w.app.find_text=="读" && w.app.found.len()==1
+        assert draft_text(w.app.writer.draft)=="读书。" && std.sys.Fs.read_text(file)?=="书。"
+        place_in_text(mut w,0,"读书".len())
+        inline_type(mut w,"吧")
+        assert draft_text(w.app.writer.draft)=="读书吧。" && w.app.find_text=="读"
+    }
+}

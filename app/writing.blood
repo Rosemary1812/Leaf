@@ -1,0 +1,227 @@
+namespace leaf
+
+// Only the current paragraph exposes Markdown delimiters. All other rows
+// keep their measured heights and are still rendered by the lazy reader.
+@derive(Copy)
+struct EditRow {
+    index: u64
+    start: u64
+    end: u64
+    before: u64
+}
+
+struct Writing {
+    ready: bool = false
+    focused: bool = false
+    row: Option<EditRow> = .None
+    draft: Draft = Draft {}
+    dirty: bool = false
+    changed_on_disk: bool = false
+}
+
+fn has_edits(s: App) -> bool { s.writer.dirty }
+
+priv fn start_writing(mut s: App) {
+    if !s.writer.ready {
+        s.writer.draft = draft_start(s.docs[s.doc].source.clone())
+        s.writer.ready = true
+    }
+    s.writer.focused = true
+    s.notice = ""
+}
+
+priv fn same_position(a: Position, b: Position) -> bool {
+    a.block==b.block && a.byte==b.byte
+}
+
+priv fn source_position(s: App, point: Position) -> Option<u64> {
+    let d = s.docs[s.doc]
+    let active = s.writer.row
+    if active is .Some(r) && point.block==r.index {
+        if point.byte>r.end-r.start { return .None }
+        return .Some(r.start+point.byte)
+    }
+    let range = book.source_range(d.source,d.blocks,point.block,point.byte)?
+    if active is .Some(r) && range.caret>=r.before { return .Some(range.caret-r.before+r.end) }
+    .Some(range.caret)
+}
+
+// The library index only ever sees committed text. An unsaved document
+// participates in in-memory search and heading navigation.
+priv fn rebuild_written(mut s: App, mut win: ui.Window)
+    needs { ui.WindowHost, std.sys.Fs, std.os.Libc, Files, Sqlite } {
+    let source = draft_text(s.writer.draft).to_owned()
+    let path = s.docs[s.doc].path.clone()
+    let page_top = s.page.shown().anchor
+    let y = s.page.offset()-s.page.rows.top(page_top)
+    let stamp = s.docs[s.doc].stamp
+    let parsed = documents([reader.File { path:path.clone(), source:source.clone(), stamp }])
+    if (try parsed.pop()) is .Ok(doc) {
+        s.docs[s.doc] = move doc
+    } else {
+        // A document being typed may briefly be blank or have no rendered
+        // blocks. Keep that state editable without publishing it to disk.
+        let block = book.Block { kind:"para", text:source.clone(), source_end:source.len() }
+        s.docs[s.doc] = Document { path:path.clone(), source:move source, stamp, chars:0,
+            index:"", blocks:[move block] }
+    }
+    s.writer.row = .None
+    update_shelf(mut s)
+    matches_in_article(mut s,0)
+    let style = article_style(s)
+    prepare_article(mut s.article,mut win,s.root,path,s.docs[s.doc].blocks,style)
+    arrange(mut s)
+    let top = std.num.min(page_top,s.page.len()-1)
+    position_page(mut s,win,.Relative(top,y))
+}
+
+fn finish_writing(mut s: App, mut win: ui.Window)
+    needs { ui.WindowHost, std.sys.Fs, std.os.Libc, Files, Sqlite } {
+    s.writer.focused = false
+    s.article.caret = false
+    s.article.preedit = ""
+    if s.writer.row is .Some(_) { rebuild_written(mut s,mut win) }
+}
+
+priv fn move_writer(mut s: App, win: ui.Window, i: u64, byte: u64, selecting: bool)
+    needs { ui.WindowHost } {
+    s.article.focus = Position { block:i, byte }
+    if !selecting { s.article.anchor = s.article.focus }
+    s.article.whole = false
+    s.article.caret = true
+    s.article.preedit = ""
+    ensure_caret_visible(mut s,win)
+}
+
+priv fn refresh_row(mut s: App, win: ui.Window, range: EditRow, cursor: u64)
+    needs { ui.WindowHost } {
+    let i = range.index
+    let text = draft_text(s.writer.draft)[range.start..range.end].clone()
+    let old = s.docs[s.doc].blocks[i]
+    // Keep the heading's type ramp and the original byte coordinates.
+    // A block with a non-text representation edits its source in place.
+    let kind = if old.kind=="heading" { "heading" } else { "para" }
+    let block = book.Block { kind, level:old.level, text:move text,
+        source_start:old.source_start, source_end:old.source_end }
+    s.docs[s.doc].blocks[i] = move block
+    s.writer.row = .Some(range)
+    let measured = make_row(mut s.article,win,s.docs[s.doc].blocks,i,false)
+    let _ = s.page.resize(i,measured.height)
+    s.article.rows[i] = move measured
+    move_writer(mut s,win,i,cursor-range.start,false)
+    progress(mut s)
+}
+
+priv fn enter_source(mut s: App, win: ui.Window, index: u64, cursor: u64)
+    needs { ui.WindowHost } {
+    let b = s.docs[s.doc].blocks[index]
+    let start = b.source_start
+    let end = b.source_end
+    if start>end || end>draft_text(s.writer.draft).len() { return }
+    let at = std.num.clamp(cursor,start,end)
+    let r = EditRow { index,start,end,before:end }
+    refresh_row(mut s,win,r,at)
+}
+
+priv fn return_to_text(mut s: App, mut win: ui.Window, cursor: u64)
+    needs { ui.WindowHost, std.sys.Fs, std.os.Libc, Files, Sqlite } {
+    rebuild_written(mut s,mut win)
+    resume_writing(mut s,win,cursor)
+}
+
+priv fn writing_point(s: App) -> Option<u64> {
+    if !s.writer.focused || !same_position(s.article.anchor,s.article.focus) { return .None }
+    source_position(s,s.article.focus)
+}
+
+priv fn resume_writing(mut s: App, win: ui.Window, cursor: u64) needs { ui.WindowHost } {
+    start_writing(mut s)
+    let blocks = s.docs[s.doc].blocks
+    let i: u64 = 0
+    while i+1<blocks.len() && cursor>blocks[i].source_end { i+=1 }
+    enter_source(mut s,win,i,cursor)
+}
+
+fn begin_inline(mut s: App, mut win: ui.Window)
+    needs { ui.WindowHost, std.sys.Fs, std.os.Libc, Files, Sqlite } {
+    let pos = s.article.focus
+    start_writing(mut s)
+    if !same_position(pos,s.article.anchor) { s.article.caret = false; return }
+    if s.writer.row is .Some(r) && r.index==pos.block {
+        move_writer(mut s,win,pos.block,pos.byte,false)
+        return
+    }
+    let .Some(cursor) = source_position(s,pos) else {
+        s.writer.focused = false
+        s.notice = "这个位置无法编辑，请点正文文字。"
+        return
+    }
+    if s.writer.row is .Some(_) { return_to_text(mut s,mut win,cursor) }
+    else { enter_source(mut s,win,pos.block,cursor) }
+}
+
+priv fn write_range(mut s: App, mut win: ui.Window, a: u64, b: u64, text: str)
+    needs { ui.WindowHost, std.sys.Fs, std.os.Libc, Files, Sqlite } {
+    let start = std.num.min(a,b)
+    let end = std.num.max(a,b)
+    if start==end && text.is_empty() { return }
+    let n = draft_text(s.writer.draft).len()
+    let .Some(cursor) = draft_replace(mut s.writer.draft,start,end,text) else {
+        if end<=n && (text.len()+n>1_048_576+(end-start) || text.contains("\0")) {
+            s.notice = "无法插入这段文字。单篇上限为 1 MiB，不支持空字符。"
+        }
+        return
+    }
+    s.writer.dirty = draft_dirty(s.writer.draft)
+    s.notice = ""
+    if s.writer.row is .Some(r) && start>=r.start && end<=r.end {
+        let next = r.end-(end-start)+text.len()
+        if cursor>=r.start && cursor<=next && next<=draft_text(s.writer.draft).len() {
+            let row = r
+            row.end = next
+            refresh_row(mut s,win,row,cursor)
+            return
+        }
+    }
+    return_to_text(mut s,mut win,cursor)
+}
+
+fn insert_written(mut s: App, mut win: ui.Window, text: str)
+    needs { ui.WindowHost, std.sys.Fs, std.os.Libc, Files, Sqlite } {
+    // A rendered selection cannot represent leading and trailing syntax.
+    // Explicit Select All includes those markers but retains file framing.
+    if s.article.whole {
+        let source = draft_text(s.writer.draft)
+        let start = if source.starts_with("\u{feff}") { 3u64 } else { 0u64 }
+        let end = source.len()
+        if !text.ends_with("\n") && !text.ends_with("\r") {
+            if source.ends_with("\r\n") { end-=2 }
+            else if source.ends_with("\r") || source.ends_with("\n") { end-=1 }
+        }
+        write_range(mut s,mut win,start,end,text)
+        return
+    }
+    let .Some(a) = source_position(s,s.article.anchor) else { return }
+    let .Some(b) = source_position(s,s.article.focus) else { return }
+    write_range(mut s,mut win,a,b,text)
+}
+
+fn erase_written(mut s: App, mut win: ui.Window, back: bool)
+    needs { ui.WindowHost, std.sys.Fs, std.os.Libc, Files, Sqlite } {
+    if s.article.whole { insert_written(mut s,mut win,""); return }
+    let .Some(a) = source_position(s,s.article.anchor) else { return }
+    let .Some(b) = source_position(s,s.article.focus) else { return }
+    let other = if a!=b { a } else if back { draft_left(draft_text(s.writer.draft),b) }
+        else { draft_right(draft_text(s.writer.draft),b) }
+    write_range(mut s,mut win,other,b,"")
+}
+
+fn history_written(mut s: App, mut win: ui.Window, redo: bool)
+    needs { ui.WindowHost, std.sys.Fs, std.os.Libc, Files, Sqlite } {
+    if draft_history(mut s.writer.draft,redo) is .Some(cursor) {
+        s.writer.dirty = draft_dirty(s.writer.draft)
+        s.writer.focused = true
+        s.notice = ""
+        return_to_text(mut s,mut win,cursor)
+    }
+}

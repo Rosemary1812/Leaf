@@ -87,6 +87,8 @@ test "X11 window state" {
             defer incoming_close(handle)
             let target = reader_xid(handle)
             assert target!=0
+            s.want_outline = true
+            adapt_panels(mut s)
             initial_document(mut s,mut win,"")
             defer release_article(mut s.article,mut win)
             let scene = ui.Scene.open<Msg>(512,s.width,s.height)

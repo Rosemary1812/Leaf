@@ -21,6 +21,8 @@ fn menu_message(code: u32) -> Option<Msg> {
         31 => .Some(.Travel(true))
         32 => .Some(.Travel(false))
         35 => .Some(.Find)
+        36 => .Some(.Save)
+        37 => .Some(.SaveAs)
         41 => .Some(.Refresh)
         _ => .None
     }
@@ -68,6 +70,7 @@ fn shortcut(key: ui.KeyIn, mods: ui.Mods, editing: bool) -> Option<Msg> {
         111 => .Some(.Open(mods.shift))
         113 => .Some(.Quit)
         114 => .Some(.Refresh)
+        115 => if mods.shift { .Some(.SaveAs) } else { .Some(.Save) }
         116 => .Some(.FormatSheet)
         _ => .None
     }
@@ -189,6 +192,7 @@ fn wheel(mut s: App, mut win: ui.Window, mut scene: ui.Scene<Msg>, ev: ui.engine
         // Scrolling moves the text while the pointer may stay perfectly
         // still. Re-evaluate only the active article gesture at that point.
         if before != s.page.offset() && scene.drag_id() == article_id() {
+            s.article.drag_scrolled = true
             s.article.pressed_link = false
             let point = ui.Input.Move { x:s.mouse_x, y:s.mouse_y }
             scene.input_with(mut s,point,draw,on)
@@ -201,7 +205,16 @@ fn wheel(mut s: App, mut win: ui.Window, mut scene: ui.Scene<Msg>, ev: ui.engine
 fn route(mut s: App, mut win: ui.Window, mut scene: ui.Scene<Msg>, ev: ui.engine.HostEvent,
          windows: bool = std.os.windows())
     needs { ui.WindowHost, ui.desktop.Host, Sqlite, Files, std.sys.Fs, std.sys.Process, std.os.Libc } {
-    if ev.kind == ui.engine.EV_QUIT { s.quit = true; return }
+    if ev.kind == ui.engine.EV_QUIT { send(mut s,mut win,mut scene,.Quit); return }
+    if s.sheet==.Unsaved && ev.kind==ui.engine.EV_KEY {
+        if ev.a==27 { send(mut s,mut win,mut scene,.Dismiss) }
+        else if ev.a==13 { send(mut s,mut win,mut scene,.SaveLeave) }
+        return
+    }
+    if scene.focused()!=search_id() && scene.focused()!=find_id() && editing_event(mut s,mut win,ev) {
+        scene.invalidate()
+        return
+    }
     if ev.kind == ui.engine.EV_MOVE || ev.kind == ui.engine.EV_DOWN || ev.kind == ui.engine.EV_UP {
         s.mouse_x = ev.a.to_f32()/16.0
         s.mouse_y = ev.b.to_f32()/16.0
@@ -241,6 +254,6 @@ fn route(mut s: App, mut win: ui.Window, mut scene: ui.Scene<Msg>, ev: ui.engine
             return
         }
     }
-    if !win.route_event_with(ev, mut scene, mut s, draw, on) { s.quit = true; return }
+    if !win.route_event_with(ev, mut scene, mut s, draw, on) { send(mut s,mut win,mut scene,.Quit); return }
     apply_actions(mut s, mut win, mut scene)
 }

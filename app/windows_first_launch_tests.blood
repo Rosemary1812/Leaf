@@ -49,6 +49,7 @@ test "Windows DPI resize keeps the active heading mounted as the logical viewpor
         std.sys.Fs.write(path,std.bytes.of_str(source))?
         let store = init_store(":memory:")
         defer close_library(store)
+        set_pref(store,"single-outline",1)
         let w = workflow(store,path)
         route(mut w.app,mut w.win,mut w.scene,key_event(63275,0))
         frame(w.app,mut w.win,mut w.scene)

@@ -276,6 +276,7 @@ priv fn article_block(mut v: ui.View<Msg>, a: Article, b: book.Block, i: u64, qu
                 paint_words(mut v,"图片不可用",ui.Rect.new(0.0,row.top-22.0,width,21.0),ui.Font.aligned(13.0,ui.FACE_MEDIUM,.Center),p.detail)
             }
             paint_rows(mut v,a,row,p,b,i,query,active,linked,top,bottom)
+            paint_caret(mut v,a,i,p)
             if b.kind == "code" {
                 code_header(mut v,row,i,p)
             } else if !row.picture.is_none() {

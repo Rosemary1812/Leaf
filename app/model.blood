@@ -1,6 +1,8 @@
 namespace leaf
 
 struct Document {
+    source: str = ""
+    stamp: Option<std.sys.Stat> = .None
     path: str
     blocks: Vec<book.Block>
     chars: u64
@@ -24,7 +26,7 @@ fn documents(files: Vec<reader.File>) -> Vec<Document> {
         }
         total += widgets
         if widgets > 4096 || total > 65536 || blocks.is_empty() { return [] }
-        output.push(Document { path: f.path.clone(), blocks: move blocks, chars, index: std.text.lower(plain) })
+        output.push(Document { path: f.path.clone(), source:f.source.clone(), stamp:f.stamp, blocks: move blocks, chars, index: std.text.lower(plain) })
     }
     output
 }

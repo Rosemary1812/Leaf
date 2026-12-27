@@ -1,0 +1,81 @@
+namespace leaf
+
+fn written_input(mut s: App, mut win: ui.Window, move input: ui.Input)
+    needs { ui.WindowHost, std.sys.Fs, std.os.Libc, Files, Sqlite } {
+    match move input {
+        .Preedit { text, .. } => s.article.preedit = move text
+        .Commit { text, .. } => {
+            s.article.preedit = ""
+            if !text.is_empty() { insert_written(mut s,mut win,text) }
+        }
+        _ => ()
+    }
+}
+
+priv fn copy_written(mut s: App, mut win: ui.Window, cut: bool)
+    needs { ui.WindowHost, std.sys.Fs, std.os.Libc, Files, Sqlite } {
+    let text = if s.article.whole { draft_text(s.writer.draft).to_owned() }
+        else { article_selection(s.article,s.docs[s.doc].blocks) }
+    if text.is_empty() || s.offscreen { return }
+    if !win.clipboard_write(text) { s.notice = "复制失败，请重试。"; return }
+    if cut { insert_written(mut s,mut win,"") }
+}
+
+priv fn body_key(mut s: App, mut win: ui.Window, key: ui.KeyIn, mods: ui.Mods) -> bool
+    needs { ui.WindowHost, std.sys.Fs, std.os.Libc, Files, Sqlite } {
+    if !s.article.preedit.is_empty() {
+        if key is .Escape { s.article.preedit = "" }
+        return true
+    }
+    if mods.cmd && key is .Char(ch) {
+        let k = if ch>=65 && ch<=90 { ch+32 } else { ch }
+        match k {
+            97 => { select_article(mut s.article,s.docs[s.doc].blocks); return true }
+            99 | 120 => { copy_written(mut s,mut win,k==120); return true }
+            118 => {
+                if !s.offscreen && win.clipboard_read() is .Some(text) && !text.is_empty() {
+                    insert_written(mut s,mut win,text)
+                }
+                return true
+            }
+            122 | 121 => { history_written(mut s,mut win,mods.shift || k==121); return true }
+            _ => return false
+        }
+    }
+    if key is .Backspace || key is .Delete { erase_written(mut s,mut win,key is .Backspace); return true }
+    if key is .Enter {
+        let newline = draft_newline(s.writer.draft)
+        insert_written(mut s,mut win,newline)
+        return true
+    }
+    if key is .Tab { insert_written(mut s,mut win,"\t"); return true }
+    if key is .Left || key is .Right || key is .Up || key is .Down || key is .Home || key is .End {
+        arrow_written(mut s,mut win,key,mods)
+        return true
+    }
+    if key is .Space && !mods.cmd { insert_written(mut s,mut win," "); return true }
+    if key is .Escape { finish_writing(mut s,mut win); return true }
+    false
+}
+
+fn editing_event(mut s: App, mut win: ui.Window, ev: ui.engine.HostEvent) -> bool
+    needs { ui.WindowHost, std.sys.Fs, std.os.Libc, Files, Sqlite } {
+    if !s.writer.focused || s.sheet!=.Closed { return false }
+    if ev.kind==ui.engine.EV_KEY {
+        return body_key(mut s,mut win,ui.engine.mac_key(ev.a),ui.engine.mac_mods(ev.mods))
+    }
+    if ev.kind==ui.engine.EV_PREEDIT || ev.kind==ui.engine.EV_COMMIT {
+        if win.event_input(ev,s.mouse_x,s.mouse_y) is .Some(input) {
+            written_input(mut s,mut win,move input)
+        }
+        return true
+    }
+    if ev.kind==ui.engine.EV_TEXT {
+        if ev.b>=32 && ev.b!=127 && ev.b<=0x10ffff && (ev.b<0xd800 || ev.b>0xdfff) && (ev.mods&1u32)==0 {
+            insert_written(mut s,mut win,std.text.from_scalar(ev.b.to_u32()))
+        }
+        return true
+    }
+    if ev.kind==ui.engine.EV_BLUR { s.article.preedit = "" }
+    false
+}

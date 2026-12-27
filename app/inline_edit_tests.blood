@@ -1,0 +1,48 @@
+namespace leaf
+
+// Resolve the click through the same measured text runs used for selection.
+priv fn place_in_text(mut w: Workflow, index: u64, byte: u64)
+    needs { ui.WindowHost, ui.desktop.Host, Sqlite, Files, std.sys.Fs, std.sys.Process, std.os.Libc } {
+    let rect = w.scene.rect_of(page_id().index(index)) ?? ui.Rect.zero()
+    assert rect.w>0.0 && rect.h>0.0
+    let row = w.app.article.rows[index]
+    for line in row.lines {
+        for k in line.first..line.limit {
+            let glyph = row.glyphs[k]
+            if glyph.start.to_u64() != byte { continue }
+            let x = ((rect.x+glyph.x+glyph.w*0.2)*16.0).to_i32()
+            let y = ((rect.y+line.y+row.step*0.5)*16.0).to_i32()
+            article_event(mut w,article_pointer(ui.engine.EV_DOWN,x.to_f32()/16.0,y.to_f32()/16.0))
+            article_event(mut w,article_pointer(ui.engine.EV_UP,x.to_f32()/16.0,y.to_f32()/16.0))
+            return
+        }
+    }
+    assert false
+}
+
+priv fn inline_type(mut w: Workflow, text: str)
+    needs { ui.WindowHost, ui.desktop.Host, Sqlite, Files, std.sys.Fs, std.sys.Process, std.os.Libc } {
+    for c in text.chars() {
+        article_event(mut w,ui.engine.HostEvent { kind:ui.engine.EV_TEXT, a:0, b:c.to_i32(), mods:0, t_ns:0 })
+    }
+}
+
+test "Inline click writes Chinese at the clicked word and saves only that Markdown file" {
+    provide { std.sys.Host, std.os.Libc, ui.WindowHost, ui.desktop.Host.Memory, Sqlite, Files } {
+        let root = visible_fixture()?
+        defer { std.os.remove_all(root) ?? () }
+        let path = "$root/夜读.md"
+        let original = "# 夜读\r\n\r\n灯下看书。\r\n\r\n**另**一段。\r\n"
+        std.sys.Fs.write(path,std.bytes.of_str(original))?
+        let store = init_store(":memory:")
+        defer close_library(store)
+        let w = workflow(store,path)
+        defer { release_article(mut w.app.article,mut w.win); w.win.close() }
+        place_in_text(mut w,1,6)
+        inline_type(mut w,"安静地")
+        assert std.sys.Fs.read_text(path)? == original
+        article_event(mut w,key_event(115,1))
+        assert std.sys.Fs.read_text(path)? == "# 夜读\r\n\r\n灯下安静地看书。\r\n\r\n**另**一段。\r\n"
+        assert w.app.docs[w.app.doc].blocks[1].text == "灯下安静地看书。"
+    }
+}

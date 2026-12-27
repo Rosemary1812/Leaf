@@ -1,12 +1,5 @@
 namespace leaf
 
-priv fn selection_text(mut w: Workflow, text: str)
-    needs { ui.WindowHost, ui.desktop.Host, Sqlite, Files, std.sys.Fs, std.sys.Process, std.os.Libc } {
-    for c in text.chars() {
-        article_event(mut w,ui.engine.HostEvent { kind:ui.engine.EV_TEXT, a:0, b:c.to_i32(), mods:0, t_ns:0 })
-    }
-}
-
 test "Inline select all replaces hidden Markdown markers but preserves BOM and final CRLF" {
     provide { std.sys.Host, std.os.Libc, ui.WindowHost, ui.desktop.Host.Memory, Sqlite, Files } {
         let root = visible_fixture()?
@@ -20,7 +13,7 @@ test "Inline select all replaces hidden Markdown markers but preserves BOM and f
         defer { release_article(mut w.app.article,mut w.win); w.win.close() }
         place_in_text(mut w,1,"中".len())
         article_event(mut w,key_event(97,1))
-        selection_text(mut w,"新文章")
+        inline_type(mut w,"新文章")
         assert draft_text(w.app.writer.draft)=="\u{feff}新文章\r\n"
         assert std.sys.Fs.read_text(path)?==original
         article_event(mut w,key_event(115,1))
@@ -45,7 +38,7 @@ test "Inline select all and Backspace leave an empty draft ready for more typing
         article_event(mut w,key_event(127,0))
         assert draft_text(w.app.writer.draft).is_empty() && has_edits(w.app)
         assert std.sys.Fs.read_text(path)?==original
-        selection_text(mut w,"重新开始")
+        inline_type(mut w,"重新开始")
         article_event(mut w,key_event(115,1))
         assert std.sys.Fs.read_text(path)?=="重新开始" && !has_edits(w.app)
     }
@@ -108,13 +101,13 @@ test "Inline Shift arrows select complete graphemes and repeated Space keys each
         defer { release_article(mut w.app.article,mut w.win); w.win.close() }
         place_in_text(mut w,0,"风e\u{301}".len())
         article_event(mut w,key_event(63234,2))
-        selection_text(mut w,"过")
+        inline_type(mut w,"过")
         assert draft_text(w.app.writer.draft)=="风过山谷"
         article_event(mut w,key_event(32,0))
         article_event(mut w,key_event(32,0))
         assert draft_text(w.app.writer.draft)=="风过  山谷"
         article_event(mut w,key_event(63235,2))
-        selection_text(mut w,"河")
+        inline_type(mut w,"河")
         article_event(mut w,key_event(115,1))
         assert std.sys.Fs.read_text(path)?=="风过  河谷"
     }

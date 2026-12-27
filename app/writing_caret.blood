@@ -1,0 +1,111 @@
+namespace leaf
+
+// Project the insertion point through exactly the rows used for hit testing.
+priv fn caret_line(row: ArticleRow, byte: u64) -> u64 {
+    let i: u64 = 0
+    while i+1<row.lines.len() {
+        let next = row.lines[i+1]
+        let first = if next.first<next.limit { row.glyphs[next.first].start.to_u64() } else { next.end }
+        if byte<first { break }
+        i+=1
+    }
+    i
+}
+
+priv fn caret_box(row: ArticleRow, byte: u64, width: f32) -> ui.Rect {
+    let h = std.f32.min(row.step,row.pt*1.28)
+    let x = 0.0
+    let y = row.top
+    if !row.lines.is_empty() {
+        let line = row.lines[caret_line(row,byte)]
+        y = line.y
+        for k in line.first..line.limit {
+            let g = row.glyphs[k]
+            x = g.x
+            if g.start.to_u64()>=byte { break }
+            x += g.w
+        }
+    }
+    ui.Rect.new(std.f32.max(0.0,std.f32.min(x,width-1.6)),y+(row.step-h)*0.5,1.6,h)
+}
+
+priv fn caret_on_page(s: App) -> Option<ui.Rect> {
+    if !s.writer.focused || !s.article.caret || s.sheet!=.Closed { return .None }
+    let pos = s.article.focus
+    let g = metrics(s)
+    if pos.block>=s.article.rows.len() || g.page<=0.0 { return .None }
+    let row = s.article.rows[pos.block]
+    if row.pending { return .None }
+    let dy = ui.engine.points(s.page.rows.top(pos.block)-s.page.offset())
+    .Some(caret_box(row,pos.byte,g.column).offset(g.left+(g.page-g.column)*0.5,dy))
+}
+
+fn ensure_caret_visible(mut s: App, win: ui.Window) needs { ui.WindowHost } {
+    let .Some(rect) = caret_on_page(s) else { return }
+    let delta = if rect.y<5.0 { rect.y-5.0 }
+        else { std.f32.max(0.0,rect.y+rect.h+8.0-metrics(s).body) }
+    if delta!=0.0 { scroll_by(mut s,win,ui.engine.units(delta)) }
+}
+
+fn writing_cursor(s: App, mut win: ui.Window) needs { ui.WindowHost } {
+    if caret_on_page(s) is .Some(rect) {
+        let g = metrics(s)
+        let pos = s.article.focus.byte.to_u32()
+        let box = rect.offset(0.0,s.height-g.body)
+        let _ = win.set_ime_cursor(ui.ImeCursor.at(box,pos,pos))
+    }
+}
+
+fn paint_caret(mut v: ui.View<Msg>, a: Article, i: u64, p: Palette) {
+    if !a.caret || i!=a.focus.block || !same_position(a.anchor,a.focus) { return }
+    let row = a.rows[i]
+    let r = caret_box(row,a.focus.byte,a.style.width)
+    if !a.preedit.is_empty() {
+        let w = std.f32.min(a.style.width,row.pt*(a.preedit.len().to_f32()+1.0))
+        let x = std.f32.min(r.x,a.style.width-w)
+        paint_box(mut v,x,r.y,w,r.h,1.0,p.band)
+        paint_words(mut v,a.preedit,ui.Rect.new(x,r.y,w,r.h),ui.Font.sized(row.pt,row.face),p.ink)
+        paint_box(mut v,x,r.y+r.h-1.0,w,1.0,0.0,p.emphasis)
+    } else { paint_box(mut v,r.x,r.y,r.w,r.h,0.0,p.emphasis) }
+}
+
+priv fn line_start(row: ArticleRow, line: TextLine) -> u64 {
+    if line.first<line.limit { row.glyphs[line.first].start.to_u64() } else { line.end }
+}
+
+fn arrow_written(mut s: App, mut win: ui.Window, key: ui.KeyIn, mods: ui.Mods)
+    needs { ui.WindowHost, std.sys.Fs, std.os.Libc, Files, Sqlite } {
+    let backwards = key is .Left || key is .Up || key is .Home
+    if !mods.shift && !same_position(s.article.anchor,s.article.focus) {
+        let (lo,hi) = ordered_selection(s.article)
+        s.article.focus = if backwards { lo } else { hi }
+        s.article.anchor = s.article.focus
+        begin_inline(mut s,mut win)
+        return
+    }
+    let pos = s.article.focus
+    let row = s.article.rows[pos.block]
+    let text = s.docs[s.doc].blocks[pos.block].text
+    let byte = pos.byte
+    let line = caret_line(row,byte)
+    if !row.lines.is_empty() && (key is .Home || key is .End || (mods.cmd && (key is .Left || key is .Right))) {
+        byte = if backwards { line_start(row,row.lines[line]) } else { row.lines[line].end }
+    } else if key is .Left && byte>0 {
+        byte = draft_left(text,byte)
+    } else if key is .Right && byte<text.len() {
+        byte = draft_right(text,byte)
+    } else if (key is .Up && line>0) || (key is .Down && line+1<row.lines.len()) {
+        let x = caret_box(row,byte,s.article.style.width).x
+        let next = if backwards { line-1 } else { line+1 }
+        let (hit,_) = hit_line(row,row.lines[next],x)
+        byte = hit
+    } else {
+        if (backwards && pos.block==0) || (!backwards && pos.block+1>=s.page.len()) { return }
+        let i = if backwards { pos.block-1 } else { pos.block+1 }
+        let at = if backwards { s.docs[s.doc].blocks[i].text.len() } else { 0u64 }
+        move_writer(mut s,win,i,at,mods.shift)
+        if !mods.shift { begin_inline(mut s,mut win) }
+        return
+    }
+    move_writer(mut s,win,pos.block,byte,mods.shift)
+}

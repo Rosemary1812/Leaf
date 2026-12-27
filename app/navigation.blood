@@ -35,10 +35,8 @@ fn travel(mut s: App, mut win: ui.Window, back: bool)
     }
 }
 
-fn follow(mut s: App, mut win: ui.Window, row: u64)
+fn follow(mut s: App, mut win: ui.Window, link: str)
     needs { Sqlite, Files, std.sys.Fs, std.os.Libc, ui.WindowHost } {
-    if row >= s.docs[s.doc].blocks.len() { return }
-    let link = s.docs[s.doc].blocks[row].link.clone()
     let i = linked_document(s.docs, s.doc, link)
     if i >= s.docs.len() { return }
     let dest = anchor(s.docs[i], link)

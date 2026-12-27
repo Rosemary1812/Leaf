@@ -149,6 +149,7 @@ test "Workflow distinguishes duplicate headings and navigates Chinese matches in
         assert w.app.actions==[Msg.CopyCode(1)]
         assert w.app.docs[0].blocks[1].text.trim()=="let x = 1 & 2"
         apply_actions(mut w.app,mut w.win,mut w.scene)
+        w.click(toolbar_id().child("outline"))
         let toc = panes_id().child("outline").child("toc")
         w.click(toc.index(1))
         assert w.app.active==1
@@ -217,6 +218,7 @@ test "Workflow reopens a starred document with progress and typography from a pr
         w.click(sheet_id().child("栏宽").child("less"))
         w.click(sheet_id().child("top").child("close"))
         assert w.app.sheet==.Closed
+        w.click(toolbar_id().child("outline"))
         w.click(panes_id().child("outline").child("toc").index(2))
         let progress = w.app.pct
         assert progress>0 && progress<10000

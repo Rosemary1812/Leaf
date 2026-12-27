@@ -23,7 +23,7 @@ priv fn menu_action(menu: DropObject, delegate: DropObject, id: i64, title: std.
         let item = Incoming.add(menu,mac_text(title),Incoming.selector(c"bloodslideCommand:"),mac_text(key))
         Incoming.set_tag(item,id)
         Incoming.target(item,delegate)
-        if id == 3 || id == 14 { Incoming.modifiers(item,0x120000) } // Shift+Command
+        if id == 3 || id == 14 || id == 37 { Incoming.modifiers(item,0x120000) } // Shift+Command
     }
 }
 
@@ -61,6 +61,8 @@ priv fn install_reader_menu(host: u64) -> u64 needs { Incoming } {
         Incoming.associate(bar,key,files.word,1)
         menu_action(files,delegate,2,c"打开 Markdown…",c"o")
         menu_action(files,delegate,3,c"打开文件夹…",c"O")
+        menu_action(files,delegate,36,c"保存",c"s")
+        menu_action(files,delegate,37,c"另存为…",c"S")
         menu_action(files,delegate,41,c"重新加载",c"r")
         let read = reader_menu(bar,3,c"阅读")
         menu_action(read,delegate,35,c"查找本文",c"f")

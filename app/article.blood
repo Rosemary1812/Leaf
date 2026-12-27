@@ -68,6 +68,10 @@ struct Article {
     anchor: Position = Position {}
     focus: Position = Position {}
     pressed_link: bool = false
+    drag_scrolled: bool = false
+    whole: bool = false
+    caret: bool = false
+    preedit: str = ""
     fonts_ready: bool = false
     keyword_face: u8 = ui.FACE_MONO
 }
@@ -283,7 +287,8 @@ priv fn layout_text(mut row: ArticleRow, win: ui.Window, mut cache: Measurements
     while at < end {
         let next = ui.next_utf8_cluster(bytes,at,end)
         let (cp,_) = ui.utf8_scalar(bytes,at,end)
-        if cp == 10 {
+        if cp == 10 || cp == 13 {
+            if cp == 13 && next < end && bytes[next] == 10 { next += 1 }
             y = wrap_lines(mut row,win,mut cache,b.text,first,at,left,y,width,center)
             first = row.glyphs.len()
             at = next
@@ -502,6 +507,9 @@ fn article_height(a: Article, i: u64) -> f32 {
 }
 
 fn clear_selection(mut a: Article) {
+    a.whole = false
+    a.caret = false
+    a.preedit = ""
     a.anchor = Position {}
     a.focus = Position {}
     a.pressed_link = false
@@ -509,6 +517,7 @@ fn clear_selection(mut a: Article) {
 
 fn select_article(mut a: Article, blocks: Vec<book.Block>) {
     clear_selection(mut a)
+    a.whole = true
     if !blocks.is_empty() {
         let last = blocks.len()-1
         a.focus = Position { block:last, byte:blocks[last].text.len() }
@@ -608,6 +617,8 @@ fn article_drag(mut a: Article, i: u64, ev: ui.DragEvent) -> bool {
     a.focus = Position { block:at, byte }
     if ev.kind is .Start {
         a.anchor = a.focus
+        a.whole = false
+        a.drag_scrolled = false
         a.pressed_link = link
     } else if at != a.anchor.block || std.f32.abs(ev.x-ev.start_x) > 3.0 || std.f32.abs(ev.y-ev.start_y) > 3.0 {
         a.pressed_link = false

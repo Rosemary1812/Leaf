@@ -109,6 +109,7 @@ test "A tall viewport keeps a scrollbar when text outgrows its estimate" {
         defer close_library(store)
         set_pref(store,"window-width",992)
         set_pref(store,"window-height",1800)
+        set_pref(store,"column-width",500)
         let w = workflow(store,path)
         defer { release_article(mut w.app.article,mut w.win); w.win.close() }
         let rail = w.scene.rect_of(panes_id().child("center").child("body").child("rail")) ?? ui.Rect.zero()

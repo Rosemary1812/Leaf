@@ -4,8 +4,8 @@ namespace leaf
 // mixed-DPI desktops. Only the variable-height list uses 1/64 pt internally.
 priv const BAR: f32 = 50.0
 priv const FIND_BAR: f32 = 46.0
-priv const SHELF: f32 = 251.0
-priv const OUTLINE: f32 = 204.0
+priv const SHELF: f32 = 216.0
+priv const OUTLINE: f32 = 192.0
 
 @derive(Copy)
 struct Geometry {
