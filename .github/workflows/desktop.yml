@@ -172,6 +172,7 @@ jobs:
             dist/anchor-*.png
             dist/math-*.png
             dist/branches-*.png
+            dist/cross-*.png
             dist/drop-*.png
             dist/picker-*.png
             dist/picker-*.txt

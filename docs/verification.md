@@ -32,9 +32,27 @@ blood run tools.main -- benchmark
 | 文件和书库 | [读取测试](../reader/filesystem_tests.blood)和[书库测试](../app/library_tests.blood)使用临时目录与独立库，覆盖旧结构升级、文件与同名目录互换、多窗口索引隔离、链接与异常输入。 |
 | 图像与长文 | 启用 `BLOODSLIDE_MEDIA_TEST=1` 后使用真实渲染后端。[图像测试](../app/media_window_tests.blood)检查图片更新、图表和窄窗。[长文测试](../app/anchor_window_tests.blood)让目标之前的内容增高超过 300 逻辑点，再检查目标标题仍距正文顶部 20 逻辑点，允许 1 点绘制误差。 |
 | 三端归档 | 在含空格和中文的不同路径重新解压，启动归档内程序，检查三幅场景 PNG 有效且内容不同。真实窗口分别验证翻页、篇内查找、文集搜索、收藏和字号。剪贴板用例仅使用 GitHub 托管的临时桌面和示例文本。 |
-| Windows x64 | 检查 PerMonitorV2、居中、滚轮累积和 ZIP 文件清单。向测试窗口发送系统文件拖放消息，验证中文文件、目录和多选处理。[独立进程](../tools/windows_acceptance.blood)打开中文文件，确认标题和消息响应，按 End 后正常关闭，重新读取进度和窗口偏好。 |
-| Linux x86-64 | 确认实际加载包内 wgpu。在 Xvfb 下检查 XDND、Zenity、链接与侧栏。用独立 XCB 连接模拟窗口管理器响应，核对全屏和最大化请求。[独立进程](../tools/linux_acceptance.blood)翻页、收藏后退出，再核对索引、进度和偏好。 |
-| macOS arm64 | macOS 15 构建，核对系统库、最低版本与临时签名。macOS 26 再验同一 ZIP。[LaunchServices](../tools/mac_acceptance.blood)打开两篇中文文件，验证复用同一个进程、外部原子保存后更新索引、正常退出后保存偏好。 |
+| Windows x64 | 检查 PerMonitorV2、居中、滚轮累积和 ZIP 文件清单。向测试窗口发送系统文件拖放消息，验证中文文件、目录和多选处理。[独立进程](../tools/windows_acceptance.blood)打开中文文件，确认标题、大小窗口图标和消息响应，按 End 后正常关闭，重新读取进度和窗口偏好。 |
+| Linux x86-64 | 确认实际加载包内 wgpu。在 Xvfb 下检查 XDND、Zenity、链接与侧栏。用独立 XCB 连接模拟窗口管理器响应，核对全屏和最大化请求。另用未映射的私有窗口树验证客户端列表过时的情况。[独立进程](../tools/linux_acceptance.blood)翻页、收藏后退出，再核对索引、进度和偏好。 |
+| macOS arm64 | macOS 15 构建，核对系统库、最低版本与临时签名。macOS 26 再验同一 ZIP。检查菜单快捷键与紧随其后的文字能否在同一批事件中按序处理。[LaunchServices](../tools/mac_acceptance.blood)打开两篇中文文件，验证复用同一个进程、外部原子保存后更新索引、正常退出后保存偏好。 |
+
+### 审查回归
+
+以下对照使用示例数据，GIF 由各操作的真实关键帧组成。前五项在 macOS 上离屏渲染，左侧为修复前的 [b3f9863](https://github.com/Rosemary1812/bloodslide/tree/b3f9863)，右侧为修复后。根式和交叉线以第一轮排版修复后的版本为起点。Ubuntu 和 Windows 采用托管环境中的实际渲染，Windows 一项对照同一版本拖放前后的状态。
+
+| 场景 | 预期结果 | 图像证据 |
+| --- | --- | --- |
+| [窄窗重载](../app/compact_refresh_tests.blood) | 隐藏正文时手动重读或新增文件，重开后仍在 40% 的原段落。480 点窗口下重新查找时正文宽 432 点。 | [截图](screenshots/fix6-narrow.png) · [GIF](screenshots/fix6-narrow.gif) |
+| [拖动与定位](../app/workflow_tests.blood) | 按住滑块原位松手，不跳页且保留定位段落。偏心抓取、拖出轨道和最小滑块均可定位。回车按输入焦点选择文集或篇内结果。 | [截图](screenshots/fix6-scroll.png) · [GIF](screenshots/fix6-scroll.gif) |
+| [公式](../app/rich_window_tests.blood) | 嵌套指数和相邻数字的渲染有别。Linux 使用普通斜线，查找、复制与显示保持一致。 | [截图](screenshots/fix6-math.png) · [GIF](screenshots/fix6-math.gif) |
+| [流程图](../app/rich_window_tests.blood) | 三条边汇入同一节点时，各自标签可读。横向和纵向分别验证。 | [截图](screenshots/fix6-flow.png) · [GIF](screenshots/fix6-flow.gif) |
+| [macOS 连续输入](../app/incoming_menu_tests.blood) | 对查找和搜索的菜单回调，在同一轮输入 abc，文本框收到完整文字。另测队列已满和窗口解绑。 | [截图](screenshots/fix6-input.png) · [GIF](screenshots/fix6-input.gif) |
+| [根式与上划线](../app/math_window_tests.blood) | 14、17、26 点字号下，横线均高于内部最高的指数。 | [截图](screenshots/fix6-roots.png) · [GIF](screenshots/fix6-roots.gif) |
+| [交叉线](../app/rich_window_tests.blood) | 无标签连线避开其他线的文字。排不下时显示可复制的源码。 | [截图](screenshots/fix6-cross.png) · [GIF](screenshots/fix6-cross.gif) |
+| Ubuntu 分式 | 示例《本地搜索》中的 8 和 10 之间显示斜线。 | [截图](screenshots/fix6-linux.png) · [GIF](screenshots/fix6-linux.gif) |
+| Windows 多项拖入 | 保留文集和当前文档，按 Esc 收起提示后恢复拖放前的画面。 | [截图](screenshots/fix6-drop.png) · [GIF](screenshots/fix6-drop.gif) |
+
+[目录监控](../app/monitor_tests.blood)在连续写日志时改动 Markdown，要求在日志停止前刷新一次，停止后不再重复刷新。Windows 的[系统拖放](../app/windows_drop_tests.blood)检查多选提示、原文集与当前文章、Esc 收起提示和后续单文件拖放。工作流的 `screenshots-windows-2025` 保存拖入前、提示出现及收起后的三个画面。
 
 ## 性能样本
 
