@@ -171,22 +171,27 @@ priv fn graph_edges(mut ctx: ui.canvas.Ctx, graph: Flow, p: Palette) {
     for edge in graph.edges {
         let (a,b) = edge_ends(graph,edge)
         let st = wire
-        if edge.kind == 2 { st.dash_period = 8.0; st.dash_duty = 0.56 }
+        if edge.kind == 2 { st.caps = ui.CAP_DASH; st.dash_period = 8.0; st.dash_duty = 0.56 }
         if edge.kind == 3 { st.width = 2.5 }
-        if graph.horizontal {
-            let mid = (a.x+b.x)*0.5
-            ctx.cubic_bezier(a,ui.canvas.Pt { x:mid, y:a.y },ui.canvas.Pt { x:mid, y:b.y },b,st)
-            if edge.kind != 1 {
-                ctx.line(ui.canvas.Pt { x:b.x-6.0, y:b.y-4.0 },b,wire)
-                ctx.line(ui.canvas.Pt { x:b.x-6.0, y:b.y+4.0 },b,wire)
-            }
+        // Cubics flatten to many strokes and can silently drop later edges.
+        // Two tangent quadratics and an arrow fit even at the parser limits:
+        // 40 edges × 4 + 24 diamonds × 4 = 256 canvas strokes.
+        if a.x == b.x || a.y == b.y {
+            ctx.line(a,b,st)
         } else {
-            let mid = (a.y+b.y)*0.5
-            ctx.cubic_bezier(a,ui.canvas.Pt { x:a.x, y:mid },ui.canvas.Pt { x:b.x, y:mid },b,st)
-            if edge.kind != 1 {
-                ctx.line(ui.canvas.Pt { x:b.x-4.0, y:b.y-6.0 },b,wire)
-                ctx.line(ui.canvas.Pt { x:b.x+4.0, y:b.y-6.0 },b,wire)
-            }
+            let mid = ui.canvas.Pt.mid(a,b)
+            let dx = if graph.horizontal { (b.x-a.x)*0.375 } else { 0.0 }
+            let dy = if graph.horizontal { 0.0 } else { (b.y-a.y)*0.375 }
+            ctx.quad_bezier(a,ui.canvas.Pt.new(a.x+dx,a.y+dy),mid,st)
+            ctx.quad_bezier(mid,ui.canvas.Pt.new(b.x-dx,b.y-dy),b,st)
+        }
+        if edge.kind == 1 { continue }
+        if graph.horizontal {
+            ctx.line(ui.canvas.Pt.new(b.x-6.0,b.y-4.0),b,wire)
+            ctx.line(ui.canvas.Pt.new(b.x-6.0,b.y+4.0),b,wire)
+        } else {
+            ctx.line(ui.canvas.Pt.new(b.x-4.0,b.y-6.0),b,wire)
+            ctx.line(ui.canvas.Pt.new(b.x+4.0,b.y-6.0),b,wire)
         }
     }
     for node in graph.nodes {

@@ -46,11 +46,15 @@ priv fn has_wire(screen: image.Image, s: App, i: u64) -> bool {
     let graph = row.graph
     if graph.edges.is_empty() { return false }
     let (a,b) = edge_ends(graph,graph.edges[0])
+    ink_near(screen,s,i,(a.x+b.x)*0.5,(a.y+b.y)*0.5)
+}
+
+priv fn ink_near(screen: image.Image, s: App, i: u64, dx: f32, dy: f32) -> bool {
     let g = metrics(s)
     let left = g.left+(g.page-g.column)*0.5
-    let top = g.height-g.body+ui.engine.points(s.tops[i]-s.page.offset())+row.top
-    let x = (left+(a.x+b.x)*0.5).to_u64()
-    let y = (top+(a.y+b.y)*0.5).to_u64()
+    let top = g.height-g.body+ui.engine.points(s.tops[i]-s.page.offset())+s.article.rows[i].top
+    let x = (left+dx).to_u64()
+    let y = (top+dy).to_u64()
     let dark: u64 = 0
     let width = screen.w.to_u64()
     if x < 6 || y < 6 || x+6 >= width || y+6 >= screen.h.to_u64() { return false }
@@ -209,5 +213,17 @@ test "Offscreen reader media" {
         std.sys.Fs.rename(child,"$shelf/sub/C.md")?
         refresh_media(mut s,mut win,mut monitor)
         assert s.docs[s.doc].path == "sub/C.md"
+
+        // Check the final diamond's outer edge where neither label text nor
+        // incoming arrows could mask a clipped canvas.
+        let source = dense_flow_source()
+        std.sys.Fs.write("$shelf/sub/C.md",std.bytes.of_str("~~~mermaid\n$source\n~~~"))?
+        refresh_media(mut s,mut win,mut monitor)
+        scroll(mut s,extent(s))
+        let graph = s.article.rows[0].graph
+        assert graph.nodes.len() == 24 && graph.edges.len() == 40
+        let r = graph.nodes[23].box
+        let dense = media_frame(s,mut win,mut scene,output)?
+        assert ink_near(dense,s,0,r.x+r.w*0.75,r.y+r.h*0.25)
     }
 }

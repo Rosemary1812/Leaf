@@ -71,3 +71,35 @@ test "pointer routing distinguishes a copy button from a drag across article blo
         assert fixture.links == 1
     }
 }
+
+priv fn draw_dense_flow(graph: Flow, mut v: ui.View<Msg>) {
+    let group = v.open_col("flow",ui.Box {})
+    v.canvas_static("wires",ui.Size { w:900.0, h:graph.height }) { mut ctx =>
+        graph_edges(mut ctx,graph,palette(false,false))
+    }
+    v.end(move group)
+}
+
+priv fn dense_flow_source() -> str {
+    let source = "graph LR"
+    for i in 0u64..12u64 { source.push("; A$i{A}; B$i{B}") }
+    for i in 0u64..40u64 {
+        let a = i%12
+        let b = (a+i/12+1)%12
+        source.push("; A$a --> B$b")
+    }
+    source
+}
+
+test "dense flowcharts keep every branch and diamond inside the canvas budget" {
+    provide { ui.WindowHost } {
+        let win = ui.Window.headless(.Light)
+        let graph = layout_flow(win,dense_flow_source(),900.0)
+        assert graph.nodes.len() == 24 && graph.edges.len() == 40
+        let scene = ui.Scene.open<Msg>(16,900.0,960.0)
+        let _ = scene.step_host_with(graph,mut win,draw_dense_flow)
+        for finding in ui.lint_layout(scene,ui.LayoutLintConfig {}) {
+            assert finding.rule != .CanvasOverflow
+        }
+    }
+}
