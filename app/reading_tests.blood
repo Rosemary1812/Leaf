@@ -126,3 +126,99 @@ test "Reader refresh keeps good content, a chosen result and cleared library sta
         assert is_star(store,path,"示例.md") && index_search(store,path,"笔记").is_empty()
     }
 }
+
+priv fn article_pointer(kind: u32, x: f32, y: f32) -> ui.engine.HostEvent {
+    ui.engine.HostEvent { kind, a:(x*16.0).to_i32(), b:(y*16.0).to_i32(), mods:0, t_ns:4_000_000 }
+}
+
+priv fn drag_article_between(start: u64, target: u64)
+    needs { std.sys.Fs, std.sys.Process, std.os.Libc, ui.WindowHost, ui.desktop.Host, Sqlite, Files } {
+    let store = init_store(":memory:")
+    defer close_library(store)
+    let s = new_app(store)
+    s.offscreen = true
+    let source = ""
+    for i in 0u64..72u64 { source.push("第 $i 行\n\n") }
+    s.docs = documents([reader.File { path:"长文.md", source:move source }])
+    let win = ui.Window.headless(.Light)
+    let scene = ui.Scene.open<Msg>(512,s.width,s.height)
+    scene.prefer(.Instant)
+    display(mut s,mut win,0,false,false)
+    let offset = s.tops[start]-s.tops[2]
+    scroll(mut s,offset)
+    frame(s,mut win,mut scene)
+    let g = metrics(s)
+    let x = g.left+(g.page-g.column)*0.5
+    let from = if start < target { x+1.0 } else { x+200.0 }
+    let to = if start < target { x+200.0 } else { x+1.0 }
+    let y = g.height-g.body+ui.engine.points(s.tops[start]-s.page.offset())+s.article.rows[start].top+5.0
+    route(mut s,mut win,mut scene,article_pointer(ui.engine.EV_DOWN,from,y))
+    frame(s,mut win,mut scene)
+    route(mut s,mut win,mut scene,article_pointer(ui.engine.EV_MOVE,to,y))
+    frame(s,mut win,mut scene)
+    assert article_selection(s.article,s.docs[0].blocks) == "第 $start 行"
+    let delta = ui.engine.points(s.tops[target]-s.tops[start])
+    route(mut s,mut win,mut scene,article_pointer(ui.engine.EV_SCROLL,0.0,-delta))
+    frame(s,mut win,mut scene)
+    let shown = s.page.shown()
+    assert (start < shown.first || start >= shown.end) == (delta.abs() > g.body)
+    assert scene.drag_id() == article_id()
+    assert s.article.anchor.block == start && s.article.focus.block == target
+    route(mut s,mut win,mut scene,article_pointer(ui.engine.EV_MOVE,to+2.0,y))
+    frame(s,mut win,mut scene)
+    route(mut s,mut win,mut scene,article_pointer(ui.engine.EV_UP,to+2.0,y))
+    frame(s,mut win,mut scene)
+    assert !scene.is_dragging() && s.article.anchor.block == start
+    assert s.article.focus.block == target
+    let lo = std.num.min(start,target)
+    let hi = std.num.max(start,target)
+    let expected = "第 $lo 行"
+    for i in lo+1..hi+1 { expected.push("\n第 $i 行") }
+    assert article_selection(s.article,s.docs[0].blocks) == expected
+}
+
+test "wheel selection tracks the pointer while the first paragraph stays mounted" {
+    provide { std.sys.Host, std.os.Libc, ui.WindowHost, ui.desktop.Host.Memory, Sqlite, Files } {
+        drag_article_between(2,3)
+    }
+}
+
+test "wheel selection continues when the first paragraph leaves the virtual list" {
+    provide { std.sys.Host, std.os.Libc, ui.WindowHost, ui.desktop.Host.Memory, Sqlite, Files } {
+        drag_article_between(2,38)
+        drag_article_between(38,2)
+    }
+}
+
+test "clicks follow the pointed link but a wheel gesture over a link only selects" {
+    provide { std.sys.Host, std.os.Libc, ui.WindowHost, ui.desktop.Host.Memory, Sqlite, Files } {
+        let store = init_store(":memory:")
+        defer close_library(store)
+        let s = new_app(store)
+        s.offscreen = true
+        let source = std.text.repeat("正文\n\n[下篇](B.md)\n\n",20)
+        s.docs = documents([reader.File { path:"A.md", source:move source },
+                            reader.File { path:"B.md", source:"另一篇文章" }])
+        let win = ui.Window.headless(.Light)
+        let scene = ui.Scene.open<Msg>(512,s.width,s.height)
+        scene.prefer(.Instant)
+        display(mut s,mut win,0,false,false)
+        frame(s,mut win,mut scene)
+        let g = metrics(s)
+        let x = g.left+(g.page-g.column)*0.5+3.0
+        let y = g.height-g.body+ui.engine.points(s.tops[3])+s.article.rows[3].top+5.0
+        route(mut s,mut win,mut scene,article_pointer(ui.engine.EV_DOWN,x,y))
+        frame(s,mut win,mut scene)
+        assert s.article.pressed_link
+        route(mut s,mut win,mut scene,article_pointer(ui.engine.EV_SCROLL,0.0,-4.0))
+        frame(s,mut win,mut scene)
+        route(mut s,mut win,mut scene,article_pointer(ui.engine.EV_UP,x,y))
+        frame(s,mut win,mut scene)
+        assert s.doc == 0
+        route(mut s,mut win,mut scene,article_pointer(ui.engine.EV_DOWN,x,y))
+        frame(s,mut win,mut scene)
+        route(mut s,mut win,mut scene,article_pointer(ui.engine.EV_UP,x,y))
+        frame(s,mut win,mut scene)
+        assert s.doc == 1
+    }
+}

@@ -22,6 +22,7 @@ priv fn draw_fixture(f: ArticleFixture, mut v: ui.View<Msg>) {
         article_block(mut v,f.article,f.blocks[i],i,"代码",true,true,0.0,article_height(f.article,i))
     }
     v.end(move group)
+    v.on_drag { ev => .Some(.ArticleDrag(0,ev)) }
 }
 
 test "headless frame lays out rich paragraphs, media and source in one group per block" {

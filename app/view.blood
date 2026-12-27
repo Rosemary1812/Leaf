@@ -10,6 +10,10 @@ fn find_id() -> ui.Id {
         .child("query").child("edit").child("input")
 }
 
+fn article_id() -> ui.Id {
+    ui.key("reader").child("shell").child("panes").child("center").child("body").child("page")
+}
+
 fn document_rows(mut v: ui.View<Msg>, s: App, p: Palette) {
     let group = ""
     let path_style = label_style(mut v,p.detail,12.0,true)
@@ -163,6 +167,13 @@ fn article_view(mut v: ui.View<Msg>, s: App, p: Palette, g: Geometry) {
                     let top = ui.engine.points(offset-s.tops[i])
                     article_block(mut v,s.article,b,i,query,active,linked,std.num.max(0.0,top),top+g.body)
                 }
+            }
+            // A row can be recycled before pointer-up. Keep capture on the
+            // viewport and map each event to the current first visible row.
+            v.on_drag { ev =>
+                let point = ev
+                point.rect.y += at.top
+                .Some(.ArticleDrag(at.anchor,point))
             }
             if extent(s) > 0 {
                 v.space()

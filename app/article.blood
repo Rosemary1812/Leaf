@@ -517,7 +517,7 @@ fn article_drag(mut a: Article, i: u64, ev: ui.DragEvent) -> bool {
     if ev.kind is .Start {
         a.anchor = a.focus
         a.pressed_link = link
-    } else if at != i || std.f32.abs(ev.x-ev.start_x) > 3.0 || std.f32.abs(ev.y-ev.start_y) > 3.0 {
+    } else if at != a.anchor.block || std.f32.abs(ev.x-ev.start_x) > 3.0 || std.f32.abs(ev.y-ev.start_y) > 3.0 {
         a.pressed_link = false
     }
     if ev.kind is .End {

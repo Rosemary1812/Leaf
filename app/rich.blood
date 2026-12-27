@@ -303,5 +303,4 @@ fn article_block(mut v: ui.View<Msg>, a: Article, b: book.Block, i: u64, query: 
         }
     }
     v.end(move g)
-    v.on_drag { ev => .Some(.ArticleDrag(i,ev)) }
 }

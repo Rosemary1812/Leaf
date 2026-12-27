@@ -129,9 +129,17 @@ fn wheel(mut s: App, mut win: ui.Window, mut scene: ui.Scene<Msg>, ev: ui.engine
         }
     } else {
         let previous = s.active
-        let y = s.page.offset()+ui.engine.units(dy)
+        let before = s.page.offset()
+        let y = before+ui.engine.units(dy)
         scroll(mut s,y)
         if previous != s.active { keep_heading_visible(mut s) }
+        // Scrolling moves the text while the pointer may stay perfectly
+        // still. Re-evaluate only the active article gesture at that point.
+        if before != s.page.offset() && scene.drag_id() == article_id() {
+            s.article.pressed_link = false
+            let point = ui.Input.Move { x:s.mouse_x, y:s.mouse_y }
+            scene.input_with(mut s,point,draw,on)
+        }
     }
     scene.invalidate()
     true
@@ -148,7 +156,10 @@ fn route(mut s: App, mut win: ui.Window, mut scene: ui.Scene<Msg>, ev: ui.engine
         resize_window(mut s, mut win, ev.a.to_f32()/16.0, ev.b.to_f32()/16.0)
         scene.invalidate()
     }
-    if ev.kind == ui.engine.EV_SCROLL && wheel(mut s, mut win, mut scene, ev) { return }
+    if ev.kind == ui.engine.EV_SCROLL && wheel(mut s, mut win, mut scene, ev) {
+        apply_actions(mut s, mut win, mut scene)
+        return
+    }
     if ev.kind == ui.engine.EV_KEY {
         let editing = scene.focused() == search_id() || scene.focused() == find_id()
         if shortcut(ui.engine.mac_key(ev.a),ui.engine.mac_mods(ev.mods),editing) is .Some(msg) {
