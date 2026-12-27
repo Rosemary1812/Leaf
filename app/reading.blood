@@ -64,8 +64,14 @@ fn progress(mut s: App) {
 // consumes pending rows and adjusts only their entries in the list.
 priv fn measure_view(mut s: App, win: ui.Window) -> bool needs { ui.WindowHost } {
     let at = s.page.shown()
-    let first = if at.first>0 { at.first-1 } else { 0u64 }
-    let end = std.num.min(s.page.len(),at.end+1)
+    // Preload one neighbour only when its edge is nearby. A single
+    // paragraph or code block can itself span hundreds of screens.
+    let first = at.first
+    let end = at.end
+    let offset = s.page.offset()
+    let margin = s.page.view/2
+    if first>0 && s.page.rows.top(first)>offset-margin { first -= 1 }
+    if end<s.page.len() && s.page.rows.top(end)<offset+s.page.view+margin { end += 1 }
     let changed = false
     for i in first..end {
         if !s.article.rows[i].pending { continue }
@@ -81,6 +87,7 @@ priv fn measure_view(mut s: App, win: ui.Window) -> bool needs { ui.WindowHost }
 @derive(Copy)
 priv enum ReadingPoint {
     Paragraph(u64,i64,i64)
+    Relative(u64,i64)
     Jump(u64)
     Fraction(f64)
 }
@@ -98,6 +105,7 @@ priv fn position_page(mut s: App, win: ui.Window, point: ReadingPoint) needs { u
     loop {
         let y = match point {
             .Jump(i) => s.page.rows.top(i)-ui.engine.units(20.0)
+            .Relative(i,offset) => s.page.rows.top(i)+offset
             .Fraction(ratio) => seek_fraction(s,ratio)
             .Paragraph(i,within,height) => {
                 let h = s.page.rows.height(i)
@@ -114,6 +122,20 @@ fn scroll(mut s: App, win: ui.Window, y: i64) needs { ui.WindowHost } {
     let _ = s.page.scroll_to(y)
     let point = reading_point(s)
     position_page(mut s,win,point)
+}
+
+// Consecutive pages overlap. Measure a short movement from the text
+// already on screen so an expanding paragraph above cannot skip lines.
+// A distant seek instead anchors at its destination, skipping the gap.
+fn scroll_by(mut s: App, win: ui.Window, delta: i64) needs { ui.WindowHost } {
+    let y = s.page.offset()+delta
+    if s.page.len()>0 && delta>= -s.page.view && delta<=s.page.view {
+        let first = s.page.shown().anchor
+        let offset = y-s.page.rows.top(first)
+        position_page(mut s,win,.Relative(first,offset))
+    } else {
+        scroll(mut s,win,y)
+    }
 }
 
 // Sizes and prefix sums use the same 1/64 logical point unit as VList.

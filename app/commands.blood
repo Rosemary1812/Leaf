@@ -120,14 +120,11 @@ fn perform(mut s: App, mut win: ui.Window, move msg: Msg)
         }
         .Page(which) => {
             let step = ui.engine.units(metrics(s).body * 0.86)
-            let y = if which == -2 { 0i64 } else if which == 2 { extent(s) }
-                else { s.page.offset() + which.to_i64() * step }
-            scroll(mut s,win,y)
+            if which == -2 { position_page(mut s,win,.Fraction(0.0)) }
+            else if which == 2 { position_page(mut s,win,.Fraction(1.0)) }
+            else { scroll_by(mut s,win,which.to_i64()*step) }
         }
-        .Scroll(delta) => {
-            let y = s.page.offset() + ui.engine.units(delta)
-            scroll(mut s,win,y)
-        }
+        .Scroll(delta) => scroll_by(mut s,win,ui.engine.units(delta))
         .Scrollbar(ev) => drag_scrollbar(mut s,win,ev)
         .ArticleDrag(i, ev) => {
             if article_drag(mut s.article, i, ev) {

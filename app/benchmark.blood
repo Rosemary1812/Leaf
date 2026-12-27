@@ -58,8 +58,7 @@ fn benchmark_reader() -> bool
     let checksum: u64 = 0
     for i in 0..120 {
         let t = std.sys.Clock.now()
-        let y = s.page.offset()+ui.engine.units(64.0)
-        scroll(mut s,win,y)
+        scroll_by(mut s,win,ui.engine.units(64.0))
         if !measured_frame(s,mut win,mut scene,mut pixels) { return false }
         times.push((std.sys.Clock.now()-t)/1000)
         for j in 0..256 { checksum += pixels[(j*12013+i*271)%bytes].to_u64() }

@@ -67,3 +67,65 @@ test "Long articles lay out nearby text on demand and keep jump and end position
         }
     }
 }
+
+test "Paging up from a jump does not skip a paragraph that grows" {
+    provide { std.sys.Host, std.os.Libc, FontConfig, ui.WindowHost, ui.desktop.Host.Memory, Sqlite, Files } {
+        if (std.sys.Env.var("BLOODSLIDE_MEDIA_TEST") ?? "")!="1" { return }
+        prefer_cjk()
+        let store = init_store(":memory:")
+        defer close_library(store)
+        let s = new_app(store)
+        s.width = 992.0
+        s.height = 621.0
+        s.offscreen = true
+        let win = ui.Window.open(s.width,s.height,"Bloodslide",.Light,.Headless { scale:.Scale1x })
+        assert win.is_open()
+        defer win.close()
+        let source = std.text.repeat("开篇\n\n",64)
+        source.push(std.text.repeat("W",450))
+        source.push("\n\n短行 1\n\n短行 2\n\n短行 3\n\n短行 4\n\n## 标题\n\n")
+        source.push(std.text.repeat("后文\n\n",48))
+        s.docs = documents([reader.File { path:"reverse.md", source:move source }])
+        display(mut s,mut win,0,false,false)
+        defer release_article(mut s.article,mut win)
+        let row = s.headings[0]
+        let step = ui.engine.units(metrics(s).body*0.86)
+        for wheel_event in [false,true] {
+            if wheel_event { reshape(mut s,mut win) }
+            perform(mut s,mut win,.Jump(row))
+            let within = s.page.offset()-s.page.rows.top(row)
+            assert s.article.rows[64].lines.is_empty()
+            if wheel_event {
+                s.mouse_x = 451.0
+                s.mouse_y = 340.0
+                let scene = ui.Scene.open<Msg>(512,s.width,s.height)
+                assert wheel(mut s,mut win,mut scene,article_pointer(ui.engine.EV_SCROLL,0.0,490.0))
+            } else {
+                perform(mut s,mut win,.Page(-1))
+            }
+            let shift = s.page.rows.top(row)+within-s.page.offset()
+            assert !s.article.rows[64].lines.is_empty()
+            assert shift==if wheel_event { ui.engine.units(490.0) } else { step }
+            perform(mut s,mut win,.Scroll(ui.engine.points(shift)))
+            assert s.page.offset()-s.page.rows.top(row)==within
+        }
+    }
+}
+
+test "Prefetch stops at a paragraph many screens away" {
+    provide { std.sys.Host, std.os.Libc, ui.WindowHost, ui.desktop.Host.Memory, Sqlite, Files } {
+        let store = init_store(":memory:")
+        defer close_library(store)
+        let s = new_app(store)
+        s.offscreen = true
+        let win = ui.Window.headless(.Light)
+        let text = std.text.repeat("一段跨越多个屏幕的文字。",3000)
+        s.docs = documents([reader.File { path:"多屏.md",source:"$text\n\n最后一段。" }])
+        display(mut s,mut win,0,false,false)
+        defer { release_article(mut s.article,mut win); win.close() }
+        assert s.page.len()==2 && s.article.rows[0].height>10.0*metrics(s).body
+        assert s.article.rows[1].lines.is_empty()
+        perform(mut s,mut win,.Page(2))
+        assert s.pct==10000 && !s.article.rows[1].lines.is_empty()
+    }
+}
