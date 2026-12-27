@@ -145,30 +145,66 @@ priv fn send_windows(key: Stroke, primary: bool) -> bool needs { DesktopDriver }
     false
 }
 
-priv fn send_x11(name: str, primary: bool) -> bool needs { DesktopDriver, std.sys.Process } {
-    if std.os.target() is .Linux {
-        let command = std.sys.command("xdotool")
-        let key = if name == "=" { "equal" } else if name == "-" { "minus" }
+// A bare Xvfb display has no WM to assign focus. Split focus and key into
+// independent invocations: xdotool 3.20160805 otherwise inherits its search
+// stack (XSendEvent), and --pid can swallow the next command as a pattern.
+priv fn xdo(args: Vec<str>) -> str needs { std.sys.Process, std.sys.Stdio } fails { std.sys.IoError } {
+    let cmd = std.sys.command("xdotool")
+    for arg in args { std.sys.arg(mut cmd,arg) }
+    std.sys.timeout(mut cmd,3_000_000_000)
+    let result = std.sys.Process.run_status(cmd)?
+    if !(result.status is .Code(0)) {
+        let argv = std.text.join(args," ")
+        std.sys.Stdio.eprintln("xdotool $argv: ${result.status} ${result.stderr}")
+        fail std.sys.io(.Invalid,"X11 input failed")
+    }
+    result.stdout.trim().clone()
+}
+
+priv fn unique_xid(value: str) -> bool {
+    if value.is_empty() || value=="0" || value.len()>10 { return false }
+    let bytes = std.bytes.of_str(value)
+    for i in 0..value.len() {
+        if bytes[i] < 48 || bytes[i] > 57 { return false }
+    }
+    true
+}
+
+pub fn xvfb_key(target: u32, combo: str) -> bool needs { std.sys.Process, std.sys.Env, std.sys.Stdio } {
+    if !std.os.linux() || (std.sys.Env.var("CI") ?? "") != "true" ||
+       !(std.sys.Env.var("XAUTHORITY") ?? "").contains("xvfb-run.") ||
+       !(std.sys.Env.var("DISPLAY") ?? "").starts_with(":") { return false }
+    let id = if target != 0 { "$target" }
+        else { xdo(["search","--onlyvisible","--name","^Bloodslide"]) ?? "" }
+    if !unique_xid(id) {
+        std.sys.Stdio.eprintln("Expected one visible Bloodslide window, got '$id'")
+        return false
+    }
+    if (try xdo(["windowfocus","--sync",id.clone()])).is_err() { return false }
+    let focused = xdo(["getwindowfocus","-f"]) ?? ""
+    if focused != id {
+        std.sys.Stdio.eprintln("Xvfb focus was $focused, expected $id")
+        return false
+    }
+    (try xdo(["key",combo.clone()])).is_ok()
+}
+
+pub fn desktop_key(name: str, primary: bool, target: u32) -> bool
+    needs { DesktopDriver, std.sys.Process, std.sys.Env, std.sys.Stdio } {
+    if stroke(name) is .Some(key) {
+        if std.os.macos() { return post_mac(name,key,primary) }
+        if std.os.windows() { return send_windows(key,primary) }
+        let symbol = if name == "=" { "equal" } else if name == "-" { "minus" }
             else if name == "PageDown" { "Next" } else if name == "PageUp" { "Prior" } else { name.clone() }
-        let combo = if primary { "ctrl+${key}" } else { key }
-        for arg in ["search","--onlyvisible","--pid","${DesktopDriver.pid()}","key","--window","%1",combo] {
-            std.sys.arg(mut command,arg)
-        }
-        match try std.sys.Process.run_status(command) {
-            .Ok(out) => return out.status is .Code(0)
-            .Err(_) => return false
-        }
+        return xvfb_key(target,if primary { "ctrl+$symbol" } else { symbol })
     }
     false
 }
 
-pub fn desktop_key(name: str, primary: bool) -> bool needs { DesktopDriver, std.sys.Process } {
-    if stroke(name) is .Some(key) {
-        if std.os.macos() { return post_mac(name,key,primary) }
-        if std.os.windows() { return send_windows(key,primary) }
-        return send_x11(name,primary)
-    }
-    false
+test "X11 fallback rejects missing or ambiguous windows" {
+    assert unique_xid("4194305")
+    assert !unique_xid("") && !unique_xid("0")
+    assert !unique_xid("4194305\n4194306") && !unique_xid("-1")
 }
 
 test "Native keyboard driver uses physical codes only for supported keys" {

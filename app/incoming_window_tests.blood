@@ -1,12 +1,24 @@
 namespace leaf
 
+// xattach has already identified our window by its _NET_WM_PID. Use the
+// visible client, never its unmapped XDND proxy or another process.
+priv fn reader_xid(drops: u64) -> u32 {
+    if std.os.target() is .Linux && drops != 0 {
+        let state = std.hot.box_take<XDrop>(drops)
+        let target = state.target
+        std.hot.box_put(drops,move state)
+        return target
+    }
+    0
+}
+
 // The default suite never maps an OS window. This opt-in CI test also runs
 // the native host's event loop and delivers keys only to this reader instance.
 priv fn exercise_window(mut s: App, mut win: ui.Window, mut scene: ui.Scene<Msg>, drops: u64,
                         key: str, primary: bool) -> bool
     needs { tools.DesktopDriver, Incoming, ui.WindowHost, ui.desktop.Host, Sqlite, Files, std.sys.Fs,
-            std.sys.Process, std.sys.Clock, std.os.Libc } {
-    if !key.is_empty() && !tools.desktop_key(key,primary) { return false }
+            std.sys.Process, std.sys.Clock, std.os.Libc, std.sys.Env, std.sys.Stdio } {
+    if !key.is_empty() && !tools.desktop_key(key,primary,reader_xid(drops)) { return false }
     let events = event_buffer()
     let end = std.sys.Clock.now()+250_000_000
     while !s.quit && std.sys.Clock.now() < end {
@@ -44,6 +56,7 @@ test "Native reader window" {
         paint(mut s,mut win,mut scene)
         assert exercise_window(mut s,mut win,mut scene,drops,"",false)
         assert s.file_only && s.docs[s.doc].path == "中文 阅读.md"
+        if std.os.linux() { std.sys.Stdio.eprintln("X11 reader XID ${reader_xid(drops)}") }
         let pixels = win.pixel_size()
         let scale = tools.desktop_scale()
         std.sys.Stdio.eprintln("Reader window ${s.width} × ${s.height}, ${pixels.w} × ${pixels.h} px, native scale $scale")

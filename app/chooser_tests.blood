@@ -26,14 +26,10 @@ priv fn chooser_driver(path: str) -> std.sys.Command {
 priv fn choose_native(mut s: App, mut win: ui.Window, mut scene: ui.Scene<Msg>, drops: u64,
                       folder: bool, path: str)
     needs { tools.DesktopDriver, Incoming, ui.WindowHost, ui.desktop.Host, Sqlite, Files, std.sys.Fs,
-            std.sys.Process, std.sys.Clock, std.os.Libc, std.sys.Stdio } fails { std.sys.IoError } {
+            std.sys.Process, std.sys.Clock, std.os.Libc, std.sys.Stdio, std.sys.Env } fails { std.sys.IoError } {
     let shortcut = if folder { "ctrl+shift+o" } else { "ctrl+o" }
     std.sys.Stdio.eprintln("Chooser $shortcut -> $path")
-    let cmd = std.sys.command("xdotool")
-    for arg in ["search","--onlyvisible","--pid","${std.sys.Process.pid()}","key","--window","%1",shortcut] {
-        std.sys.arg(mut cmd,arg)
-    }
-    assert std.sys.Process.run_status(cmd)?.status is .Code(0)
+    assert tools.xvfb_key(reader_xid(drops),shortcut)
     let driver = std.sys.spawn_stdin(chooser_driver(path))?
     let active = exercise_window(mut s,mut win,mut scene,drops,"",false)
     let out = std.sys.PipeChild.close(move driver)?
@@ -105,7 +101,7 @@ test "Linux native choosers" {
         chooser_navigation(mut s,mut win,mut scene)
         assert exercise_window(mut s,mut win,mut scene,drops,"k",true)
         assert scene.focused() == search_id()
-        for key in ["s","p","e","c","i","m","e","n"] { assert tools.desktop_key(key,false) }
+        for key in ["s","p","e","c","i","m","e","n"] { assert tools.desktop_key(key,false,reader_xid(drops)) }
         assert exercise_window(mut s,mut win,mut scene,drops,"",false)
         assert s.query == "specimen" && s.matches.len() == 1
         assert exercise_window(mut s,mut win,mut scene,drops,"Return",false)
