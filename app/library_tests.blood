@@ -46,7 +46,7 @@ test "folder search is literal and cannot return stale or unselected documents" 
             reader.File { path: "书架/A.md", source: "# 中文笔记\n\n100%_ Done" },
             reader.File { path: "Tree.MD", source: "# Other\n\n中国" },
         ])
-        index_docs(store,"/one",docs)
+        assert index_docs(store,"/one",docs)
         assert index_search(store,"/one","中").len() == 2
         assert index_search(store,"/one","文笔")[0] == 0
         assert index_search(store,"/one","书架")[0] == 0
@@ -54,13 +54,13 @@ test "folder search is literal and cannot return stale or unselected documents" 
         assert index_search(store,"/one","%_").len() == 1
         assert index_search(store,"/one","' OR 1=1").is_empty()
         assert index_search(store,"/two","中").is_empty()
-        index_docs(store,"/two",docs)
+        assert index_docs(store,"/two",docs)
         assert index_search(store,"/one","中").is_empty()
         assert index_search(store,"/two","国")[0] == 1
         assert clear_history(store)
         assert index_search(store,"/two","国").is_empty()
         assert search_docs(store,"/two",docs,"国")[0] == 1
-        index_docs(store,"",docs)
+        assert index_docs(store,"",docs)
         assert search_docs(store,"",docs,"DONE")[0] == 0
     }
 }
@@ -74,7 +74,7 @@ test "FTS candidates agree with literal substring search and handle missing FTS"
             Document { path: "A/报告.MD", blocks: [], chars: 0, index: "中文关键词 \"a\" or x%_ [a+b] 😊🐾🐾 ©\n下一行" },
             Document { path: "中文标签/Other.md", blocks: [], chars: 0, index: "operator near   symbols*" },
         ]
-        index_docs(store,"/one",docs)
+        assert index_docs(store,"/one",docs)
         let has_fts = execute(store,c"CREATE VIRTUAL TABLE temp.support USING fts5(x,tokenize='trigram case_sensitive 1')")
         for q in ["中","中文","文关键","中文关键词","标签/o","报告.md","OTHER","\"a\"","\" or","or ","%_ ","[a+b]","😊🐾🐾","©\n下","NEAR","   ","ls*","' OR 1=1 --"] {
             let needle = std.text.lower(q)
@@ -89,7 +89,7 @@ test "FTS candidates agree with literal substring search and handle missing FTS"
         }
         let _ = execute(store,c"DROP TABLE IF EXISTS page_fts")
         assert index_search(store,"/one","文关键").len() == 1
-        index_docs(store,"/one",[docs[1].clone()])
+        assert index_docs(store,"/one",[docs[1].clone()])
         assert index_search(store,"/one","文关键").is_empty()
         assert index_search(store,"/one","other.md")[0] == 0
     }
@@ -233,10 +233,10 @@ test "legacy SQLite rows survive an upgrade and concurrent selections stay isola
         assert position(first,"leaf:samples","sample.md")==4235
         assert setting(second,"font-size",17)==19
         let docs = documents([reader.File { path: "旧版.md", source: "# 旧版内容" }])
-        index_docs(first,root,docs)
+        assert index_docs(first,root,docs)
         assert index_search(first,root,"旧版内容").len()==1
         assert index_search(second,root,"旧版内容").is_empty()
-        index_docs(second,root,documents([reader.File { path: "新版.md", source: "# 新版内容" }]))
+        assert index_docs(second,root,documents([reader.File { path: "新版.md", source: "# 新版内容" }]))
         assert index_search(first,root,"新版内容").is_empty()
         assert search_docs(first,root,docs,"旧版内容").len()==1
         assert clear_history(second)
@@ -354,5 +354,69 @@ test "clear never reports success if an orphaned index survives" {
         assert clear_history(store)
         assert index_erased(store)
         assert position(store,"/books","one.md")==0
+    }
+}
+
+priv fn check_retained_index(shadow: bool) needs { Sqlite } {
+    let store = init_store(":memory:")
+    defer close_library(store)
+    remember_scoped(store,"/books","旧.md",4321,false)
+    toggle_scoped(store,"/books","旧.md",false)
+    set_pref(store,"size",22)
+    assert execute(store,c"INSERT INTO active(token) VALUES('prior'); INSERT INTO selection VALUES('/books','prior'); INSERT INTO pages VALUES(0,'old.md','previous')")
+    if shadow {
+        assert execute(store,c"CREATE TABLE page_fts_data(id INTEGER PRIMARY KEY, block BLOB); INSERT INTO page_fts_data VALUES(1,'old')")
+    } else {
+        // DROP TABLE must fail, as when the old virtual table's module is unavailable.
+        assert execute(store,c"CREATE VIEW page_fts AS SELECT body FROM pages")
+    }
+    assert index_search(store,"/books","previous").len()==1
+    let docs = documents([reader.File { path: "新.md", source: "# 新文内容" }])
+    assert !index_docs(store,"/books",docs)
+    assert index_search(store,"/books","新文内容").is_empty()
+    assert index_search(store,"/books","previous").is_empty()
+    assert search_docs(store,"/books",docs,"新文内容").len()==1
+    assert search_docs(store,"/books",docs,"previous").is_empty()
+    assert is_star(store,"/books","旧.md") && position(store,"/books","旧.md")==4321
+    assert setting(store,"size",0)==22
+    let old = prepare_sql(store,c"SELECT 1 FROM selection,pages WHERE root='/books' AND token='prior' AND body='previous' AND EXISTS(SELECT 1 FROM sqlite_master WHERE name IN ('page_fts','page_fts_data'))")
+    assert old.handle!=0
+    defer finish(old)
+    assert Sqlite.step(old)==SQL_ROW
+}
+
+test "a failed DROP prevents replacing an old selection" {
+    provide { Sqlite } { check_retained_index(false) }
+}
+
+test "an orphaned shadow prevents replacing an old selection" {
+    provide { Sqlite } { check_retained_index(true) }
+}
+
+test "an unavailable old index allows reading and preserves file error notices" {
+    provide { std.sys.Host, std.os.Libc, ui.WindowHost, Sqlite, Files } {
+        let root = visible_fixture()?
+        defer { std.os.remove_all(root) ?? () }
+        let path = "$root/中文.md"
+        std.sys.Fs.write(path,std.bytes.of_str("# 新内容"))?
+        let store = init_store(":memory:")
+        defer close_library(store)
+        assert execute(store,c"CREATE VIEW page_fts AS SELECT body FROM pages")
+        let s = new_app(store)
+        s.offscreen = true
+        let win = ui.Window.headless(.Light)
+        defer win.close()
+        defer release_article(mut s.article,mut win)
+        initial_document(mut s,mut win,root)
+        assert s.loaded && s.docs.len()==1 && s.docs[s.doc].path=="中文.md"
+        assert s.notice.contains("旧索引") && s.notice.contains("内存搜索")
+        assert search_docs(store,s.root,s.docs,"新内容").len()==1
+        std.sys.Fs.write("$root/第二篇.md",std.bytes.of_str("# 第二篇"))?
+        std.os.unlink(path)?
+        reload(mut s,mut win)
+        assert s.docs[s.doc].path=="第二篇.md" && s.notice.contains("原文档已移除")
+        std.os.unlink("$root/第二篇.md")?
+        reload(mut s,mut win)
+        assert s.docs[s.doc].path=="第二篇.md" && s.notice.contains("暂时不可读")
     }
 }

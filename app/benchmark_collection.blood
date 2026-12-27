@@ -68,7 +68,7 @@ fn benchmark_collection() -> bool
     let docs = imported(path,false,"")
     let loaded = std.sys.Clock.now()
     if docs.len()!=256 { return false }
-    index_docs(store,path,docs)
+    if !index_docs(store,path,docs) { return false }
     let indexed = std.sys.Clock.now()
     if query_pages(store,path,"中文",false).count!=docs.len() { return false }
     let fts_rows = query_pages(store,path,"图书馆",true).count

@@ -194,9 +194,10 @@ fn open_scoped_selection(mut s: App, mut win: ui.Window, path: str, requested: s
     s.file_only = !sample && s.watch_seed.snapshot.single is .Some(_)
     s.folder = if sample { "示例文集" } else if s.file_only { "本地文档" } else { basename(s.root) }
     let keep_clear = live && s.cleared
-    if !keep_clear { index_docs(s.store, s.root, s.docs) }
+    let indexed = keep_clear || index_docs(s.store, s.root, s.docs)
     display(mut s, mut win, i, same, keep_clear)
     if live && !same { s.notice = "原文档已移除，已打开文集中的第一篇。" }
+    else if !indexed && !sample { s.notice = "索引未更新，旧索引可能仍保留。本次使用内存搜索。" }
 }
 
 fn reload(mut s: App, mut win: ui.Window)

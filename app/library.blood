@@ -144,7 +144,7 @@ fn library_rows(store: Store,stars: bool) -> Vec<Saved> needs { Sqlite } {
 priv fn index_erased(store: Store) -> bool needs { Sqlite } {
     // SQLite removes FTS shadow tables during DROP. If an extension is
     // missing or a previous migration left shadows behind, fail closed.
-    let s = prepare_sql(store,c"SELECT 1 FROM sqlite_master WHERE name='page_fts' OR name GLOB 'page_fts_*' UNION ALL SELECT 1 FROM pages UNION ALL SELECT 1 FROM selection UNION ALL SELECT 1 FROM active LIMIT 1")
+    let s = prepare_sql(store,c"SELECT 1 FROM sqlite_master WHERE lower(name)='page_fts' OR lower(name) GLOB 'page_fts_*' UNION ALL SELECT 1 FROM pages UNION ALL SELECT 1 FROM selection UNION ALL SELECT 1 FROM active LIMIT 1")
     if s.handle==0 { return false }
     defer finish(s)
     Sqlite.step(s)==SQL_DONE
@@ -193,20 +193,28 @@ priv fn index_page(store: Store,slot: u64, doc: Document) -> bool needs { Sqlite
 
 // Replace the old index atomically. A per-load token prevents a second Bloodslide
 // window or a previous launch from supplying stale IDs to the current view.
-fn index_docs(store: Store,root: str, docs: Vec<Document>) needs { Sqlite } {
-    let _ = execute(store,c"DELETE FROM active")
-    if root.is_empty() { return }
-    if !execute(store,c"BEGIN IMMEDIATE") { return }
-    let ok = execute(store,c"DELETE FROM pages; DELETE FROM selection; INSERT INTO active(token) VALUES(hex(randomblob(16)));") && index_selection(store,root)
+fn index_docs(store: Store,root: str, docs: Vec<Document>) -> bool needs { Sqlite } {
+    // Invalidate the previous session token outside the transaction. A rollback
+    // must not reactivate stale slots when the same folder is reloaded.
+    if !execute(store,c"DELETE FROM active") { return false }
+    if root.is_empty() { return true }
+    if !execute(store,c"BEGIN IMMEDIATE") { return false }
+    let ok = execute(store,c"DROP TABLE IF EXISTS page_fts; DELETE FROM pages; DELETE FROM selection;") &&
+        index_erased(store) && execute(store,c"INSERT INTO active(token) VALUES(hex(randomblob(16)))") &&
+        index_selection(store,root)
     for i in 0..docs.len() {
         if !ok || !index_page(store,i,docs[i]) { ok = false; break }
     }
-    // External content keeps a single copy of the text. No triggers are needed:
-    // we replace the whole selection and rebuild from the same snapshot.
-    if ok {
-        let _ = execute(store,c"DROP TABLE IF EXISTS page_fts; CREATE VIRTUAL TABLE page_fts USING fts5(name,body,content='pages',content_rowid='slot',tokenize='trigram case_sensitive 1'); INSERT INTO page_fts(page_fts) VALUES('rebuild'); UPDATE active SET fts=1;")
+    // A clean database can use pages alone if SQLite lacks FTS5/trigram.
+    // Once created, the new virtual table must match this snapshot.
+    if ok && execute(store,c"CREATE VIRTUAL TABLE page_fts USING fts5(name,body,content='pages',content_rowid='slot',tokenize='trigram case_sensitive 1')") {
+        ok = execute(store,c"INSERT INTO page_fts(page_fts) VALUES('rebuild'); UPDATE active SET fts=1;")
     }
-    if !ok || !execute(store,c"COMMIT") { let _ = execute(store,c"ROLLBACK") }
+    if !ok || !execute(store,c"COMMIT") {
+        let _ = execute(store,c"ROLLBACK")
+        return false
+    }
+    true
 }
 
 struct Hits {
