@@ -42,7 +42,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y clang-19 lld-19 patchelf libsqlite3-dev libwayland-dev libxcb1-dev libxcb-randr0-dev libxkbcommon-dev libfreetype-dev libharfbuzz-dev libfontconfig-dev mesa-vulkan-drivers fonts-noto-cjk xvfb xauth xdotool zenity libx11-dev
+          sudo apt-get install -y clang-19 lld-19 patchelf libsqlite3-dev libwayland-dev libxcb1-dev libxcb-randr0-dev libxkbcommon-dev libfreetype-dev libharfbuzz-dev libfontconfig-dev mesa-vulkan-drivers fonts-noto-cjk xvfb xauth xdotool zenity libx11-dev imagemagick x11-utils
           curl -fsSL --retry 3 -o "$RUNNER_TEMP/wgpu.zip" https://github.com/gfx-rs/wgpu-native/releases/download/v29.0.1.1/wgpu-linux-x86_64-release.zip
           echo "95a4d90c071005a98d03eab348beaa6b07e16eb00d1dcdb9f8348f75eb97ec5a  $RUNNER_TEMP/wgpu.zip" | sha256sum -c -
           sudo unzip -o "$RUNNER_TEMP/wgpu.zip" 'include/webgpu/*' 'lib/libwgpu_native.so' -d /usr/local
@@ -103,6 +103,11 @@ jobs:
           else
             blood test 'leaf.Native reader window' --engine native
           fi
+      - name: Verify initial placement against the Windows work area
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && runner.os == 'Windows' }}
+        env:
+          BLOODSLIDE_WINDOW_TEST: '1'
+        run: blood test 'leaf.Native Windows first launch centered' --engine native --show-output
       - name: Exercise Linux file and folder pickers on an isolated X server
         if: ${{ !cancelled() && steps.build.outcome == 'success' && runner.os == 'Linux' }}
         env:
@@ -113,7 +118,9 @@ jobs:
           GTK_USE_PORTAL: '0'
           GTK_A11Y: none
           LC_ALL: C.UTF-8
-        run: timeout 150s xvfb-run -a -s '-screen 0 1440x960x24 -dpi 96' blood test 'leaf.Linux native choosers' --engine native --timeout 50 --show-output
+        run: |
+          blood build tools.main -o dist/check-picker
+          timeout 150s xvfb-run -a -s '-screen 0 1440x960x24 -dpi 96' blood test 'leaf.Linux native choosers' --engine native --timeout 50 --show-output
       - name: Package reader
         id: package
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
@@ -137,6 +144,8 @@ jobs:
             dist/中文 路径/*.png
             dist/narrow.png
             dist/anchor-*.png
+            dist/picker-*.png
+            dist/picker-*.txt
           if-no-files-found: ignore
       - name: Upload verified reader
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
@@ -161,6 +170,7 @@ jobs:
 
   macos-26:
     needs: native
+    if: ${{ !cancelled() && needs.native.result != 'skipped' }}
     runs-on: macos-26
     timeout-minutes: 10
     steps:

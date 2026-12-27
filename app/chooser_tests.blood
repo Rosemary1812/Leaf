@@ -4,22 +4,9 @@ namespace leaf
 // and let it wait for the real Zenity window on a dedicated Xvfb server.
 // No shell interpolation, clipboard or translated titles are involved.
 priv fn chooser_driver(path: str) -> std.sys.Command {
-    let cmd = std.sys.command("timeout")
-    for arg in ["15s","xdotool","search","--sync","--onlyvisible","--class","[Zz]enity",
-                "windowfocus","--sync","%1","sleep","0.5"] {
-        std.sys.arg(mut cmd,arg)
-    }
-    if path.is_empty() {
-        for arg in ["key","--window","0","Escape"] { std.sys.arg(mut cmd,arg) }
-    } else {
-        // Target the focused GTK widget via XTEST, not an XSendEvent to
-        // the toplevel. Ctrl+L accepts an absolute file or folder path.
-        for arg in ["key","--window","0","ctrl+l","sleep","0.25","key","--window","0","ctrl+a",
-                    "type","--window","0","--args","1","--delay","18",path.clone(),
-                    "sleep","0.5","key","--window","0","Return"] {
-            std.sys.arg(mut cmd,arg)
-        }
-    }
+    let cmd = std.sys.command("dist/check-picker")
+    std.sys.arg(mut cmd,"drive-picker")
+    std.sys.arg(mut cmd,if path.is_empty() { "cancel" } else { path.clone() })
     cmd
 }
 

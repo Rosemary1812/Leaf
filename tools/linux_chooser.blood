@@ -1,0 +1,63 @@
+namespace tools
+
+// The reader waits synchronously for the system picker. This second process
+// runs only on the CI job's isolated X server. Focus and XTEST input must be
+// separate xdotool calls, or the command stack directs events to a GTK window
+// instead of the widget that holds the text cursor.
+priv fn picker_xid() -> str needs { std.sys.Process, std.sys.Stdio } {
+    let id = xdo(["search","--onlyvisible","--class","[Zz]enity"]) ?? ""
+    if unique_xid(id) { return id }
+    let title = xdo(["search","--onlyvisible","--name","^(Select|Open|Choose|Zenity)"]) ?? ""
+    if unique_xid(title) { title } else { "" }
+}
+
+priv fn trace_picker(tag: str) needs { std.sys.Process, std.sys.Stdio, std.sys.Fs } {
+    let _ = try run(["import","-window","root","dist/picker-$tag.png"])
+    let tree = output(["xwininfo","-root","-tree"]) ?? ""
+    let _ = try std.sys.write_text("dist/picker-$tag.txt",tree)
+}
+
+fn drive_picker(path: str) needs { std.sys.Env, std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError } {
+    if !std.os.linux() || (std.sys.Env.var("CI") ?? "")!="true" ||
+        (std.sys.Env.var("BLOODSLIDE_CHOOSER_TEST") ?? "")!="1" ||
+        !(std.sys.Env.var("XAUTHORITY") ?? "").contains("xvfb-run.") ||
+        !(std.sys.Env.var("DISPLAY") ?? "").starts_with(":") ||
+        !(path=="cancel" || (path.starts_with("/tmp/shelf.bloodslide.") &&
+          (path.ends_with("/solo file.md") || path.ends_with("/shelf")))) {
+        fail std.sys.io(.Invalid,"requires an isolated Xvfb picker fixture")
+    }
+    let id = for _ in 0..40 {
+        std.sys.Clock.sleep(std.time.millis(150))
+        let current = picker_xid()
+        if !current.is_empty() { break current }
+    } else {
+        trace_picker("missing")
+        fail std.sys.io(.Invalid,"could not find Zenity")
+    }
+    let _ = xdo(["windowfocus","--sync",id.clone()])?
+    std.sys.Clock.sleep(std.time.millis(400))
+    if path=="cancel" {
+        let _ = xdo(["key","Escape"])?
+        return
+    }
+    let _ = xdo(["key","ctrl+l"])?
+    std.sys.Clock.sleep(std.time.millis(280))
+    let _ = xdo(["key","ctrl+a"])?
+    let _ = xdo(["type","--delay","8",path.clone()])?
+    std.sys.Clock.sleep(std.time.millis(600))
+    let _ = xdo(["key","Return"])?
+    std.sys.Clock.sleep(std.time.millis(650))
+    if picker_xid()!=id { return }
+    // Entering a directory navigates into it on some versions of GTK.
+    // Accept the current directory using Zenity's default action.
+    trace_picker("entered")
+    let _ = xdo(["key","alt+o"])?
+    std.sys.Clock.sleep(std.time.millis(400))
+    if picker_xid()!=id { return }
+    let _ = xdo(["key","Return"])?
+    std.sys.Clock.sleep(std.time.millis(600))
+    if picker_xid()!=id { return }
+    trace_picker("blocked")
+    let _ = xdo(["key","Escape"])?
+    fail std.sys.io(.Invalid,"Zenity did not accept the selection")
+}
