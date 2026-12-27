@@ -21,6 +21,10 @@ pub const KEYWORD: u32 = 256
 pub const NUMBER: u32 = 512
 pub const STRING: u32 = 1024
 pub const COMMENT: u32 = 2048
+// Keep the outer direction when a power, index or fraction occurs inside
+// another script. The renderer scales the second level independently.
+pub const INNER_SUPER: u32 = 4096
+pub const INNER_SUB: u32 = 8192
 
 /// Only Markdown events can apply a style. Raw tags are always plain text.
 pub struct Block {

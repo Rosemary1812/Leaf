@@ -108,7 +108,7 @@ priv fn paint_run(mut v: ui.View<Msg>, row: ArticleRow, b: book.Block, style: Ar
     }
     if b.text.byte(glyph.start.to_u64()) == 9 { return }
     let center = y+h*0.5
-    let offset = if flags & book.SUPER != 0 { -0.32*row.pt } else if flags & book.SUB != 0 { 0.24*row.pt } else { 0.0 }
+    let offset = script_offset(row.pt,flags)
     let face = run_face(row,flags)
     let words = b.text[glyph.start.to_u64()..end]
     let rect = ui.Rect.new(x,y+offset,w+pt,h)

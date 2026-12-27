@@ -63,7 +63,15 @@ struct Article {
 }
 
 priv fn script_pt(pt: f32, flags: u32) -> f32 {
-    if (flags & (book.SUPER | book.SUB)) == 0 { pt } else { pt * 0.76 }
+    if flags & (book.SUPER | book.SUB) == 0 { return pt }
+    if flags & (book.INNER_SUPER | book.INNER_SUB) == 0 { pt * 0.76 } else { pt * 0.58 }
+}
+
+priv fn script_offset(pt: f32, flags: u32) -> f32 {
+    let outer = if flags & book.SUPER != 0 { -0.32*pt } else if flags & book.SUB != 0 { 0.24*pt } else { 0.0 }
+    if flags & book.INNER_SUPER != 0 { outer-0.22*pt }
+    else if flags & book.INNER_SUB != 0 { outer+0.20*pt }
+    else { outer }
 }
 
 priv fn run_face(row: ArticleRow, flags: u32) -> u8 {

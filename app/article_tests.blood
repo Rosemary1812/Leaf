@@ -98,3 +98,23 @@ test "supported Mermaid uses a bounded diagram and unsupported syntax preserves 
     let wide = provide { ui.WindowHost } { test_article(blocks,700.0) }
     assert wide.rows[0].graph.horizontal && wide.rows[0].height < a.rows[0].height
 }
+
+test "fraction search and copy use the rendered slash and the same byte offsets" {
+    let docs = documents([reader.File { path:"formula.md", source:r"$$P = \frac{8}{10} = 0.8$$" }])
+    let blocks = docs[0].blocks
+    let term = if std.os.linux() { "8/10" } else { "8⁄10" }
+    assert blocks[0].text == "P = $term = 0.8"
+    assert docs[0].index.contains(term) && find_blocks(docs[0],term)==[0u64]
+    let a = provide { ui.WindowHost } { test_article(blocks,500.0) }
+    let row = a.rows[0]
+    let text = blocks[0].text
+    let hits = search_spans(text,term,0,text.len())
+    assert hits.len()==1
+    let start = hits[0].start
+    let end = hits[0].end
+    let x = row.glyphs[4].x
+    let right = row.glyphs[8].x
+    let _ = article_drag(mut a,0,test_drag(.Start,x,row.top+1.0))
+    let _ = article_drag(mut a,0,test_drag(.End,right,row.top+1.0))
+    assert a.anchor.byte==start && a.focus.byte==end && article_selection(a,blocks)==term
+}

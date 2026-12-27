@@ -1,0 +1,39 @@
+namespace leaf
+
+// Each pair shares its file name, plain text and window geometry. Differences
+// in the article pixels must come from the nested mathematical notation.
+test "nested scripts paint differently from adjacent digits" {
+    provide { std.sys.Host, std.os.Libc, FontConfig, ui.WindowHost, Sqlite, Files } {
+        if (std.sys.Env.var("BLOODSLIDE_MEDIA_TEST") ?? "") != "1" { return }
+        prefer_cjk()
+        let root = visible_fixture()?
+        defer { std.os.remove_all(root) ?? () }
+        let store = init_store(":memory:")
+        defer close_library(store)
+        let s = new_app(store)
+        s.offscreen = true
+        s.width = 640.0
+        s.height = 420.0
+        s.size = 26
+        adapt_panels(mut s)
+        let win = ui.Window.open(s.width,s.height,"Bloodslide",.Light,.Headless { scale:.Scale1x })
+        assert win.is_open()
+        defer win.close()
+        defer release_article(mut s.article,mut win)
+        let scene = ui.Scene.open<Msg>(512,s.width,s.height)
+        scene.prefer(.Instant)
+        let samples = [r"$$\frac{x^2}{y_1}$$",r"$$\frac{x2}{y1}$$",r"$$x^{y^2}$$",r"$$x^{y2}$$",
+                       r"$$x^{y_2}$$",r"$$x_{y^2}$$"]
+        let prev: Vec<u8> = []
+        for i in 0..samples.len() {
+            s.docs = documents([reader.File { path:"math.md", source:samples[i].clone() }])
+            display(mut s,mut win,0,false,false)
+            let image = media_frame(s,mut win,mut scene,"$root/math.png")?
+            if (std.sys.Env.var("BLOODSLIDE_MEDIA_CAPTURE") ?? "")=="1" {
+                assert win.screenshot("dist/math-$i.png")
+            }
+            if i%2==0 { prev = move image.pixels }
+            else { assert !std.bytes.eq(prev.view_of(),image.pixels.view_of()) }
+        }
+    }
+}

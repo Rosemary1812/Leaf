@@ -4,7 +4,7 @@ test "display TeX fractions radicals and bounds work on one or multiple lines" {
     let blocks = parse("\x24\x24\\frac{a}{b}+\\sqrt{x^2}\x24\x24\n\n\x24\x24\n\\sum_{i=1}^{n} \\alpha_i \\leq \\pi\n\x24\x24")
     assert blocks.len() == 2
     assert blocks[0].kind == "math"
-    assert blocks[0].text == "a⁄b+√x2"
+    assert blocks[0].text == (if std.os.linux() { "a/b+√x2" } else { "a⁄b+√x2" })
     assert has_span(blocks[0],"a",SUPER) && has_span(blocks[0],"b",SUB)
     assert has_span(blocks[0],"x",OVERLINE) && has_span(blocks[0],"2",OVERLINE | SUPER)
     assert blocks[1].kind == "math"
@@ -44,4 +44,26 @@ test "ordinary currency and escaped dollars stay plain and unsupported inline Te
     assert p[0].text == r"Spend $5 or $10. Use $x^2$ as text."
     let raw = parse(r"Unknown $\foobar{a&b}$ remains.")
     assert raw[0].text == r"Unknown $\foobar{a&b}$ remains."
+}
+
+test "fractions and powers keep each nested script distinct" {
+    let b = parse(r"$$\frac{x^2}{y_1}$$")[0]
+    assert b.spans.len() == 4
+    assert has_span(b,"x",SUPER) && has_span(b,"y",SUB)
+    assert has_span(b,"2",SUPER | INNER_SUPER) && has_span(b,"1",SUB | INNER_SUB)
+    let nested = parse(r"混排 $a^{b_c}+d_{e^f}$，以及 $x^{y^2}$")[0]
+    assert nested.text == "混排 abc+def，以及 xy2"
+    assert nested.spans.len() == 6
+    assert has_span(nested,"c",SUPER | INNER_SUB) && has_span(nested,"f",SUB | INNER_SUPER)
+    assert has_span(nested,"2",SUPER | INNER_SUPER)
+}
+
+test "unreadably deep scripts keep just that expression as source" {
+    let inline = parse(r"前 $x^{y^{z^2}}$ 后 $n_i$")[0]
+    assert inline.text == r"前 $x^{y^{z^2}}$ 后 ni"
+    assert inline.spans.len() == 1 && has_span(inline,"i",SUB)
+    for raw in [r"\frac{x^{y_2}}{z}",r"x_{y^{\sqrt[3]{u}}}",r"x_{\frac{m_i}{n}}"] {
+        let display = parse("\x24\x24$raw\x24\x24")[0]
+        assert display.kind == "math" && display.text == raw && display.spans.is_empty()
+    }
 }

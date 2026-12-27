@@ -51,15 +51,27 @@ priv fn spaces(mut p: Formula, data: [u8]) {
     while p.at < data.len && data[p.at] <= 32 { p.at += 1 }
 }
 
+// A third reduction would be illegible at the minimum reading size.
+// Reject the whole expression so its original notation remains available.
+priv fn script(mut p: Formula, flags: u32, direction: u32) -> u32 {
+    if flags & (SUPER | SUB) == 0 { return flags | direction }
+    if flags & (INNER_SUPER | INNER_SUB) != 0 { p.failed = true; return flags }
+    flags | (if direction == SUPER { INNER_SUPER } else { INNER_SUB })
+}
+
 priv fn command(mut p: Formula, data: [u8], depth: u64, mut b: Block, flags: u32) {
     let at = p.at
     while p.at < data.len && alpha(data[p.at]) { p.at += 1 }
     if p.at == at && p.at < data.len { p.at += 1 }
     let cmd = std.text.from_utf8_slice(data[at..p.at]) ?? ""
     if cmd == "frac" || cmd == "dfrac" || cmd == "tfrac" {
-        atom(mut p,data,depth+1,mut b,flags | SUPER)
-        append(mut b,"⁄",flags)
-        atom(mut p,data,depth+1,mut b,flags | SUB)
+        let top = script(mut p,flags,SUPER)
+        let bottom = script(mut p,flags,SUB)
+        atom(mut p,data,depth+1,mut b,top)
+        // The primary Linux CJK face lacks U+2044. Choose the visible
+        // separator here so measurement, search and copy use the same bytes.
+        append(mut b,if std.os.linux() { "/" } else { "⁄" },flags)
+        atom(mut p,data,depth+1,mut b,bottom)
         return
     }
     if cmd == "sqrt" {
@@ -69,7 +81,8 @@ priv fn command(mut p: Formula, data: [u8], depth: u64, mut b: Block, flags: u32
             let start = p.at
             while p.at < data.len && digit(data[p.at]) { p.at += 1 }
             if p.at == start || p.at >= data.len || data[p.at] != ']' { p.failed = true; return }
-            literal(mut b,data[start..p.at],flags | SUPER)
+            let degree = script(mut p,flags,SUPER)
+            literal(mut b,data[start..p.at],degree)
             p.at += 1
         }
         append(mut b,"√",flags)
@@ -119,7 +132,8 @@ priv fn atom(mut p: Formula, data: [u8], depth: u64, mut b: Block, flags: u32) {
     if c == '}' || c == 36 { p.failed = true; return }
     if c == '\\' { command(mut p,data,depth,mut b,flags); return }
     if c == '^' || c == '_' {
-        atom(mut p,data,depth+1,mut b,flags | (if c == '^' { SUPER } else { SUB }))
+        let shifted = script(mut p,flags,if c == '^' { SUPER } else { SUB })
+        atom(mut p,data,depth+1,mut b,shifted)
         return
     }
     if c == '-' { append(mut b,"−",flags); return }
