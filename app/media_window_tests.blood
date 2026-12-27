@@ -52,7 +52,7 @@ priv fn has_wire(screen: image.Image, s: App, i: u64) -> bool {
 priv fn ink_near(screen: image.Image, s: App, i: u64, dx: f32, dy: f32) -> bool {
     let g = metrics(s)
     let left = g.left+(g.page-g.column)*0.5
-    let top = g.height-g.body+ui.engine.points(s.tops[i]-s.page.offset())+s.article.rows[i].top
+    let top = g.height-g.body+ui.engine.points(s.page.rows.top(i)-s.page.offset())+s.article.rows[i].top
     let x = (left+dx).to_u64()
     let y = (top+dy).to_u64()
     let dark: u64 = 0

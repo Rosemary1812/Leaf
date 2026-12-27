@@ -67,9 +67,9 @@ fn benchmark_reader() -> bool
     times.sort()
     let at = s.headings[88]
     reveal(mut s,win,at)
-    if s.tops[at]-s.page.offset() != ui.engine.units(20.0) { return false }
+    if s.page.rows.top(at)-s.page.offset() != ui.engine.units(20.0) { return false }
     resize_window(mut s,mut win,852.0,621.0)
-    if s.tops[at]-s.page.offset() != ui.engine.units(20.0) { return false }
+    if s.page.rows.top(at)-s.page.offset() != ui.engine.units(20.0) { return false }
     std.sys.Stdio.eprintln("scroll frames=120 p50_us=${times[59]} p95_us=${times[113]} max_us=${times[119]} checksum=$checksum anchor_pt=20")
     checksum>0
 }

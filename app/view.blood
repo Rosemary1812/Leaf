@@ -164,7 +164,7 @@ fn article_view(mut v: ui.View<Msg>, s: App, p: Palette, g: Geometry) {
                     let b = blocks[i]
                     let linked = !b.link.is_empty() && linked_document(s.docs,s.doc,b.link) < s.docs.len()
                     let active = s.hit < s.found.len() && s.found[s.hit] == i
-                    let top = ui.engine.points(offset-s.tops[i])
+                    let top = ui.engine.points(offset-s.page.rows.top(i))
                     article_block(mut v,s.article,b,i,query,active,linked,std.num.max(0.0,top),top+g.body)
                 }
             }
@@ -177,7 +177,7 @@ fn article_view(mut v: ui.View<Msg>, s: App, p: Palette, g: Geometry) {
             }
             if extent(s) > 0 {
                 v.space()
-                let (y,size) = reader_thumb(g.body,extent(s),offset)
+                let (y,size) = reader_thumb(s,g.body)
                 v.col("rail",ui.Box { w: .Fixed(12.0), h: .Fill }) { mut v =>
                     let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(4.0,y,4.0,size), radius: 2.0, fill: p.selected })
                 }

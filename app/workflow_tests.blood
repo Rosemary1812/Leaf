@@ -571,6 +571,6 @@ test "Minimum thumb and hidden column preserve exact long article jumps" {
         }
         w.key(27,0)
         assert w.app.pinned==.Some(397) && w.app.article.style.width==432.0
-        assert w.app.tops[397]-w.app.page.offset()==ui.engine.units(20.0)
+        assert w.app.page.rows.top(397)-w.app.page.offset()==ui.engine.units(20.0)
     }
 }

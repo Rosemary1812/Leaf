@@ -12,7 +12,7 @@ priv fn check_article_frame(s: App, mut win: ui.Window, mut scene: ui.Scene<Msg>
         assert !row.lines.is_empty() && !row.glyphs.is_empty()
         assert row.lines[row.lines.len()-1].end==s.docs[s.doc].blocks[i].text.len()
         let box = scene.rect_of(page_id().index(i)) ?? ui.Rect.zero()
-        assert box.h>0.0 && (box.y-BAR-ui.engine.points(s.tops[i]-s.page.offset())).abs()<=1.0
+        assert box.h>0.0 && (box.y-BAR-ui.engine.points(s.page.rows.top(i)-s.page.offset())).abs()<=1.0
     }
 }
 
@@ -46,7 +46,7 @@ test "Long articles lay out nearby text on demand and keep jump and end position
         // preceding paragraphs must not displace the new top row.
         let first = s.headings[middle/2]+1
         assert s.article.rows[first].lines.is_empty()
-        let delta = ui.engine.points(s.tops[first]-s.page.offset())
+        let delta = ui.engine.points(s.page.rows.top(first)-s.page.offset())
         perform(mut s,mut win,.Scroll(delta))
         check_article_frame(s,mut win,mut scene,mut pixels)
         assert s.page.shown().anchor==first && s.article.rows[target+1].lines.is_empty()
@@ -55,7 +55,7 @@ test "Long articles lay out nearby text on demand and keep jump and end position
         for zoom in [false,true] {
             if zoom { perform(mut s,mut win,.Format(.Size(4))) }
             check_article_frame(s,mut win,mut scene,mut pixels)
-            assert s.active==middle && s.tops[target]-s.page.offset()==ui.engine.units(20.0)
+            assert s.active==middle && s.page.rows.top(target)-s.page.offset()==ui.engine.units(20.0)
             assert !s.article.rows[target+1].lines.is_empty() && s.article.rows[last].lines.is_empty()
         }
 

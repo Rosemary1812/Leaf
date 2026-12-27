@@ -70,12 +70,12 @@ test "Reader preserves heading anchors and the end through reflow and compact pa
         perform(mut s,mut win,.Jump(row))
         for width in [980.0f32,1440.0,660.0,410.0,992.0] {
             resize_window(mut s,mut win,width,621.0)
-            assert s.tops[row]-s.page.offset() == ui.engine.units(20.0)
+            assert s.page.rows.top(row)-s.page.offset() == ui.engine.units(20.0)
             assert s.page.shown().first <= row && row < s.page.shown().end
         }
         perform(mut s,mut win,.Format(.Size(1)))
         perform(mut s,mut win,.Format(.Spacing(1)))
-        assert s.tops[row]-s.page.offset() == ui.engine.units(20.0)
+        assert s.page.rows.top(row)-s.page.offset() == ui.engine.units(20.0)
         perform(mut s,mut win,.Page(2))
         assert s.pct == 10000
         perform(mut s,mut win,.Format(.Reset))
@@ -84,7 +84,7 @@ test "Reader preserves heading anchors and the end through reflow and compact pa
         perform(mut s,mut win,.ToggleOutline)
         assert metrics(s).page == 0.0
         perform(mut s,mut win,.Jump(row))
-        assert metrics(s).page == 380.0 && s.tops[row]-s.page.offset() == ui.engine.units(20.0)
+        assert metrics(s).page == 380.0 && s.page.rows.top(row)-s.page.offset() == ui.engine.units(20.0)
         bookmark(s)
         assert position(store,shelf_key(s),"长文.md") == s.pct
     }
@@ -144,20 +144,20 @@ priv fn drag_article_between(start: u64, target: u64)
     let scene = ui.Scene.open<Msg>(512,s.width,s.height)
     scene.prefer(.Instant)
     display(mut s,mut win,0,false,false)
-    let offset = s.tops[start]-s.tops[2]
+    let offset = s.page.rows.top(start)-s.page.rows.top(2)
     scroll(mut s,win,offset)
     frame(s,mut win,mut scene)
     let g = metrics(s)
     let x = g.left+(g.page-g.column)*0.5
     let from = if start < target { x+1.0 } else { x+200.0 }
     let to = if start < target { x+200.0 } else { x+1.0 }
-    let y = g.height-g.body+ui.engine.points(s.tops[start]-s.page.offset())+s.article.rows[start].top+5.0
+    let y = g.height-g.body+ui.engine.points(s.page.rows.top(start)-s.page.offset())+s.article.rows[start].top+5.0
     route(mut s,mut win,mut scene,article_pointer(ui.engine.EV_DOWN,from,y))
     frame(s,mut win,mut scene)
     route(mut s,mut win,mut scene,article_pointer(ui.engine.EV_MOVE,to,y))
     frame(s,mut win,mut scene)
     assert article_selection(s.article,s.docs[0].blocks) == "第 $start 行"
-    let delta = ui.engine.points(s.tops[target]-s.tops[start])
+    let delta = ui.engine.points(s.page.rows.top(target)-s.page.rows.top(start))
     route(mut s,mut win,mut scene,article_pointer(ui.engine.EV_SCROLL,0.0,-delta))
     frame(s,mut win,mut scene)
     let shown = s.page.shown()
@@ -206,7 +206,7 @@ test "clicks follow the pointed link but a wheel gesture over a link only select
         frame(s,mut win,mut scene)
         let g = metrics(s)
         let x = g.left+(g.page-g.column)*0.5+3.0
-        let y = g.height-g.body+ui.engine.points(s.tops[3])+s.article.rows[3].top+5.0
+        let y = g.height-g.body+ui.engine.points(s.page.rows.top(3))+s.article.rows[3].top+5.0
         route(mut s,mut win,mut scene,article_pointer(ui.engine.EV_DOWN,x,y))
         frame(s,mut win,mut scene)
         assert s.article.pressed_link

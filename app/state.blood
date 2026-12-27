@@ -99,8 +99,8 @@ struct App {
     notice: str = ""
     article: Article = Article {}
     page: ui.VList
-    thumb_origin: Option<i64> = .None
-    tops: Vec<i64> = []
+    thumb_origin: Option<f64> = .None
+    estimates: Vec<i64> = []
     headings: Vec<u64> = []
     active: u64 = 0
     pinned: Option<u64> = .None
