@@ -38,3 +38,35 @@ test "Native Windows first launch centered" {
         }
     }
 }
+
+test "Windows DPI resize keeps the active heading mounted as the logical viewport shrinks" {
+    provide { std.sys.Host, std.os.Libc, ui.WindowHost, ui.desktop.Host.Memory, Sqlite, Files } {
+        let root = visible_fixture()?
+        defer { std.os.remove_all(root) ?? () }
+        let path = "$root/目录.md"
+        let source = ""
+        for i in 0..40 { source.push("## 第 $i 节\n\n用于目录定位的正文。\n\n") }
+        std.sys.Fs.write(path,std.bytes.of_str(source))?
+        let store = init_store(":memory:")
+        defer close_library(store)
+        let w = workflow(store,path)
+        route(mut w.app,mut w.win,mut w.scene,key_event(63275,0))
+        frame(w.app,mut w.win,mut w.scene)
+        let last = panes_id().child("outline").child("toc").index(39)
+        assert w.app.active==39 && w.scene.rect_of(last) is .Some(_)
+        // WM_SIZE delivers client dimensions divided by the new monitor scale.
+        let ev = ui.engine.HostEvent { kind:ui.engine.EV_RESIZE,a:1000*16,b:490*16,mods:0,t_ns:3_000_000 }
+        route(mut w.app,mut w.win,mut w.scene,ev)
+        frame(w.app,mut w.win,mut w.scene)
+        assert w.app.outline && w.app.active==39 && w.app.pct==10000
+        let .Some(box) = w.scene.rect_of(last) else { assert false; return }
+        assert box.y>=0.0 && box.y+box.h<=490.0
+        // Deliberately scroll to an earlier heading, then resize again.
+        route(mut w.app,mut w.win,mut w.scene,ui.engine.HostEvent { kind:ui.engine.EV_MOVE,a:920*16,b:200*16,mods:0,t_ns:4_000_000 })
+        route(mut w.app,mut w.win,mut w.scene,ui.engine.HostEvent { kind:ui.engine.EV_SCROLL,a:0,b:180*16,mods:0,t_ns:5_000_000 })
+        let offset = w.app.outline_y
+        assert offset<outline_limit(w.app)
+        route(mut w.app,mut w.win,mut w.scene,ui.engine.HostEvent { kind:ui.engine.EV_RESIZE,a:980*16,b:420*16,mods:0,t_ns:6_000_000 })
+        assert w.app.outline_y==offset
+    }
+}

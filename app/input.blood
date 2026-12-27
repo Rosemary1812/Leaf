@@ -73,9 +73,11 @@ fn shortcut(key: ui.KeyIn, mods: ui.Mods, editing: bool) -> Option<Msg> {
     }
 }
 
+priv fn visible_outline_height(s: App) -> f32 { std.num.max(34.0,s.height-BAR-126.0) }
+
 fn keep_heading_visible(mut s: App) {
     let top = s.active.to_f32()*34.0
-    let height = std.num.max(34.0,s.height-BAR-126.0)
+    let height = visible_outline_height(s)
     if top < s.outline_y { s.outline_y = top }
     else if top+34.0 > s.outline_y { s.outline_y = top+34.0-height }
     s.outline_y = std.num.clamp(s.outline_y,0.0,outline_limit(s))
@@ -190,7 +192,13 @@ fn route(mut s: App, mut win: ui.Window, mut scene: ui.Scene<Msg>, ev: ui.engine
         s.mouse_y = ev.b.to_f32()/16.0
     }
     if ev.kind == ui.engine.EV_RESIZE {
+        // Keep the current heading on screen when changing monitor DPI or
+        // shrinking the window. Respect a manually scrolled-away outline.
+        let row = s.active.to_f32()*34.0-s.outline_y
+        let following = !s.outline || (row>=0.0 && row+34.0<=visible_outline_height(s))
         resize_window(mut s, mut win, ev.a.to_f32()/16.0, ev.b.to_f32()/16.0)
+        if s.outline && following { keep_heading_visible(mut s) }
+        else { s.outline_y = std.num.min(s.outline_y,outline_limit(s)) }
         scene.invalidate()
     }
     // Win32 Ctrl+wheel belongs to the whole reader, even before the
