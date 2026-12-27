@@ -113,6 +113,7 @@ jobs:
         if: ${{ !cancelled() && steps.build.outcome == 'success' && runner.os == 'Windows' }}
         env:
           BLOODSLIDE_WINDOW_TEST: '1'
+          BLOODSLIDE_MEDIA_CAPTURE: '1'
         run: |
           blood test 'leaf.Native Windows first launch centered' --engine native --show-output
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -169,6 +170,9 @@ jobs:
             dist/中文 路径/*.png
             dist/narrow.png
             dist/anchor-*.png
+            dist/math-*.png
+            dist/branches-*.png
+            dist/drop-*.png
             dist/picker-*.png
             dist/picker-*.txt
           if-no-files-found: ignore
