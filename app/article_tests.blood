@@ -52,7 +52,8 @@ test "headings and long mixed text reflow into bounded visible lines" {
     assert article_height(a,0) > 105.0 && a.rows[1].lines.len() > 300
     assert article_height(a,1) > article_height(wide,1)*2.0
     let line = a.rows[1].lines[200]
-    assert first_line(a.rows[1],line.y+1.0) == 200
+    let (first,_) = visible_lines(a.rows[1],0,line.y+1.0,line.y+40.0)
+    assert first == 200
     for item in a.rows[1].lines {
         let last = a.rows[1].glyphs[item.limit-1]
         assert last.x+last.w <= 220.0
@@ -63,9 +64,29 @@ test "table hit testing follows the column even when adjacent cells wrap" {
     let blocks = book.parse("| 工具 | 内容 |\n| --- | --- |\n| 甲乙丙丁戊己庚辛壬癸 | [条目](a.md) |")
     let a = provide { ui.WindowHost } { test_article(blocks,180.0) }
     let row = a.rows[1]
-    assert row.columns == 2 && row.lines.len() > 2
+    assert row.column_ends.len() == 2 && row.lines.len() > 2
     let (at,link) = hit_row(row,180.0,103.0,row.top+1.0)
-    assert link && blocks[1].text[at..blocks[1].text.len()] == "条目"
+    assert !link && blocks[1].text[at..blocks[1].text.len()] == "条目"
+}
+
+test "a tall table clips and hit tests each cell independently" {
+    let text = std.text.repeat("连续的很长一段话。",600)
+    let blocks = book.parse("| 前 | 中 | 后 |\n| --- | --- | --- |\n| 甲 | $text | |")
+    let a = provide { ui.WindowHost } { test_article(blocks,390.0) }
+    let row = a.rows[1]
+    assert row.column_ends.len() == 3 && row.lines.len() > 500
+    let top = row.lines[421].y+1.0
+    let bottom = top+2.0*row.step
+    let (start,stop) = visible_lines(row,1,top,bottom)
+    assert start == 421 && stop == 424
+    let (before,after) = visible_lines(row,0,top,bottom)
+    assert before == after
+    let (left,_) = hit_row(row,390.0,5.0,top)
+    let (middle,_) = hit_row(row,390.0,131.0,top)
+    let (right,_) = hit_row(row,390.0,300.0,top)
+    assert left == "甲".len()
+    assert middle == row.glyphs[row.lines[start].first].start.to_u64()
+    assert right == row.length
 }
 
 test "supported Mermaid uses a bounded diagram and unsupported syntax preserves selectable source" {

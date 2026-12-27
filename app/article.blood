@@ -42,7 +42,7 @@ priv struct ArticleRow {
     step: f32 = 28.0
     face: u8 = ui.FACE_REGULAR
     keyword_face: u8 = ui.FACE_MONO
-    columns: u64 = 0
+    column_ends: Vec<u64> = []
     length: u64 = 0
     glyphs: Vec<Glyph> = []
     lines: Vec<TextLine> = []
@@ -265,6 +265,7 @@ priv fn layout_block(win: ui.Window, mut cache: Measurements, b: book.Block,
     let right: f32 = 0.0
     let after: f32 = 8.0
     let centered = false
+    let columns: u64 = 0
     if b.kind == "rule" {
         row.top = above+20.0
         row.height = row.top+21.0
@@ -309,7 +310,7 @@ priv fn layout_block(win: ui.Window, mut cache: Measurements, b: book.Block,
         row.top = above+(if b.kind == "th" { 19.0 } else { 10.0 })
         after = 11.0
         if b.kind == "th" { row.face = ui.FACE_SEMIBOLD }
-        if b.cells.len() <= 8 && b.cells.len().to_f32()*(row.pt+12.0) <= width { row.columns = b.cells.len() }
+        if b.cells.len() <= 8 && b.cells.len().to_f32()*(row.pt+12.0) <= width { columns = b.cells.len() }
     } else if b.kind == "code" {
         if media && b.lang == "mermaid" {
             row.graph = layout_flow(win,b.text,width)
@@ -341,14 +342,15 @@ priv fn layout_block(win: ui.Window, mut cache: Measurements, b: book.Block,
         after = 14.0
         centered = true
     }
-    if row.columns > 0 {
-        let slot = width/row.columns.to_f32()
+    if columns > 0 {
+        let slot = width/columns.to_f32()
         let inset = std.f32.min(12.0,(slot-row.pt)*0.5)
         let start: u64 = 0
-        for column in 0..row.columns {
+        for column in 0..columns {
             let end = start+b.cells[column].len()
             let y = layout_text(mut row,win,mut cache,b,start,end,column.to_f32()*slot+inset,slot-2.0*inset,false)
             row.bottom = std.f32.max(row.bottom,y)
+            row.column_ends.push(row.lines.len())
             start = end+1
         }
     } else {
@@ -443,15 +445,31 @@ fn article_selection(a: Article, blocks: Vec<book.Block>) -> str {
     value
 }
 
-priv fn first_line(row: ArticleRow, y: f32) -> u64 {
-    if row.columns > 1 { return 0 }
-    let lo: u64 = 0
-    let hi = row.lines.len()
+// A cell's lines are ordered by y, but the next cell starts at the top
+// again. Use the same column bounds for paint, search and pointer hits.
+priv fn column_lines(row: ArticleRow, column: u64) -> (u64,u64) {
+    if row.column_ends.is_empty() { return (0,row.lines.len()) }
+    let start = if column == 0 { 0u64 } else { row.column_ends[column-1] }
+    (start,row.column_ends[column])
+}
+
+priv fn first_line(row: ArticleRow, y: f32, start: u64, end: u64) -> u64 {
+    let lo = start
+    let hi = end
     while lo < hi {
         let mid = lo+(hi-lo)/2
         if row.lines[mid].y+row.step <= y { lo = mid+1 } else { hi = mid }
     }
     lo
+}
+
+priv fn visible_lines(row: ArticleRow, column: u64, top: f32, bottom: f32) -> (u64,u64) {
+    let (start,end) = column_lines(row,column)
+    let first = first_line(row,top,start,end)
+    if bottom <= top || first == end { return (first,first) }
+    let stop = first_line(row,bottom,first,end)
+    if stop < end && row.lines[stop].y < bottom { stop += 1 }
+    (first,stop)
 }
 
 priv fn glyph_end(row: ArticleRow, line: TextLine, k: u64) -> u64 {
@@ -476,22 +494,11 @@ priv fn hit_row(row: ArticleRow, width: f32, x: f32, y: f32) -> (u64,bool) {
     if row.lines.is_empty() {
         return (if y < (row.top+row.bottom)*0.5 { 0u64 } else { row.length },false)
     }
-    if row.columns > 1 {
-        let column = std.num.min(row.columns-1,(std.f32.max(0.0,x)/width*row.columns.to_f32()).to_u64())
-        let current: u64 = 0
-        let end: u64 = 0
-        for j in 0..row.lines.len() {
-            let line = row.lines[j]
-            if j > 0 && line.y == row.top { current += 1 }
-            if current == column {
-                if y < line.y+row.step { return hit_line(row,line,x) }
-                end = line.end
-            }
-        }
-        return (end,false)
-    }
-    let n = first_line(row,y)
-    if n >= row.lines.len() { return (row.length,false) }
+    let columns = std.num.max(1u64,row.column_ends.len())
+    let column = std.num.min(columns-1,(std.f32.max(0.0,x)/width*columns.to_f32()).to_u64())
+    let (start,end) = column_lines(row,column)
+    let n = first_line(row,y,start,end)
+    if n == end { return (row.lines[end-1].end,false) }
     hit_line(row,row.lines[n],x)
 }
 

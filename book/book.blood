@@ -169,7 +169,11 @@ priv fn inline_event(mut line: Line, event: md.Inline) {
         }
         .Link { dest, safe, .. } => if line.images == 0 && safe && line.block.link.is_empty() {
             line.block.link = relative(dest)
-            if !line.block.link.is_empty() { line.flags = line.flags | LINK }
+            // Cells retain the source destination as metadata. Only a
+            // standalone text block should turn its first link into a target.
+            if !line.block.link.is_empty() && line.block.kind != "th" && line.block.kind != "tr" {
+                line.flags = line.flags | LINK
+            }
         }
         .EndLink => if line.images == 0 { line.flags = line.flags & (std.u32.MAX ^ LINK) }
     }

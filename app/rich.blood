@@ -121,21 +121,29 @@ priv fn paint_run(mut v: ui.View<Msg>, row: ArticleRow, b: book.Block, style: Ar
 priv fn paint_rows(mut v: ui.View<Msg>, a: Article, row: ArticleRow, p: Palette,
                    b: book.Block, i: u64, query: str, active: bool, linked: bool, top: f32, bottom: f32) {
     if row.lines.is_empty() { return }
-    let first = first_line(row,top)
-    if first >= row.lines.len() { return }
-    let stop = if row.columns > 1 { row.lines.len() } else { std.num.min(row.lines.len(),first_line(row,bottom)+1) }
-    if stop <= first { return }
-    let start = if row.lines[first].first < row.lines[first].limit {
-        row.glyphs[row.lines[first].first].start.to_u64()
-    } else { row.lines[first].end }
-    let limit = row.lines[stop-1].end
-    v.describe(ui.READ_ONLY | ui.SELECTABLE,b.text[start..limit])
-    let hits = search_spans(b.text,query,start,limit)
+    let columns = std.num.max(1u64,row.column_ends.len())
+    let description = ""
+    for column in 0..columns {
+        let (first,stop) = visible_lines(row,column,top,bottom)
+        if column > 0 { description.push("\t") }
+        if first >= stop { continue }
+        let line = row.lines[first]
+        let start = if line.first < line.limit { row.glyphs[line.first].start.to_u64() } else { line.end }
+        let limit = row.lines[stop-1].end
+        if columns == 1 { v.describe(ui.READ_ONLY | ui.SELECTABLE,b.text[start..limit]) }
+        else { description.push(b.text[start..limit]) }
+        let hits = search_spans(b.text,query,start,limit)
+        paint_lines(mut v,a,row,p,b,i,hits,active,linked,first,stop)
+    }
+    if columns > 1 { v.describe(ui.READ_ONLY | ui.SELECTABLE,description) }
+}
+
+priv fn paint_lines(mut v: ui.View<Msg>, a: Article, row: ArticleRow, p: Palette, b: book.Block, i: u64,
+                    hits: Vec<MatchRange>, active: bool, linked: bool, first: u64, stop: u64) {
     let (lo,hi) = ordered_selection(a)
     let current: u64 = 0
     for j in first..stop {
         let line = row.lines[j]
-        if line.y+row.step <= top || line.y >= bottom { continue }
         let k = line.first
         while k < line.limit {
             let glyph = row.glyphs[k]
