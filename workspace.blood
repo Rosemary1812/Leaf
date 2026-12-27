@@ -1,4 +1,5 @@
 Workspace {
-    members: ["app", "reader", "book", "vendor/md", "vendor/ansi"]
+    members: ["app", "tools", "reader", "book", "vendor/md", "vendor/ansi"]
+    grants: [Grant { via: ["watch","walk"], caps: [.Fs, .Env], allow_ffi: true }]
     toolchain: "0.0.22"
 }

@@ -1,0 +1,163 @@
+name: Desktop
+on:
+  push:
+    branches: [main, codex/blood-all-blood]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: desktop-${{ github.event.pull_request.head.ref || github.ref_name }}
+  cancel-in-progress: true
+
+jobs:
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-15
+            archive: macos-arm64.tar.gz
+            sha: c25990eff1787df0a1be04a66173f5f46c32d0c9c90766ec3b28a70d6f17d5c4
+          - os: ubuntu-24.04
+            archive: linux-x86_64.tar.gz
+            sha: f2189452575967f00d754e8a9c67dc6a915f9d8e8110b65514dcf52547e20b7b
+          - os: windows-2025
+            archive: windows-x86_64.zip
+            sha: 52292dd17861f8f33edab7b8f395e52487d184c5da01c6e2392d2cb2132cfbff
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    env:
+      BLOOD_TOOLCHAIN: local
+      BLOOD_OFFLINE: '1'
+      BLOOD_NO_VERDICT_CACHE: '1'
+      BLOOD_UI_FORCE_WARP: '1'
+      MACOSX_DEPLOYMENT_TARGET: '15.0'
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Install native renderer and software Vulkan driver
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang-19 lld-19 patchelf libsqlite3-dev libwayland-dev libxcb1-dev libxcb-randr0-dev libxkbcommon-dev libfreetype-dev libharfbuzz-dev libfontconfig-dev mesa-vulkan-drivers fonts-noto-cjk xvfb xauth xdotool zenity libx11-dev
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/wgpu.zip" https://github.com/gfx-rs/wgpu-native/releases/download/v29.0.1.1/wgpu-linux-x86_64-release.zip
+          echo "95a4d90c071005a98d03eab348beaa6b07e16eb00d1dcdb9f8348f75eb97ec5a  $RUNNER_TEMP/wgpu.zip" | sha256sum -c -
+          sudo unzip -o "$RUNNER_TEMP/wgpu.zip" 'include/webgpu/*' 'lib/libwgpu_native.so' -d /usr/local
+          sudo ldconfig
+          echo /usr/lib/llvm-19/bin >> "$GITHUB_PATH"
+          echo BLOOD_CC=/usr/lib/llvm-19/bin/clang >> "$GITHUB_ENV"
+      - name: Activate Visual Studio x64 tools
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          Import-Module "$vs\Common7\Tools\Microsoft.VisualStudio.DevShell.dll"
+          Enter-VsDevShell -VsInstallPath $vs -SkipAutomaticLocation -DevCmdArguments '-arch=x64 -host_arch=x64'
+          foreach ($name in 'LIB','INCLUDE','VCToolsRedistDir','WindowsSdkDir','WindowsSDKVersion') {
+            "$name=$([Environment]::GetEnvironmentVariable($name))" >> $env:GITHUB_ENV
+          }
+          "$env:VCToolsInstallDir\bin\Hostx64\x64" >> $env:GITHUB_PATH
+          "$env:ProgramFiles\LLVM\bin" >> $env:GITHUB_PATH
+      - name: Install pinned Blood release
+        shell: pwsh
+        run: |
+          $sdk = "$env:RUNNER_TEMP/blood"
+          $archive = "blood-0.0.22-${{ matrix.archive }}"
+          curl -fSL --retry 3 -o "$sdk.archive" "https://github.com/anomalyco/blood/releases/download/v0.0.22/$archive"
+          if ((Get-FileHash "$sdk.archive").Hash -ne '${{ matrix.sha }}') { throw 'Blood checksum mismatch' }
+          New-Item -Type Directory $sdk
+          tar -xf "$sdk.archive" -C $sdk
+          if ($IsWindows) { "$sdk/bin" >> $env:GITHUB_PATH } else { $sdk >> $env:GITHUB_PATH }
+      - name: Verify locked packages from one shallow upstream checkout
+        shell: pwsh
+        run: |
+          # Blood 0.0.22 uses this URL-derived bare mirror key for anomalyco/blood.
+          # Seed it without partial-clone recursion, then let Blood check every lock hash.
+          $env:BLOOD_PKG_CACHE = "$env:RUNNER_TEMP/blood-pkgs"
+          "BLOOD_PKG_CACHE=$env:BLOOD_PKG_CACHE" >> $env:GITHUB_ENV
+          $mirror = "$env:BLOOD_PKG_CACHE/git/a948e0a4bcb56f2d5d34c30dcbf9486f04fd9b066d1fc6bfe72ab50f6a1551a6.git"
+          git clone --bare --depth=1 --single-branch --branch v0.0.22 https://github.com/anomalyco/blood.git "$mirror"
+          if ((git -C "$mirror" rev-parse HEAD) -ne '0d07ddcf89721ce27cff19f8a346029fc0f28937') { throw 'Unexpected Blood source commit' }
+          blood pkg fetch --offline
+      - name: Check sources
+        run: |
+          blood --version
+          blood check
+      - name: Build native reader
+        run: blood run tools.main -- build
+      - name: Test native code
+        run: blood test --engine native
+      - name: Verify X11 selection transfer under Xvfb
+        if: runner.os == 'Linux'
+        env:
+          BLOODSLIDE_XDND_TEST: '1'
+        run: xvfb-run -a blood test 'leaf.XDND proxy delivery' --engine native
+      - name: Exercise native window and keyboard routing
+        timeout-minutes: 5
+        env:
+          BLOODSLIDE_WINDOW_TEST: '1'
+        shell: bash
+        run: |
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            xvfb-run -a -s "-screen 0 1920x1080x24 -dpi 144" blood test 'leaf.Native reader window' --engine native
+          else
+            blood test 'leaf.Native reader window' --engine native
+          fi
+      - name: Package reader
+        run: blood run tools.main -- package
+      - name: Verify relocated package and render sample documents
+        run: blood run tools.main -- verify
+      - name: Upload reading, search and dark mode screens
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: screenshots-${{ matrix.os }}
+          path: dist/中文 路径/*.png
+          if-no-files-found: ignore
+      - name: Upload verified reader
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: Bloodslide-${{ matrix.os }}
+          path: |
+            dist/Bloodslide-*.zip
+            dist/Bloodslide-*.tar.gz
+          if-no-files-found: error
+          compression-level: 0
+      - name: Compile standalone relocation check
+        if: runner.os == 'macOS'
+        run: blood build tools.main -o dist/verify-macos
+      - name: Pass verification tool separately from the reader
+        if: runner.os == 'macOS'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: verify-macos
+          path: dist/verify-macos
+          retention-days: 1
+          if-no-files-found: error
+
+  macos-26:
+    needs: native
+    runs-on: macos-26
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: Bloodslide-macos-15
+          path: dist
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: verify-macos
+          path: dist
+      - name: Verify macOS 15 archive without installing dependencies
+        run: |
+          chmod +x dist/verify-macos
+          dist/verify-macos verify
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: screenshots-macos-26
+          path: dist/中文 路径/*.png
+          if-no-files-found: ignore

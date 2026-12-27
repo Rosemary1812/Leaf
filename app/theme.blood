@@ -1,152 +1,87 @@
 namespace leaf
 
 // Each palette supplies foreground/background pairs for the whole window.
+@derive(Copy)
 struct Palette {
-    paper: str
-    side: str
-    toolbar: str
-    fg: str
-    ink: str
-    detail: str
-    emphasis: str
-    selected: str
-    hover: str
-    rule: str
-    band: str
-    hit: str
-    hit_text: str
+    paper: ui.Color
+    side: ui.Color
+    toolbar: ui.Color
+    fg: ui.Color
+    ink: ui.Color
+    detail: ui.Color
+    emphasis: ui.Color
+    selected: ui.Color
+    hover: ui.Color
+    rule: ui.Color
+    band: ui.Color
+    hit: ui.Color
+    hit_text: ui.Color
 }
 
-fn palette(s: App) -> Palette {
-    let plum = s.plum
-    let night = s.dark
+fn palette(plum: bool, night: bool) -> Palette {
     if plum && night {
-        Palette { paper: "#25191f", side: "#301f29", toolbar: "#2c1d26", fg: "#eddee6", ink: "#fff2f8", detail: "#dcbbcf", emphasis: "#ffb3d2", selected: "#5b3249", hover: "#432c3a", rule: "#543848", band: "#36242f", hit: "#f6bad6", hit_text: "#481c36" }
+        Palette {
+            paper: ui.Color.from_rgb(0x25191f, 1.0),
+            side: ui.Color.from_rgb(0x301f29, 1.0),
+            toolbar: ui.Color.from_rgb(0x2c1d26, 1.0),
+            fg: ui.Color.from_rgb(0xeddee6, 1.0),
+            ink: ui.Color.from_rgb(0xfff2f8, 1.0),
+            detail: ui.Color.from_rgb(0xdcbbcf, 1.0),
+            emphasis: ui.Color.from_rgb(0xffb3d2, 1.0),
+            selected: ui.Color.from_rgb(0x5b3249, 1.0),
+            hover: ui.Color.from_rgb(0x432c3a, 1.0),
+            rule: ui.Color.from_rgb(0x543848, 1.0),
+            band: ui.Color.from_rgb(0x36242f, 1.0),
+            hit: ui.Color.from_rgb(0xf6bad6, 1.0),
+            hit_text: ui.Color.from_rgb(0x481c36, 1.0)
+        }
     } else if night {
-        Palette { paper: "#1c1c1c", side: "#252525", toolbar: "#222222", fg: "#e3e3e3", ink: "#fafafa", detail: "#c6c6c6", emphasis: "#f6f6f6", selected: "#454545", hover: "#373737", rule: "#424242", band: "#2c2c2c", hit: "#eeeeee", hit_text: "#181818" }
+        Palette {
+            paper: ui.Color.from_rgb(0x1c1c1c, 1.0),
+            side: ui.Color.from_rgb(0x252525, 1.0),
+            toolbar: ui.Color.from_rgb(0x222222, 1.0),
+            fg: ui.Color.from_rgb(0xe3e3e3, 1.0),
+            ink: ui.Color.from_rgb(0xfafafa, 1.0),
+            detail: ui.Color.from_rgb(0xc6c6c6, 1.0),
+            emphasis: ui.Color.from_rgb(0xf6f6f6, 1.0),
+            selected: ui.Color.from_rgb(0x454545, 1.0),
+            hover: ui.Color.from_rgb(0x373737, 1.0),
+            rule: ui.Color.from_rgb(0x424242, 1.0),
+            band: ui.Color.from_rgb(0x2c2c2c, 1.0),
+            hit: ui.Color.from_rgb(0xeeeeee, 1.0),
+            hit_text: ui.Color.from_rgb(0x181818, 1.0)
+        }
     } else if plum {
-        Palette { paper: "#fdf9fb", side: "#f4eaf0", toolbar: "#faf1f6", fg: "#482c3e", ink: "#4e2139", detail: "#68485b", emphasis: "#79254f", selected: "#e6cedc", hover: "#efdee8", rule: "#e5d4df", band: "#f5eaf1", hit: "#79254f", hit_text: "#fffafa" }
+        Palette {
+            paper: ui.Color.from_rgb(0xfdf9fb, 1.0),
+            side: ui.Color.from_rgb(0xf4eaf0, 1.0),
+            toolbar: ui.Color.from_rgb(0xfaf1f6, 1.0),
+            fg: ui.Color.from_rgb(0x482c3e, 1.0),
+            ink: ui.Color.from_rgb(0x4e2139, 1.0),
+            detail: ui.Color.from_rgb(0x68485b, 1.0),
+            emphasis: ui.Color.from_rgb(0x79254f, 1.0),
+            selected: ui.Color.from_rgb(0xe6cedc, 1.0),
+            hover: ui.Color.from_rgb(0xefdee8, 1.0),
+            rule: ui.Color.from_rgb(0xe5d4df, 1.0),
+            band: ui.Color.from_rgb(0xf5eaf1, 1.0),
+            hit: ui.Color.from_rgb(0x79254f, 1.0),
+            hit_text: ui.Color.from_rgb(0xfffafa, 1.0)
+        }
     } else {
-        Palette { paper: "#ffffff", side: "#f5f5f5", toolbar: "#fafafa", fg: "#303030", ink: "#1c1c1c", detail: "#555555", emphasis: "#242424", selected: "#dedede", hover: "#eaeaea", rule: "#e1e1e1", band: "#f5f5f5", hit: "#303030", hit_text: "#ffffff" }
-    }
-}
-
-// GTK 3 style-provider data compiled into the executable, not a web document.
-fn stylesheet(p: Palette, size: u64) -> str {
-    """
-    #leaf, #bar, #surface, #canvas, #sheet, #page, #aside { background-color: ${p.paper}; color: ${p.fg}; }
-    #leaf *, #panel * {
-        font-family: "Segoe UI", "Microsoft YaHei UI", "PingFang SC", Inter, "Noto Sans CJK SC", sans-serif;
-        font-size: 14px; color: inherit; text-shadow: none; -gtk-icon-shadow: none;
-        outline-color: ${p.emphasis}; -gtk-icon-style: symbolic;
-    }
-    #leaf decoration { box-shadow: none; border-radius: 12px; background-color: ${p.toolbar}; border: 1px solid ${p.rule}; }
-    #bar {
-        background-image: none; background-color: ${p.toolbar}; border: none;
-        border-bottom: 1px solid ${p.rule}; box-shadow: none; padding: 0 13px; min-height: 49px;
-    }
-    #leaf button, #leaf entry {
-        background-image: none; background-color: transparent; box-shadow: none;
-        border: 0; padding: 0; border-radius: 8px; min-height: 0; min-width: 0;
-    }
-    #leaf button { padding: 6px 9px; min-height: 19px; }
-    #leaf button:hover, #leaf button:active { background-color: ${p.hover}; }
-    #leaf button:focus, #leaf entry:focus { outline: none; box-shadow: inset 0 0 0 2px ${p.emphasis}; }
-    #leaf button:disabled { opacity: .47; }
-    #leaf button.titlebutton { min-width: 18px; padding: 4px; }
-    #leaf #brand { font-size: 20px; font-weight: 700; letter-spacing: -0.55px; color: ${p.ink}; padding: 0 9px 0 7px; }
-    #leaf #title { font-weight: 600; color: ${p.ink}; font-size: 14px; }
-    #leaf #tool label { font-weight: 500; font-size: 13px; }
-    #bar #appearance, #bar #tool, #bar #moon { margin: 7px 0; color: ${p.emphasis}; padding: 6px 8px; min-width: 18px; }
-    #leaf #shelf { background-color: ${p.side}; border-right: 1px solid ${p.rule}; padding: 16px 14px 16px; }
-    #leaf #search { background-color: ${p.paper}; border: 1px solid ${p.rule}; padding: 5px 10px; min-height: 23px; color: ${p.fg}; font-size: 13px; }
-    #leaf #search image { color: ${p.detail}; }
-    #leaf #search:focus { border: 1px solid ${p.emphasis}; box-shadow: inset 0 0 0 1px ${p.emphasis}; }
-    #leaf #findbar { background-color: ${p.toolbar}; padding: 7px 14px; border-bottom: 1px solid ${p.rule}; }
-    #leaf #findentry { padding: 4px 9px; background: ${p.paper}; color: ${p.fg}; border: 1px solid ${p.rule}; min-height: 23px; }
-    #leaf #findentry:focus { border-color: ${p.emphasis}; box-shadow: none; }
-    #leaf #findbar #counter { padding: 0 6px; }
-    #leaf #search image, #leaf #findentry image { -gtk-icon-transform: scale(1.12); }
-    #leaf #search, #leaf #findentry { caret-color: ${p.ink}; }
-    #leaf #bar button:disabled { color: ${p.detail}; opacity: .40; }
-    #leaf #bar button:focus { box-shadow: none; outline: 1px solid ${p.detail}; outline-offset: -2px; }
-    #leaf #summary, #leaf #folder, #leaf #counter, #leaf #private, #leaf #info, #leaf #reading {
-        font-size: 12px; color: ${p.detail};
-    }
-    #leaf #summary { font-weight: 600; padding: 20px 8px 5px 9px; }
-    #leaf #folder { padding: 13px 9px 5px; font-weight: 600; }
-    #leaf #file, #leaf #current { padding: 7px 10px; margin: 1px 0; min-height: 20px; }
-    #leaf #file image { color: ${p.detail}; }
-    #leaf #current, #leaf #current:hover { background-color: ${p.selected}; color: ${p.emphasis}; }
-    #leaf #current label { font-weight: 600; }
-    #leaf #file:hover { background-color: ${p.hover}; }
-    #leaf #current { box-shadow: inset 3px 0 ${p.emphasis}; border-radius: 4px 7px 7px 4px; }
-    #leaf #current:focus { outline: 1px solid ${p.detail}; outline-offset: -2px; }
-    #leaf #file label, #leaf #current label { font-size: 14px; }
-    #leaf #search { border-radius: 7px; }
-    #leaf #folder, #leaf #summary { letter-spacing: 0.2px; }
-    #leaf #modes, #leaf #switches { padding: 3px; background-color: ${p.hover}; border-radius: 8px; margin: 12px 0; }
-    #leaf #modes { margin: 14px 0 0; }
-    #leaf #modes button { padding: 4px 2px; min-height: 18px; }
-    #leaf #appearance label { font-weight: 500; font-size: 16px; letter-spacing: -0.5px; }
-    #leaf #bookMeta, #leaf #empty, #leaf #clear label { font-size: 12px; color: ${p.detail}; font-weight: 400; }
-    #leaf #empty { padding: 12px 9px; }
-    #leaf #clear { margin-top: 20px; }
-    #leaf #chosen { background-color: ${p.paper}; color: ${p.emphasis}; border-radius: 6px; box-shadow: 0 1px 2px alpha(${p.ink},.08); }
-    #leaf #chosen label, #leaf #choice label { font-size: 13px; }
-    #leaf #chosen label { font-weight: 600; }
-    #leaf #notice { color: ${p.emphasis}; padding: 6px 10px; font-size: 13px; background-color: ${p.band}; }
-    #leaf #private { padding: 1px 7px; }
-    #leaf #focusrow { margin: 8px 0 0; }
-    #leaf #aside { padding: 36px 17px 22px 13px; border-left: 1px solid ${p.rule}; }
-    #leaf #contents { font-size: 13px; font-weight: 600; color: ${p.ink}; padding: 0 0 15px; }
-    #leaf #toc, #leaf #here { padding: 6px 5px 6px 14px; min-height: 22px; border-radius: 0; border-left: 2px solid ${p.rule}; color: ${p.detail}; }
-    #leaf #toc label, #leaf #here label { font-size: 13px; }
-    #leaf #here { color: ${p.emphasis}; border-left-color: ${p.emphasis}; }
-    #leaf #here label { font-weight: 600; }
-    #leaf #reading { padding: 15px 0 0; margin-top: 12px; border-top: 1px solid ${p.rule}; }
-    #leaf #sheet { padding: 34px 0 74px; }
-    #leaf #sheet label { font-size: ${size}px; color: ${p.fg}; padding: 8px 0; }
-    #leaf #sheet #h1 { color: ${p.ink}; font-size: ${size + 14}px; font-weight: 700; letter-spacing: -0.7px; padding: 0 0 8px; }
-    #leaf #sheet #h2 { color: ${p.ink}; font-size: ${size + 6}px; font-weight: 700; letter-spacing: -0.35px; padding: 22px 0 6px; }
-    #leaf #sheet #h3 { color: ${p.ink}; font-size: ${size + 2}px; font-weight: 600; padding: 18px 0 5px; }
-    #leaf #sheet #info { font-size: 13px; color: ${p.detail}; padding: 1px 0 18px; }
-    #leaf #sheet #item { padding: 4px 0 4px 5px; }
-    #leaf #sheet #quote { margin: 11px 0 9px; border-left: 3px solid ${p.emphasis}; padding: 4px 0 4px 16px; font-size: ${size - 1}px; color: ${p.detail}; }
-    #leaf #sheet #math { font-size: ${size+3}px; font-family: "STIX Two Math","DejaVu Serif","Noto Sans CJK SC",serif; padding: 16px 6px; color: ${p.ink}; }
-    #leaf #sheet #picture { padding: 12px 0; }
-    #leaf #sheet #picture #caption { color: ${p.detail}; font-size: 13px; padding: 8px 0 2px; }
-    #leaf #sheet #codeBox { background-color: ${p.band}; padding: 5px 8px 14px; margin: 9px 0; border-radius: 10px; }
-    #leaf #sheet #codeBox #lang { font-size: 12px; font-weight: 500; color: ${p.detail}; padding: 3px 10px; }
-    #leaf #sheet #codeBox #copy { padding: 5px 8px; min-height: 16px; color: ${p.detail}; }
-    #leaf #sheet #code { font-family: Consolas, "SF Mono", Menlo, "Liberation Mono", "Noto Sans Mono CJK SC", monospace; font-size: ${size - 2}px; background-color: ${p.band}; color: ${p.ink}; padding: 5px 10px 0; margin: 0; }
-    #leaf #sheet #th { background-color: ${p.band}; margin-top: 9px; }
-    #leaf #sheet #th label, #leaf #sheet #tr label { font-size: ${size - 2}px; border-bottom: 1px solid ${p.rule}; padding: 10px 12px; }
-    #leaf #sheet #th label { font-weight: 600; color: ${p.ink}; }
-    #leaf #sheet #rule { background-color: ${p.rule}; min-height: 1px; padding: 0; margin: 20px 0; }
-    #leaf #sheet link, #leaf #sheet link:visited { color: ${p.emphasis}; }
-    #leaf #sheet .found { background-color: alpha(${p.selected},0.5); }
-    #leaf #sheet .match { background-color: ${p.selected}; box-shadow: inset 0 -1px alpha(${p.emphasis},0.5); }
-    #panel { background-color: ${p.toolbar}; border: 1px solid ${p.rule}; border-radius: 13px; color: ${p.fg}; box-shadow: 0 4px 18px alpha(#000000,0.10); }
-    #panel #preferences { padding: 12px; }
-    #panel button { background: ${p.band}; border: 1px solid ${p.rule}; padding: 4px; min-width: 24px; min-height: 22px; border-radius: 8px; color: ${p.emphasis}; box-shadow: none; }
-    #panel button:hover { background: ${p.hover}; }
-    #panel button:focus { outline: none; box-shadow: inset 0 0 0 2px ${p.emphasis}; }
-    #panel #step label { font-size: 18px; }
-    #panel #param { font-size: 14px; font-weight: 500; color: ${p.ink}; }
-    #panel #value, #panel #reset label { font-size: 13px; }
-    #panel #reset { margin-top: 6px; background: ${p.paper}; }
-    #leaf selection { background-color: ${p.hit}; color: ${p.hit_text}; }
-    #leaf viewport, #leaf scrolledwindow { background: ${p.paper}; border: none; }
-    #leaf #shelf viewport, #leaf #shelf scrolledwindow { background: ${p.side}; }
-    #leaf scrollbar { background: transparent; }
-    #leaf scrollbar slider { background-color: alpha(${p.detail},0.34); min-width: 5px; }
-    """
-}
-
-fn apply_theme(css: W, p: Palette, size: u64) needs { Gtk } {
-    provide { std.mem.Arena } {
-        let data = std.ffi.CStr.from_str(stylesheet(p,size)) ?? c""
-        let _ = Gtk.css(css,data,-1,0)
+        Palette {
+            paper: ui.Color.from_rgb(0xffffff, 1.0),
+            side: ui.Color.from_rgb(0xf5f5f5, 1.0),
+            toolbar: ui.Color.from_rgb(0xfafafa, 1.0),
+            fg: ui.Color.from_rgb(0x303030, 1.0),
+            ink: ui.Color.from_rgb(0x1c1c1c, 1.0),
+            detail: ui.Color.from_rgb(0x555555, 1.0),
+            emphasis: ui.Color.from_rgb(0x242424, 1.0),
+            selected: ui.Color.from_rgb(0xdedede, 1.0),
+            hover: ui.Color.from_rgb(0xeaeaea, 1.0),
+            rule: ui.Color.from_rgb(0xe1e1e1, 1.0),
+            band: ui.Color.from_rgb(0xf5f5f5, 1.0),
+            hit: ui.Color.from_rgb(0x303030, 1.0),
+            hit_text: ui.Color.from_rgb(0xffffff, 1.0)
+        }
     }
 }

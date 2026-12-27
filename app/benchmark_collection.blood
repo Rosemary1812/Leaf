@@ -1,0 +1,73 @@
+namespace leaf
+
+// std.os.temp_dir creates a dot-prefixed directory, which a selection
+// must reject. Create its visible sibling exclusively under the same parent.
+priv fn visible_fixture() -> str needs { std.os.Libc, std.sys.Env } fails { std.os.Errno } {
+    let base = if std.os.windows() { std.sys.temp_dir() } else if std.os.macos() { "/private/tmp" } else { "/tmp" }
+    let dir = std.os.temp_dir(base,"bloodslide")?
+    defer { std.os.remove_all(dir) ?? () }
+    let path = dir.replace("\\","/")
+    let name = basename(path)
+    let parent = folder_name(path)
+    let root = "$parent/shelf$name"
+    std.os.mkdir(root,448)?
+    root
+}
+
+priv fn sample_collection(path: str) -> u64 needs { std.os.Libc } fails { std.os.Errno } {
+    std.os.mkdir(path,448)?
+    let bytes: u64 = 0
+    for i in 0..256 {
+        let body = "# 第${i}篇 中文阅读样本\n\n"
+        for j in 0..20 {
+            body.push("第 $j 段。")
+            for _ in 0..3 {
+                body.push("斜阳映照着宁静的湖面，我们靠在船舷静听风声，岸边一排排杨柳在光影之间轻轻摇动。")
+            }
+            body.push("\n\n")
+        }
+        if i%8==0 { body.push("图书馆中文\n") }
+        let fd = std.os.open_bytes("$path/记录-$i.md",std.sys.open_flags(.CreateNew),384)?
+        defer std.os.close_quiet(move fd)
+        std.os.write_all(fd,body)?
+        bytes+=body.len()
+    }
+    bytes
+}
+
+// Never invoke open_library here. Both the measured collection and its
+// persistent index live in the same fresh, private temporary directory.
+fn benchmark_collection() -> bool
+    needs { Sqlite, Files, std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.os.Libc, std.sys.Env } {
+    let root = visible_fixture() ?? ""
+    if root.is_empty() { return false }
+    defer { std.os.remove_all(root) ?? () }
+    let path = "$root/documents"
+    let bytes = sample_collection(path) ?? 0u64
+    if bytes==0 { return false }
+    let db = checked_database_path("$root/leaf")
+    if db.is_empty() { return false }
+    let store = init_store(db)
+    defer close_library(store)
+    if !library_persistent(store) { return false }
+
+    let start = std.sys.Clock.now()
+    let docs = imported(path,false,"")
+    let loaded = std.sys.Clock.now()
+    if docs.len()!=256 { return false }
+    index_docs(store,path,docs)
+    let indexed = std.sys.Clock.now()
+    if query_pages(store,path,"中文",false).count!=docs.len() { return false }
+    let fts_rows = query_pages(store,path,"图书馆",true).count
+    std.sys.Stdio.eprintln("collection docs=256 bytes=$bytes load_us=${(loaded-start)/1000} index_us=${(indexed-loaded)/1000} fts_rows=$fts_rows")
+    for q in ["中文","图书馆","图书馆中文","无此匹配"] {
+        let expected = find_docs(docs,q)
+        let at = std.sys.Clock.now()
+        for _ in 0..100 {
+            if search_docs(store,path,docs,q)!=expected { return false }
+        }
+        let done = std.sys.Clock.now()
+        std.sys.Stdio.eprintln("collection query=$q matches=${expected.len()} runs=100 avg_us=${(done-at)/100000}")
+    }
+    true
+}

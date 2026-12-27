@@ -1,0 +1,94 @@
+namespace leaf
+
+// ui.Color.from_rgb already decoded sRGB to linear light. Applying the
+// transfer curve again would overstate contrast for medium grays.
+priv fn relative_luminance(c: ui.Color) -> f64 {
+    0.2126*c.r.to_f64() + 0.7152*c.g.to_f64() + 0.0722*c.b.to_f64()
+}
+
+priv fn contrast_ratio(a: ui.Color, b: ui.Color) -> f64 {
+    let x = relative_luminance(a)+0.05
+    let y = relative_luminance(b)+0.05
+    if x>y { x/y } else { y/x }
+}
+
+priv fn check_theme_color(c: ui.Color, plum: bool) {
+    assert c.a==1.0
+    assert c.g<=std.num.max(c.r,c.b)
+    if !plum { assert c.r==c.g && c.g==c.b }
+}
+
+priv fn check_contrast(plum: bool, dark: bool) {
+    let p = palette(plum,dark)
+    let style = ArticleStyle { plum, dark }
+    let surfaces = [p.paper,p.side,p.toolbar,p.selected,p.hover,p.rule,p.band]
+    let text = [p.fg,p.ink,p.detail,p.emphasis]
+    assert (relative_luminance(p.fg)>relative_luminance(p.paper))==dark
+    for bg in surfaces {
+        check_theme_color(bg,plum)
+        for fg in text {
+            check_theme_color(fg,plum)
+            assert contrast_ratio(fg,bg)>=4.5
+        }
+    }
+    check_theme_color(p.hit,plum)
+    check_theme_color(p.hit_text,plum)
+    assert contrast_ratio(p.hit_text,p.hit)>=4.5
+
+    for flags in [book.KEYWORD,book.STRING,book.NUMBER,book.COMMENT] {
+        let token = code_color(flags,style,p)
+        check_theme_color(token,plum)
+        assert contrast_ratio(token,p.band)>=4.5
+        assert contrast_ratio(token,p.selected)>=4.5
+    }
+    // Flowchart labels sit on filled nodes or on paper inside a diamond.
+    // Edges, arrowheads and node borders use the detail color.
+    assert contrast_ratio(p.ink,p.band)>=4.5
+    assert contrast_ratio(p.ink,p.paper)>=4.5
+    assert contrast_ratio(p.detail,p.paper)>=3.0
+    assert contrast_ratio(p.detail,p.band)>=3.0
+}
+
+test "WCAG contrast reference colors" {
+    let white = ui.Color.from_rgb(0xffffff,1.0)
+    let black = ui.Color.from_rgb(0x000000,1.0)
+    let gray = ui.Color.from_rgb(0x777777,1.0)
+    assert contrast_ratio(black,white)>20.999
+    assert contrast_ratio(white,gray)>4.47 && contrast_ratio(white,gray)<4.48
+    assert contrast_ratio(gray,white)==contrast_ratio(white,gray)
+}
+
+test "WCAG contrast mono light" { check_contrast(false,false) }
+test "WCAG contrast mono dark" { check_contrast(false,true) }
+test "WCAG contrast plum light" { check_contrast(true,false) }
+test "WCAG contrast plum dark" { check_contrast(true,true) }
+
+// Compare the rounded contributions of each channel over white. The white
+// background contributes the same 255-alpha term to all three channels.
+priv fn composited_channel(channel: u8, alpha: u8) -> u32 {
+    (channel.to_u32()*alpha.to_u32()+127)/255
+}
+
+priv fn green_pixels(rgba: [u8]) -> u64 {
+    let count: u64 = 0
+    for i in 0..(rgba.len()/4) {
+        let j = i*4
+        let a = rgba[j+3]
+        let rb = std.num.max(rgba[j],rgba[j+2])
+        if composited_channel(rgba[j+1],a)>composited_channel(rb,a) { count+=1 }
+    }
+    count
+}
+
+test "screenshot palette" {
+    assert green_pixels([0u8,255,0,0, 12,12,12,255, 12,13,12,255])==1
+    provide { std.sys.Host } {
+        // An explicit path keeps default unit tests independent of UI capture.
+        let path = std.sys.Env.var("BLOODSLIDE_CONTRAST_PNG") ?? ""
+        if !path.is_empty() {
+            let data = std.sys.Fs.read_regular_bounded_nofollow(path,67_108_864)?
+            let screen = image.decode(data.view_of(),image.Caps {})?
+            assert green_pixels(screen.pixels.view_of())==0
+        }
+    }
+}

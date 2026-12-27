@@ -1,0 +1,148 @@
+namespace leaf
+
+fn file_dialog(folder: bool) -> Option<str> needs { ui.desktop.Host, std.sys.Process } {
+    if std.os.target() is .Linux { return linux_choose(folder) }
+    let options = ui.desktop.OpenFileOptions {
+        title: .Some(if folder { "打开文集" } else { "打开 Markdown" })
+        can_choose_files: !folder
+        can_choose_directories: folder
+        allowed_extensions: if folder { [] } else { ["md", "markdown"] }
+    }
+    match try ui.desktop.open_files(options) {
+        .Ok(.Some(files)) => if files.is_empty() { .Some("") } else { .Some(files[0].clone()) }
+        .Ok(.None) => .Some("")
+        .Err(_) => .None
+    }
+}
+
+fn on(mut s: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    if msg is .Focus(id) { cmds.focus(id); return move cmds }
+    if msg is .ToggleFull || (msg is .Escape && s.full && !s.within && s.query.is_empty() && s.sheet==.Closed) {
+        cmds.fullscreen()
+    }
+    s.actions.push(move msg)
+    move cmds
+}
+
+fn toggle_panel(mut s: App, left: bool) {
+    if left {
+        s.shelf = !s.shelf
+        if !s.full && s.width >= 760.0 { s.want_shelf = s.shelf }
+        if s.shelf && s.width < 970.0 { s.outline = false }
+    } else {
+        s.outline = !s.outline
+        if !s.full && s.width >= 970.0 { s.want_outline = s.outline }
+        if s.outline && s.width < 970.0 { s.shelf = false }
+    }
+}
+
+fn put_clipboard(mut s: App, win: ui.Window, text: str) needs { ui.WindowHost } {
+    if !s.offscreen && !text.is_empty() && !win.clipboard_write(text) { s.notice = "复制失败，请重试。" }
+}
+
+fn perform(mut s: App, mut win: ui.Window, move msg: Msg)
+    needs { Sqlite, Files, std.sys.Fs, std.os.Libc, ui.WindowHost, ui.desktop.Host, std.sys.Process } {
+    match move msg {
+        .Open(folder) => {
+            if file_dialog(folder) is .Some(path) {
+                let doc = if folder { "" } else { basename(path) }
+                open_selection(mut s, mut win, path, doc, false)
+            } else {
+                s.notice = if std.os.linux() { "没有可用的文件选择器。请安装 Zenity 或 KDialog，或从命令行指定路径。" }
+                    else { "未能打开文件选择器。" }
+            }
+        }
+        .Refresh => reload(mut s, mut win)
+        .Show(i) => show_doc(mut s, mut win, i)
+        .SavedRow(i) => {
+            if i >= s.saved.len() { return }
+            let root = s.saved[i].root.clone()
+            let path = s.saved[i].path.clone()
+            open_selection(mut s, mut win, root, path, false)
+        }
+        .Switch(section) => switch_section(mut s, mut win, section)
+        .ToggleStar => {
+            s.cleared = false
+            bookmark(s)
+            toggle_star(s.store, shelf_key(s), s.docs[s.doc].path)
+            update_shelf(mut s)
+        }
+        .AskClear => s.sheet = .Confirm
+        .ConfirmClear => clear_records(mut s)
+        .Travel(back) => travel(mut s, mut win, back)
+        .Jump(i) => {
+            remember_jump(mut s)
+            if metrics(s).page == 0.0 { read_page(mut s); reshape(mut s, mut win) }
+            reveal(mut s, i)
+        }
+        .Neighbour(back) => {
+            let i = s.doc
+            if back && i > 0 { show_doc(mut s, mut win, i-1) }
+            if !back && i+1 < s.docs.len() { show_doc(mut s, mut win, i+1) }
+        }
+        .ToggleShelf => { toggle_panel(mut s, true); reshape(mut s, mut win) }
+        .ToggleOutline => { toggle_panel(mut s, false); reshape(mut s, mut win) }
+        .ToggleFull => {
+            s.full = !s.full
+            adapt_panels(mut s)
+            reshape(mut s, mut win)
+        }
+        .Search => {
+            end_find(mut s, mut win)
+            if !s.shelf { toggle_panel(mut s, true); reshape(mut s, mut win) }
+            s.sheet = .Closed
+        }
+        .Find => { s.sheet = .Closed; begin_find(mut s, mut win) }
+        .Input(local, value) => edit_query(mut s, mut win, local, move value)
+        .EndFind => end_find(mut s, mut win)
+        .Next(back) => next_match(mut s, mut win, back)
+        .Escape => {
+            s.notice = ""
+            if s.sheet != .Closed { s.sheet = .Closed }
+            else if s.within { end_find(mut s, mut win) }
+            else if !s.query.is_empty() { edit_query(mut s, mut win, false, "") }
+            else if s.full { s.full = false; adapt_panels(mut s); reshape(mut s, mut win) }
+            else if metrics(s).page == 0.0 { read_page(mut s); reshape(mut s, mut win) }
+            else { clear_selection(mut s.article) }
+        }
+        .FormatSheet => s.sheet = if s.sheet == .Type { Sheet.Closed } else { Sheet.Type }
+        .Format(change) => {
+            adjust(mut s, change)
+            if change is .Night {
+                let _ = win.set_theme(if s.dark { .Dark } else { .Light })
+            }
+            reshape(mut s, mut win)
+        }
+        .Page(which) => {
+            let step = ui.engine.units(metrics(s).body * 0.86)
+            let y = if which == -2 { 0i64 } else if which == 2 { extent(s) }
+                else { s.page.offset() + which.to_i64() * step }
+            scroll(mut s, y)
+        }
+        .Scroll(delta) => {
+            let y = s.page.offset() + ui.engine.units(delta)
+            scroll(mut s, y)
+        }
+        .Scrollbar(ev) => {
+            let y = (ev.ratio_y().to_f64() * extent(s).to_f64()).to_i64()
+            scroll(mut s, y)
+        }
+        .ArticleDrag(i, ev) => {
+            if article_drag(mut s.article, i, ev) { follow(mut s, mut win, i) }
+        }
+        .CopyCode(i) => {
+            if i < s.docs[s.doc].blocks.len() && s.docs[s.doc].blocks[i].kind == "code" {
+                let text = s.docs[s.doc].blocks[i].text.clone()
+                put_clipboard(mut s, win, text)
+            }
+        }
+        .SelectAll => select_article(mut s.article, s.docs[s.doc].blocks)
+        .Copy => {
+            let text = article_selection(s.article, s.docs[s.doc].blocks)
+            put_clipboard(mut s, win, text)
+        }
+        .Dismiss => { s.sheet = .Closed; s.notice = "" }
+        .Quit => s.quit = true
+        .Focus(_) => ()
+    }
+}

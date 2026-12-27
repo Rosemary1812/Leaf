@@ -1,0 +1,125 @@
+namespace tools
+
+// The filename is a fixed ASCII relative path. Resource IDs are MAKEINTRESOURCE
+// values, not strings. Keep the manifest installed by Blood's MSVC linker.
+extern service Resources {
+    @target(os = "windows")
+    fn load(path: std.ffi.CStr, file: u64, flags: u32) -> u64 = "LoadLibraryExA"
+    @target(os = "windows")
+    fn find(module: u64, name: u64, kind: u64) -> u64 = "FindResourceA"
+    @target(os = "windows")
+    fn length(module: u64, info: u64) -> u32 = "SizeofResource"
+    @target(os = "windows")
+    fn data(module: u64, info: u64) -> u64 = "LoadResource"
+    @target(os = "windows")
+    fn lock(resource: u64) -> u64 = "LockResource"
+    @target(os = "windows")
+    fn release(module: u64) -> i32 = "FreeLibrary"
+    @target(os = "windows")
+    fn copy(@ptr mut target: [u8], source: u64, size: u64) -> u64 = "memcpy"
+    @target(os = "windows")
+    fn begin(file: std.ffi.CStr, clear: i32) -> u64 = "BeginUpdateResourceA"
+    @target(os = "windows")
+    fn update(handle: u64, kind: u64, id: u64, lang: u16, @ptr data: [u8], size: u32) -> i32 = "UpdateResourceA"
+    @target(os = "windows")
+    fn finish(handle: u64, discard: i32) -> i32 = "EndUpdateResourceA"
+}
+
+fn icon_group(bytes: [u8]) -> Vec<u8> fails { std.sys.IoError } {
+    if bytes.len() < 6 || std.bytes.load_u32_le(bytes,0) != 65536 { fail std.sys.io(.Invalid,"ICO header") }
+    let count = std.bytes.load_u16_le(bytes,4).to_u64()
+    let end = 6 + 16 * count
+    if count == 0 || end > bytes.len() { fail std.sys.io(.Invalid,"ICO directory") }
+    let group: Vec<u8> = []
+    for i in 0..6 { group.push(bytes[i]) }
+    for i in 0..count {
+        let at = 6 + 16 * i
+        let size = std.bytes.load_u32_le(bytes,at+8).to_u64()
+        let offset = std.bytes.load_u32_le(bytes,at+12).to_u64()
+        if size == 0 || offset < end || offset + size > bytes.len() {
+            fail std.sys.io(.Invalid,"ICO payload")
+        }
+        for j in 0..12 { group.push(bytes[at+j]) }
+        group.push_u16_le((i+1).to_u16())
+    }
+    group
+}
+
+fn embed_icon() needs { Resources, std.sys.Fs } fails { std.sys.IoError } {
+    if std.os.target() is .Windows {
+        let bytes = std.sys.Fs.read("windows/bloodslide.ico")?
+        let group = icon_group(bytes.view_of())?
+        let count = std.bytes.load_u16_le(group.view_of(),4).to_u64()
+        let handle = Resources.begin(c"dist/Bloodslide.exe",0)
+        if handle == 0 { fail std.sys.io(.Invalid,"BeginUpdateResource") }
+        let ok = for i in 0..count {
+            let at = 6 + 16 * i
+            let size = std.bytes.load_u32_le(bytes.view_of(),at+8)
+            let offset = std.bytes.load_u32_le(bytes.view_of(),at+12).to_u64()
+            let data = bytes.view_of()[offset..offset+size.to_u64()]
+            if Resources.update(handle,3,i+1,0,data,size) == 0 { break false }
+        } else { true }
+        if ok { ok = Resources.update(handle,14,1,0,group.view_of(),group.len().to_u32()) != 0 }
+        if Resources.finish(handle,if ok { 0 } else { 1 }) == 0 || !ok {
+            fail std.sys.io(.Invalid,"embed Windows icon")
+        }
+    }
+}
+
+fn redistributable(name: str) -> bool {
+    name.ends_with(".dll") && (name.starts_with("vcruntime14") ||
+        name.starts_with("msvcp14") || name.starts_with("concrt14"))
+}
+
+// Copy only the app-local CRT redistributables required by the actual executable.
+fn runtime_dlls(stage: str) needs { std.sys.Process, std.sys.Stdio, std.sys.Fs, std.sys.Env } fails { std.sys.IoError } {
+    let imports = output(["dumpbin.exe", "/nologo", "/dependents", WINDOWS])?
+    let root = std.sys.Env.var("VCToolsRedistDir") ?? ""
+    let system = std.sys.Env.var("SystemRoot") ?? ""
+    for line in imports.split("\n") {
+        let name = std.text.ascii_lower_str(line.trim())
+        if !name.ends_with(".dll") || name.starts_with("api-") || name.starts_with("ext-") { continue }
+        if redistributable(name) {
+            if root.is_empty() { fail std.sys.io(.NotFound,"VCToolsRedistDir") }
+            let found = for item in std.sys.Fs.list("${root}/x64")? {
+                if !item.name.starts_with("Microsoft.VC") || !item.name.ends_with(".CRT") { continue }
+                let path = "${root}/x64/${item.name}/${name}"
+                if std.sys.Fs.exists(path)? {
+                    let _ = std.sys.Fs.copy_file(path,"${stage}/${name}")?
+                    break true
+                }
+            } else { false }
+            if !found { fail std.sys.io(.NotFound,name) }
+        } else if !std.sys.Fs.exists("${system}/System32/${name}")? { fail std.sys.io(.NotFound,name) }
+    }
+}
+
+// Check the actual RT_MANIFEST after editbin and icon updates. Load as data
+// only: querying resources must not start a reader process or execute DLL code.
+fn check_manifest() needs { Resources } fails { std.sys.IoError } {
+    if std.os.target() is .Windows {
+        let module = Resources.load(c"dist/Bloodslide.exe",0,2)
+        if module == 0 { fail std.sys.io(.NotFound,WINDOWS) }
+        defer release_module(module)
+        let info = Resources.find(module,1,24)
+        if info == 0 { fail std.sys.io(.NotFound,"RT_MANIFEST") }
+        let size = Resources.length(module,info).to_u64()
+        if size == 0 || size > 65536 { fail std.sys.io(.Invalid,"RT_MANIFEST size") }
+        let resource = Resources.data(module,info)
+        if resource == 0 { fail std.sys.io(.Invalid,"LoadResource") }
+        let ptr = Resources.lock(resource)
+        if ptr == 0 { fail std.sys.io(.Invalid,"LockResource") }
+        let bytes = Vec.filled<u8>(size,0)
+        let _ = Resources.copy(mut bytes.slice_mut(0,size),ptr,size)
+        let xml = std.text.from_utf8_slice(bytes.view_of()) ?? ""
+        if !dpi_manifest(xml) { fail std.sys.io(.Invalid,"expected PerMonitorV2 manifest") }
+    }
+}
+
+priv fn release_module(module: u64) needs { Resources } {
+    if std.os.target() is .Windows { let _ = Resources.release(module) }
+}
+
+fn dpi_manifest(xml: str) -> bool {
+    xml.contains(">PerMonitorV2</dpiAwareness>") && xml.contains(">true/pm</dpiAware>")
+}

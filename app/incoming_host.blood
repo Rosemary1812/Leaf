@@ -1,0 +1,148 @@
+namespace leaf
+
+@derive(Copy) @repr(transparent)
+struct DropObject { priv word: u64 = 0 }
+
+extern service Incoming {
+    @target(os = "linux")
+    fn process() -> i32 = "getpid"
+    @target(os = "linux")
+    fn connect(display: u64, mut screen: i32) -> u64 = "xcb_connect"
+    @target(os = "linux")
+    fn disconnect(c: u64) = "xcb_disconnect"
+    @target(os = "linux")
+    fn broken(c: u64) -> i32 = "xcb_connection_has_error"
+    @target(os = "linux")
+    fn setup(c: u64) -> u64 = "xcb_get_setup"
+    @target(os = "linux")
+    fn screens(setup: u64) -> XScreen = "xcb_setup_roots_iterator"
+    @target(os = "linux")
+    fn advance(mut screen: XScreen) = "xcb_screen_next"
+    @target(os = "linux")
+    fn generate(c: u64) -> u32 = "xcb_generate_id"
+    @target(os = "linux")
+    fn create(c: u64, depth: u8, id: u32, parent: u32, x: i16, y: i16, w: u16, h: u16, border: u16, kind: u16, visual: u32, mask: u32, values: u64) -> u32 = "xcb_create_window"
+    @target(os = "linux")
+    fn intern(c: u64, exists: u8, size: u16, name: std.ffi.CStr) -> u32 = "xcb_intern_atom"
+    @target(os = "linux")
+    fn atom_reply(c: u64, seq: u32, err: u64) -> u64 = "xcb_intern_atom_reply"
+    @target(os = "linux")
+    fn property(c: u64, remove: u8, win: u32, prop: u32, kind: u32, offset: u32, size: u32) -> u32 = "xcb_get_property"
+    @target(os = "linux")
+    fn property_reply(c: u64, seq: u32, err: u64) -> u64 = "xcb_get_property_reply"
+    @target(os = "linux")
+    fn property_size(reply: u64) -> i32 = "xcb_get_property_value_length"
+    @target(os = "linux")
+    fn property_data(reply: u64) -> u64 = "xcb_get_property_value"
+    @target(os = "linux")
+    fn change(c: u64, mode: u8, win: u32, prop: u32, kind: u32, bits: u8, count: u32, mut value: u32) -> u32 = "xcb_change_property"
+    @target(os = "linux")
+    fn tree(c: u64, root: u32) -> u32 = "xcb_query_tree"
+    @target(os = "linux")
+    fn tree_reply(c: u64, seq: u32, err: u64) -> u64 = "xcb_query_tree_reply"
+    @target(os = "linux")
+    fn children(reply: u64) -> u64 = "xcb_query_tree_children"
+    @target(os = "linux")
+    fn child_count(reply: u64) -> i32 = "xcb_query_tree_children_length"
+    @target(os = "linux")
+    fn poll(c: u64) -> u64 = "xcb_poll_for_event"
+    @target(os = "linux")
+    fn send(c: u64, propagate: u8, dest: u32, mask: u32, @ptr event: [u8]) -> u32 = "xcb_send_event"
+    @target(os = "linux")
+    fn convert(c: u64, win: u32, sel: u32, kind: u32, prop: u32, time: u32) -> u32 = "xcb_convert_selection"
+    @target(os = "linux")
+    fn flush(c: u64) -> i32 = "xcb_flush"
+    @target(os = "linux")
+    fn copy_bytes(@ptr mut dst: [u8], src: u64, n: u64) -> u64 = "memcpy"
+    @target(os = "linux")
+    fn release(ptr: u64) = "free"
+
+    @target(os = "windows")
+    fn window(parent: u64, prev: u64, class_name: std.ffi.CStr, title: u64) -> u64 = "FindWindowExA"
+    @target(os = "windows")
+    fn owner(window: u64, pid: u64) -> u32 = "GetWindowThreadProcessId"
+    @target(os = "windows")
+    fn thread() -> u32 = "GetCurrentThreadId"
+    @target(os = "windows")
+    fn subclass(window: u64, proc: u64, id: u64, data: u64) -> i32 = "SetWindowSubclass"
+    @target(os = "windows")
+    fn forward(window: u64, message: u32, w: u64, l: u64) -> u64 = "DefSubclassProc"
+    @target(os = "windows")
+    fn accept(window: u64, yes: i32) = "DragAcceptFiles"
+    @target(os = "windows")
+    fn query(drop: u64, index: u32, @ptr mut buf: [u16], size: u32) -> u32 = "DragQueryFileW"
+    @target(os = "windows")
+    fn finish(drop: u64) = "DragFinish"
+    @target(os = "windows")
+    fn save(window: u64, key: std.ffi.CStr, data: u64) -> i32 = "SetPropA"
+    @target(os = "windows")
+    fn take(window: u64, key: std.ffi.CStr) -> u64 = "RemovePropA"
+    @c_symbol("bloodslide_drop_window")
+    fn win_proc() -> std.ffi.CFn<fn(u64,u32,u64,u64,u64,u64) -> u64>
+
+    @target(os = "macos")
+    fn class_word(name: std.ffi.CStr) -> u64 = "objc_getClass"
+    @target(os = "macos")
+    fn selector(name: std.ffi.CStr) -> u64 = "sel_registerName"
+    @target(os = "macos")
+    fn install(cls: DropObject, sel: u64, method: u64, types: std.ffi.CStr) -> u8 = "class_addMethod"
+    @target(os = "macos")
+    fn associate(obj: DropObject, key: u64, value: u64, policy: u64) = "objc_setAssociatedObject"
+    @target(os = "macos")
+    fn associated(obj: DropObject, key: u64) -> u64 = "objc_getAssociatedObject"
+    @target(os = "macos")
+    fn push() -> u64 = "objc_autoreleasePoolPush"
+    @target(os = "macos")
+    fn pop(pool: u64) = "objc_autoreleasePoolPop"
+    @c_symbol("bloodslide_open_files")
+    fn open_cb() -> std.ffi.CFn<fn(DropObject,u64,DropObject,DropObject) -> ()>
+    @c_symbol("bloodslide_drag_enter")
+    fn enter_cb() -> std.ffi.CFn<fn(DropObject,u64,DropObject) -> u64>
+    @c_symbol("bloodslide_drag_receive")
+    fn receive_cb() -> std.ffi.CFn<fn(DropObject,u64,DropObject) -> u8>
+
+    @c_symbol("bloodslide_menu_command")
+    fn menu_cb() -> std.ffi.CFn<fn(DropObject,u64,DropObject) -> ()>
+    @objc("mainMenu") fn main_menu(app: DropObject) -> Option<DropObject>
+    @objc("delegate") fn delegate(app: DropObject) -> Option<DropObject>
+    @objc("styleMask") fn style(window: DropObject) -> u64
+    @objc("alloc") fn alloc(cls: DropObject) -> DropObject
+    @objc("initWithTitle:") fn init_menu(menu: DropObject, title: DropObject) -> DropObject
+    @objc("autorelease") fn autorelease(obj: DropObject) -> DropObject
+    @objc("insertItemWithTitle:action:keyEquivalent:atIndex:")
+    fn insert(menu: DropObject, title: DropObject, action: u64, key: DropObject, index: i64) -> DropObject
+    @objc("setSubmenu:") fn submenu(item: DropObject, menu: DropObject)
+    @objc("addItemWithTitle:action:keyEquivalent:")
+    fn add(menu: DropObject, title: DropObject, action: u64, key: DropObject) -> DropObject
+    @objc("setTag:") fn set_tag(item: DropObject, tag: i64)
+    @objc("tag") fn tag(item: DropObject) -> i64
+    @objc("setTarget:") fn target(item: DropObject, delegate: DropObject)
+    @objc("setKeyEquivalentModifierMask:") fn modifiers(item: DropObject, flags: u64)
+    @objc("array") fn empty_list(cls: DropObject) -> DropObject
+    @objc("addObject:") fn append(list: DropObject, item: DropObject)
+    @objc("removeObjectAtIndex:") fn remove_at(list: DropObject, index: u64)
+
+    @objc("sharedApplication") fn app(cls: DropObject) -> DropObject
+    @objc("replyToOpenOrPrint:") fn reply(app: DropObject, code: u64)
+    @objc("windows") fn windows(app: DropObject) -> DropObject
+    @objc("contentView") fn content(win: DropObject) -> Option<DropObject>
+    @objc("subviews") fn views(view: DropObject) -> DropObject
+    @objc("isKindOfClass:") fn instance(obj: DropObject, cls: DropObject) -> u8
+    @objc("registerForDraggedTypes:") fn register(view: DropObject, types: DropObject)
+    @objc("arrayWithObject:") fn array(cls: DropObject, obj: DropObject) -> DropObject
+    @objc("stringWithUTF8String:") fn string(cls: DropObject, text: std.ffi.CStr) -> DropObject
+    @objc("count") fn count(items: DropObject) -> u64
+    @objc("objectAtIndex:") fn at(items: DropObject, idx: u64) -> DropObject
+    @objc("draggingPasteboard") fn board(sender: DropObject) -> DropObject
+    @objc("pasteboardItems") fn items(board: DropObject) -> Option<DropObject>
+    @objc("stringForType:") fn value(item: DropObject, kind: DropObject) -> Option<DropObject>
+    @objc("URLWithString:") fn url(cls: DropObject, text: DropObject) -> Option<DropObject>
+    @objc("isFileURL") fn file(url: DropObject) -> u8
+    @objc("path") fn path(url: DropObject) -> Option<DropObject>
+    @objc("getFileSystemRepresentation:maxLength:") fn path_bytes(path: DropObject, @ptr mut bytes: [u8], cap: u64) -> u8
+}
+
+// 64-bit xcb_screen_iterator_t. The X11 client is independent of pkg/ui's
+// private connection, so polling it cannot consume the reader's input events.
+@repr(C) @derive(Copy)
+struct XScreen { data: u64, remaining: i32, index: i32 }

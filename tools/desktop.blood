@@ -1,0 +1,178 @@
+namespace tools
+
+// CI test dependency only. Route keys to the current process's own window;
+// no global keyboard injection or accessibility permission is needed.
+@repr(transparent) @derive(Copy)
+pub struct DesktopObject { priv word: u64 = 0 }
+
+@repr(C) @derive(Copy)
+pub struct EventPoint { x: f64 = 0.0, y: f64 = 0.0 }
+
+pub extern service DesktopDriver {
+    @target(os = "linux")
+    fn pid() -> i32 = "getpid"
+
+    @target(os = "windows")
+    fn window(parent: u64, prev: u64, class_name: std.ffi.CStr, title: u64) -> u64 = "FindWindowExA"
+    @target(os = "windows")
+    fn owner(window: u64, pid: u64) -> u32 = "GetWindowThreadProcessId"
+    @target(os = "windows")
+    fn thread() -> u32 = "GetCurrentThreadId"
+    @target(os = "windows")
+    fn dpi(window: u64) -> u32 = "GetDpiForWindow"
+    @target(os = "windows")
+    fn keyboard(@ptr mut state: [u8]) -> i32 = "GetKeyboardState"
+    @target(os = "windows")
+    fn set_keyboard(@ptr state: [u8]) -> i32 = "SetKeyboardState"
+    @target(os = "windows")
+    fn send(window: u64, msg: u32, key: u64, param: u64) -> u64 = "SendMessageW"
+
+    @target(os = "macos")
+    fn push() -> u64 = "objc_autoreleasePoolPush"
+    @target(os = "macos")
+    fn pop(pool: u64) = "objc_autoreleasePoolPop"
+    @objc_class("NSApplication") fn ns_app() -> DesktopObject
+    @objc_class("NSString") fn ns_string() -> DesktopObject
+    @objc_class("NSEvent") fn ns_event() -> DesktopObject
+    @objc("sharedApplication") fn app(cls: DesktopObject) -> DesktopObject
+    @objc("orderedWindows") fn windows(app: DesktopObject) -> DesktopObject
+    @objc("firstObject") fn first(windows: DesktopObject) -> Option<DesktopObject>
+    @objc("windowNumber") fn number(window: DesktopObject) -> i64
+    @objc("backingScaleFactor") fn scale(window: DesktopObject) -> f64
+    @objc("stringWithUTF8String:") fn string(cls: DesktopObject, key: std.ffi.CStr) -> DesktopObject
+    @objc("keyEventWithType:location:modifierFlags:timestamp:windowNumber:context:characters:charactersIgnoringModifiers:isARepeat:keyCode:")
+    fn event(cls: DesktopObject, kind: u64, move point: EventPoint, flags: u64, time: f64, window: i64,
+        context: u64, chars: DesktopObject, plain: DesktopObject, repeat: u8, key: u16) -> Option<DesktopObject>
+    @objc("postEvent:atStart:") fn post(app: DesktopObject, event: DesktopObject, start: u8)
+}
+
+priv fn test_hwnd() -> u64 needs { DesktopDriver } {
+    if std.os.target() is .Windows {
+        let hwnd = 0u64
+        loop {
+            hwnd = DesktopDriver.window(0,hwnd,c"BloodUiWindowClass",0)
+            if hwnd == 0 || DesktopDriver.owner(hwnd,0) == DesktopDriver.thread() { return hwnd }
+        }
+    }
+    0
+}
+
+pub fn desktop_scale() -> f64 needs { DesktopDriver } {
+    if std.os.target() is .Windows {
+        let hwnd = test_hwnd()
+        if hwnd != 0 { return DesktopDriver.dpi(hwnd).to_f64()/96.0 }
+    }
+    if std.os.target() is .MacOs {
+        let pool = DesktopDriver.push()
+        defer DesktopDriver.pop(pool)
+        let app = DesktopDriver.app(DesktopDriver.ns_app())
+        if DesktopDriver.first(DesktopDriver.windows(app)) is .Some(window) { return DesktopDriver.scale(window) }
+    }
+    0.0
+}
+
+@derive(Copy)
+struct Stroke {
+    mac: u16
+    win: u64
+    text: bool = false
+}
+
+priv fn stroke(name: str) -> Option<Stroke> {
+    if name == "Return" { return .Some(Stroke { mac: 36, win: 13 }) }
+    if name == "Escape" { return .Some(Stroke { mac: 53, win: 27 }) }
+    if name == "PageDown" { return .Some(Stroke { mac: 121, win: 34 }) }
+    if name == "PageUp" { return .Some(Stroke { mac: 116, win: 33 }) }
+    if name == "=" { return .Some(Stroke { mac: 24, win: 187 }) }
+    if name == "-" { return .Some(Stroke { mac: 27, win: 189 }) }
+    if name.len() != 1 { return .None }
+    let letters = "abcdefghijklmnopqrstuvwxyz"
+    let codes: Vec<u16> = [0,11,8,2,14,3,5,4,34,38,40,37,46,45,31,35,12,15,1,17,32,9,13,7,16,6]
+    if (try letters.find(name)) is .Ok(i) {
+        return .Some(Stroke { mac: codes[i], win: 65+i, text: true })
+    }
+    .None
+}
+
+priv fn mac_chars(name: str) -> str {
+    if name == "Return" { "\r" }
+    else if name == "Escape" { "\x1b" }
+    else if name == "PageDown" { "\u{f72d}" }
+    else if name == "PageUp" { "\u{f72c}" }
+    else { name.clone() }
+}
+
+priv fn post_mac(name: str, key: Stroke, primary: bool) -> bool needs { DesktopDriver } {
+    if std.os.target() is .MacOs {
+        let pool = DesktopDriver.push()
+        defer DesktopDriver.pop(pool)
+        let app = DesktopDriver.app(DesktopDriver.ns_app())
+        let window = DesktopDriver.first(DesktopDriver.windows(app)) ?? DesktopObject {}
+        if window.word == 0 { return false }
+        let number = DesktopDriver.number(window)
+        let modifiers = if primary { 1048576u64 } else { 0u64 }
+        provide { std.mem.Arena } {
+            let text = (try std.ffi.CStr.from_str(mac_chars(name))).unwrap_or(c"")
+            let chars = DesktopDriver.string(DesktopDriver.ns_string(),text)
+            for kind in [10u64,11] {
+                let ev = DesktopDriver.event(DesktopDriver.ns_event(),kind,EventPoint {},modifiers,0.0,
+                    number,0,chars,chars,0,key.mac) ?? DesktopObject {}
+                if ev.word == 0 { return false }
+                DesktopDriver.post(app,ev,0)
+            }
+        }
+        return true
+    }
+    false
+}
+
+priv fn send_windows(key: Stroke, primary: bool) -> bool needs { DesktopDriver } {
+    if std.os.target() is .Windows {
+        let hwnd = test_hwnd()
+        if hwnd == 0 { return false }
+        let saved = Vec.filled<u8>(256,0)
+        if DesktopDriver.keyboard(mut saved.slice_mut(0,256)) == 0 { return false }
+        // GetKeyState reads the calling thread's queue state. Restore it before
+        // dispatching any subsequent frame or returning to the test runner.
+        let state = Vec.filled<u8>(256,0)
+        if primary { state[17] = 128 }
+        if DesktopDriver.set_keyboard(state.view_of()) == 0 { return false }
+        let _ = DesktopDriver.send(hwnd,256,key.win,1)
+        if key.text && !primary { let _ = DesktopDriver.send(hwnd,258,key.win+32,1) }
+        let _ = DesktopDriver.send(hwnd,257,key.win,0xc0000001)
+        return DesktopDriver.set_keyboard(saved.view_of()) != 0
+    }
+    false
+}
+
+priv fn send_x11(name: str, primary: bool) -> bool needs { DesktopDriver, std.sys.Process } {
+    if std.os.target() is .Linux {
+        let command = std.sys.command("xdotool")
+        let key = if name == "=" { "equal" } else if name == "-" { "minus" }
+            else if name == "PageDown" { "Next" } else if name == "PageUp" { "Prior" } else { name.clone() }
+        let combo = if primary { "ctrl+${key}" } else { key }
+        for arg in ["search","--onlyvisible","--pid","${DesktopDriver.pid()}","key","--window","%1",combo] {
+            std.sys.arg(mut command,arg)
+        }
+        match try std.sys.Process.run_status(command) {
+            .Ok(out) => return out.status is .Code(0)
+            .Err(_) => return false
+        }
+    }
+    false
+}
+
+pub fn desktop_key(name: str, primary: bool) -> bool needs { DesktopDriver, std.sys.Process } {
+    if stroke(name) is .Some(key) {
+        if std.os.macos() { return post_mac(name,key,primary) }
+        if std.os.windows() { return send_windows(key,primary) }
+        return send_x11(name,primary)
+    }
+    false
+}
+
+test "Native keyboard driver uses physical codes only for supported keys" {
+    assert stroke("f") is .Some(f) && f.win == 70 && f.mac == 3
+    assert stroke("k") is .Some(k) && k.win == 75 && k.mac == 40
+    assert stroke("") is .None && stroke("ctrl+q") is .None
+}

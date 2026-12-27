@@ -1,130 +1,168 @@
 namespace leaf
 
-fn load_settings(mut s: App) needs { Gtk, Library } {
-    if Gtk.native_frame()!=0 {
-        let w = std.num.min(16384,setting("window-width",0)).to_i32()
-        let h = std.num.min(16384,setting("window-height",0)).to_i32()
-        s.width = Gtk.restore(s.ui.window,w,h,if setting("maximized",0)==1 { 1 } else { 0 })
-        s.want_shelf = setting("sidebar",1)!=0
-        s.want_outline = setting("outline",1)!=0
-        s.shelf = s.want_shelf && s.width>=760
-        s.outline = s.want_outline && s.width>=970
-    }
-    s.plum = setting("plum",0) == 1
-    s.dark = setting("dark",0) == 1
-    s.size = std.num.min(26,std.num.max(14,setting("font-size",17)))
-    s.column = std.num.min(900,std.num.max(500,setting("column-width",700)))
-    s.spacing = std.num.min(5,setting("line-spacing",2))
+fn extent(s: App) -> i64 {
+    if s.tops.is_empty() { return 0 }
+    std.num.max(0, s.tops[s.tops.len()-1] - ui.engine.units(metrics(s).body))
 }
 
-fn save_window(s: App) needs { Gtk, Library } {
-    if Gtk.native_frame()==0 { return }
-    let w = Gtk.geometry(0)
-    let h = Gtk.geometry(1)
-    if w>0 && h>0 {
-        set_pref("window-width",w.to_u64())
-        set_pref("window-height",h.to_u64())
+fn progress(mut s: App) {
+    let y = s.page.offset()
+    let span = extent(s)
+    s.pct = saved_progress(y, span, s.pct)
+    if s.headings.is_empty() || y <= 0 { s.active = 0; return }
+    if y >= span { s.active = s.headings.len()-1; return }
+    let at = y + ui.engine.units(58.0)
+    let lo: u64 = 0
+    let hi = s.headings.len()
+    while lo < hi {
+        let mid = lo + (hi-lo)/2
+        if s.tops[s.headings[mid]] <= at { lo = mid + 1 }
+        else { hi = mid }
     }
-    set_pref("maximized",if Gtk.geometry(2)!=0 { 1 } else { 0 })
-    set_pref("sidebar",if s.want_shelf { 1 } else { 0 })
-    set_pref("outline",if s.want_outline { 1 } else { 0 })
+    s.active = if lo == 0 { 0u64 } else { lo-1 }
 }
 
-fn bookmark(s: App) needs { Library } {
-    if s.loaded && !s.cleared {
-        remember(shelf_key(s),s.docs[s.doc].path,s.pct)
+fn scroll(mut s: App, y: i64) {
+    s.pinned = .None
+    let _ = s.page.scroll_to(y)
+    progress(mut s)
+}
+
+// Sizes and prefix sums use the same 1/64 logical point unit as VList.
+// Explicit outline/search jumps outrank a previous position during reflow.
+fn reveal(mut s: App, i: u64) {
+    if i >= s.page.len() { return }
+    let y = s.tops[i] - ui.engine.units(20.0)
+    scroll(mut s, y)
+    s.pinned = .Some(i)
+    for j in 0..s.headings.len() {
+        if s.headings[j] == i { s.active = j; break }
     }
 }
 
-fn format_action(mut s: App,id: u32) needs { Gtk, Library } {
-    if id == FORMAT {
-        Gtk.popup(s.ui.panel)
-        return
+fn arrange(mut s: App) {
+    let n = s.docs[s.doc].blocks.len()
+    let heights: Vec<i64> = []
+    let heads: Vec<bool> = []
+    let tops: Vec<i64> = [0i64]
+    let headings: Vec<u64> = []
+    let total: i64 = 0
+    for i in 0..n {
+        let h = ui.engine.height_units(article_height(s.article, i))
+        heights.push(h)
+        heads.push(false)
+        total += h
+        tops.push(total)
+        if s.docs[s.doc].blocks[i].kind == "heading" { headings.push(i) }
     }
-    let old_size = s.size
-    let old_column = s.column
-    let old_spacing = s.spacing
-    if id == WHEEL {
-        let size = s.size.to_i32() + Gtk.wheel_steps()
-        s.size = std.num.min(26,std.num.max(14,size)).to_u64()
-    }
-    if id == NIGHT {
-        s.dark = !s.dark
-        Gtk.frame(s.ui.window,if s.dark { 1 } else { 0 })
-    }
-    if id == MONO || id == PLUM { s.plum = id == PLUM }
-    if id == SMALLER && s.size > 14 { s.size -= 1 }
-    if id == LARGER && s.size < 26 { s.size += 1 }
-    if id == TIGHT && s.spacing > 0 { s.spacing -= 1 }
-    if id == LOOSE && s.spacing < 5 { s.spacing += 1 }
-    if id == NARROW && s.column > 500 { s.column = std.num.max(500,s.column - 50) }
-    if id == WIDE && s.column < 900 { s.column = std.num.min(900,s.column + 50) }
-    if id == RESET {
-        s.size = 17
-        s.spacing = 2
-        s.column = 700
-    }
-    if id == MONO || id == PLUM { set_pref("plum",if s.plum { 1 } else { 0 }) }
-    else if id == NIGHT { set_pref("dark",if s.dark { 1 } else { 0 }) }
-    else if old_size==s.size && old_column==s.column && old_spacing==s.spacing { return }
-    if old_size!=s.size || id==RESET { set_pref("font-size",s.size) }
-    if old_column!=s.column || id==RESET { set_pref("column-width",s.column) }
-    if old_spacing!=s.spacing || id==RESET { set_pref("line-spacing",s.spacing) }
-    theme(s)
-    resize_view(s)
-    // Rerender code and diagrams as well, since their colours are inlined.
-    repaint(mut s)
+    s.tops = move tops
+    s.headings = move headings
+    s.page = ui.VList.from(n, 0, heights, heads, metrics(s).body, 16.0)
 }
 
-fn repaint(mut s: App) needs { Gtk } {
-    s.waiting = true
-    s.restore = true
-    s.current_heading = 0
-    s.drawing_width = width_for(s)
-    s.layout = draw_article(s)
-    refresh_hits(s)
-    Gtk.later(REVEAL)
+fn restore_progress(mut s: App, pct: u64) {
+    s.pct = pct
+    let offset = progress_offset(pct, extent(s))
+    scroll(mut s, offset)
 }
 
-fn resume_scroll(mut s: App) needs { Gtk } {
-    if !s.waiting { return }
-    // Quartz may defer the first layout of a rebuilt article past the timer.
-    // Keep the intended progress or jump until its blocks have real coordinates.
-    if std.os.macos() && !s.layout.blocks.is_empty() && Gtk.allocated_or_notify(s.layout.blocks[0],REVEAL)==0 { return }
-    s.waiting = false
-    if s.restore {
-        let a = Gtk.get_scroll(s.ui.page)
-        let span = std.num.max(0.0,Gtk.max_value(a)-Gtk.page_size(a))
-        // GTK truncates fractional offsets. Round once so identical layouts stay put.
-        Gtk.restore_scroll(a,(span*s.pct.to_f64()/10000.0+0.5).to_u64().to_f64())
-        progress(mut s)
+fn reshape(mut s: App, mut win: ui.Window) needs { ui.WindowHost } {
+    if !s.loaded || metrics(s).page == 0.0 { return }
+    let style = article_style(s)
+    let pin = s.pinned
+    let first = s.page.shown().anchor
+    let offset = s.page.offset()
+    let within = if first < s.page.len() { offset-s.tops[first] } else { 0i64 }
+    let old_height = if first < s.page.len() { s.tops[first+1]-s.tops[first] } else { 1i64 }
+    let previous = s.pct
+    reflow_article(mut s.article, mut win, s.docs[s.doc].blocks, style)
+    arrange(mut s)
+    if pin is .Some(i) { reveal(mut s, i) }
+    else if offset == 0 || previous == 10000 || first >= s.page.len() { restore_progress(mut s, previous) }
+    else {
+        let h = s.tops[first+1]-s.tops[first]
+        let y = s.tops[first] + ((within.to_f64()/old_height.to_f64())*h.to_f64()).to_i64()
+        scroll(mut s, y)
+    }
+}
+
+fn resize_window(mut s: App, mut win: ui.Window, width: f32, height: f32) needs { ui.WindowHost } {
+    if width <= 0.0 || height <= 0.0 || (s.width == width && s.height == height) { return }
+    if !s.full {
+        if (s.width >= 760.0) != (width >= 760.0) { s.shelf = s.want_shelf && width >= 760.0 }
+        if (s.width >= 970.0) != (width >= 970.0) { s.outline = s.want_outline && width >= 970.0 }
+        if width < 970.0 && s.shelf { s.outline = false }
+    }
+    s.width = width
+    s.height = height
+    reshape(mut s, mut win)
+}
+
+fn read_page(mut s: App) {
+    if s.width < 620.0 { s.shelf = false; s.outline = false }
+}
+
+fn display(mut s: App, mut win: ui.Window, index: u64, same: bool, cleared: bool)
+    needs { Sqlite, Files, std.sys.Fs, std.os.Libc, ui.WindowHost } {
+    if index >= s.docs.len() { return }
+    s.notice = ""
+    s.sheet = .Closed
+    s.doc = index
+    s.loaded = true
+    s.cleared = cleared
+    if !same {
+        s.find_hit = 0
+        s.pct = position(s.store, shelf_key(s), s.docs[index].path)
+    }
+    bookmark(s)
+    update_shelf(mut s)
+    let keep = if same { s.hit } else { 0u64 }
+    matches_in_article(mut s, keep)
+    let style = article_style(s)
+    prepare_article(mut s.article, mut win, s.root, s.docs[index].path, s.docs[index].blocks, style)
+    arrange(mut s)
+    if !s.found.is_empty() {
+        let at = s.found[s.hit]
+        reveal(mut s, at)
     } else {
-        let i = s.pending
-        reveal(mut s,i)
+        let pct = s.pct
+        restore_progress(mut s, pct)
+    }
+    if !s.offscreen {
+        let file = basename(s.docs[index].path)
+        let _ = win.set_title("Bloodslide · $file")
     }
 }
 
-// Keep the current view on errors. Editors often replace a document with a rename.
-fn open_selection(mut s: App, path: str, requested: str, live: bool)
-    needs { Gtk, Library, std.sys.Fs, std.os.Libc } {
+fn show_doc(mut s: App, mut win: ui.Window, index: u64)
+    needs { Sqlite, Files, std.sys.Fs, std.os.Libc, ui.WindowHost } {
+    if index >= s.docs.len() { return }
+    read_page(mut s)
+    if s.loaded && index != s.doc { remember_jump(mut s) }
+    bookmark(s)
+    display(mut s, mut win, index, false, false)
+}
+
+// Only commit a new selection after every required file has been validated.
+// A transient read error during an atomic save leaves the previous book intact.
+fn open_selection(mut s: App, mut win: ui.Window, path: str, requested: str, live: bool)
+    needs { Sqlite, Files, std.sys.Fs, std.os.Libc, ui.WindowHost } {
     if path.is_empty() { return }
     let sample = path == "leaf:samples"
     let root = if sample { "" } else { absolute_path(path) }
-    let files = if sample { documents(samples()) } else if root.is_empty() { [] } else { imported(root,!requested.is_empty() && basename(root)==requested,if live { requested.clone() } else { "" }) }
+    let file_only = if live { s.file_only } else { !requested.is_empty() && basename(root)==requested }
+    let files = if sample { documents(samples()) } else if root.is_empty() { [] }
+        else { import_tracked(root, file_only, if live { requested.clone() } else { "" }, mut s.watch_seed) }
     if files.is_empty() {
-        note(s.ui,if live { shortcuts("文件暂时不可读，已保留上次内容。可按 Ctrl+R 重试。") }
-             else { "未打开文档。请检查路径、权限、文件大小和 UTF-8 编码。" })
+        s.notice = if live { shortcuts("文件暂时不可读，已保留上次内容。可按 Ctrl+R 重试。") }
+            else { "未打开文档。请检查路径、权限、文件大小和 UTF-8 编码。" }
         return
     }
     let i: u64 = 0
     if !requested.is_empty() {
         while i < files.len() && files[i].path != requested { i += 1 }
         if i == files.len() {
-            if !live {
-                note(s.ui,"此记录对应的文档已移动或不再可读。")
-                return
-            }
-            // The active document was removed but other files still exist.
+            if !live { s.notice = "此记录对应的文档已移动或不再可读。"; return }
             i = 0
         }
     }
@@ -133,101 +171,26 @@ fn open_selection(mut s: App, path: str, requested: str, live: bool)
         remember_jump(mut s)
         s.within = false
         s.find_text = ""
-        Gtk.set_entry(s.ui.find_entry,c"")
-        Gtk.visible(s.ui.find_bar,0)
+        s.query = ""
+        s.section = .Documents
     }
     let same = live && files[i].path == requested
     bookmark(s)
     s.loaded = false
     s.root = move root
     s.docs = move files
-    s.folder = if sample { "示例文集" } else if s.docs.len()==1 && basename(s.root)==s.docs[0].path {
-        "本地文档"
-    } else { basename(s.root) }
-    if !live {
-        s.section = DOCS
-        s.query = ""
-        Gtk.set_entry(s.ui.search,c"")
-    }
-    // A background save must not silently rebuild a library the reader just cleared.
+    s.file_only = !sample && s.watch_seed.snapshot.single is .Some(_)
+    s.folder = if sample { "示例文集" } else if s.file_only { "本地文档" } else { basename(s.root) }
     let keep_clear = live && s.cleared
-    if !keep_clear { index_docs(s.root,s.docs) }
-    watch_collection(s.root,s.docs)
-    display(mut s,i,0,Display { keep_clear: keep_clear, reloading: same })
-    if live && !same {
-        note(s.ui,"原文档已移除，已打开文集中的第一篇。")
-    }
+    if !keep_clear { index_docs(s.store, s.root, s.docs) }
+    display(mut s, mut win, i, same, keep_clear)
+    if live && !same { s.notice = "原文档已移除，已打开文集中的第一篇。" }
 }
 
-fn current_reload(mut s: App) needs { Gtk, Library, std.sys.Fs, std.os.Libc } {
+fn reload(mut s: App, mut win: ui.Window)
+    needs { Sqlite, Files, std.sys.Fs, std.os.Libc, ui.WindowHost } {
     if s.root.is_empty() { return }
     let root = s.root.clone()
     let path = s.docs[s.doc].path.clone()
-    open_selection(mut s,root,path,true)
-}
-
-fn library_action(mut s: App, id: u32) needs { Gtk, Library, std.sys.Fs, std.os.Libc } {
-    if id >= OPEN_SAVED {
-        let k = (id-OPEN_SAVED).to_u64()
-        if k < s.saved.len() {
-            let root = s.saved[k].root.clone()
-            let path = s.saved[k].path.clone()
-            open_selection(mut s,root,path,false)
-        }
-        return
-    }
-    if id == STAR {
-        s.cleared = false
-        bookmark(s)
-        toggle_star(shelf_key(s),s.docs[s.doc].path)
-    } else if id == CLEAR {
-        if Gtk.confirm_clear(s.ui.window)==0 { return }
-        if !clear_history() {
-            note(s.ui,"暂时无法清空阅读记录，请稍后重试。")
-            return
-        }
-        s.cleared = true
-        s.trail = []
-        s.ahead = []
-        navigation_buttons(s)
-        note(s.ui,"已清空阅读记录和本地索引。收藏仍会保留。")
-    } else {
-        if !s.shelf {
-            s.shelf = true
-            if s.width < 970 { s.outline = false }
-            resize_view(s)
-        }
-        bookmark(s)
-        if s.within { end_find(mut s) }
-        Gtk.set_entry(s.ui.search,c"")
-        search(mut s)
-        s.section = id
-    }
-    draw_files(mut s)
-}
-
-fn copy_code(s: App, i: u64) needs { Gtk } {
-    if i >= s.docs[s.doc].blocks.len() { return }
-    let b = s.docs[s.doc].blocks[i]
-    if b.kind != "code" { return }
-    provide { std.mem.Arena } {
-        let target = Gtk.clipboard(Gtk.atom(c"CLIPBOARD",0))
-        Gtk.copy_text(target,std.ffi.CStr.from_str(b.text) ?? c"",-1)
-    }
-}
-
-fn paging(mut s: App, id: u32) needs { Gtk, Library } {
-    if id == 54 || id == 55 {
-        if Gtk.cursor(s.ui.search) != 0 || Gtk.cursor(s.ui.find_entry) != 0 { return }
-        let k = s.doc
-        if id == 54 && k > 0 { show(mut s,k-1,0) }
-        if id == 55 && k+1 < s.docs.len() { show(mut s,k+1,0) }
-        return
-    }
-    let a = Gtk.get_scroll(s.ui.page)
-    let step = Gtk.page_size(a)*0.86
-    let dest = if id == 52 { 0.0 } else if id == 53 { Gtk.max_value(a) }
-        else if id == 50 { Gtk.value(a)-step } else { Gtk.value(a)+step }
-    Gtk.change(a,dest)
-    progress(mut s)
+    open_selection(mut s, mut win, root, path, true)
 }

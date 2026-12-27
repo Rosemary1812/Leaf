@@ -27,3 +27,44 @@ test "unsupported or cyclic Mermaid falls back to source" {
         assert (try flow_graph(src)).is_err()
     }
 }
+
+test "asset loads are bounded and a failed texture keeps its caption" {
+    let win = ui.Window.headless(.Light)
+    let article = Article {}
+    let blocks = book.parse("![水面](水面.jpg)")
+    provide { ui.WindowHost, Files, std.sys.Host, std.os.Libc } {
+        prepare_article(mut article,mut win,"","notes/a.md",blocks,ArticleStyle {})
+        assert article.photos.is_empty() && article.rows[0].lines.len() == 1
+        let budget: u64 = 16000000
+        assert upload_photo(mut win,b"%PDF",0,mut budget) is .None
+        assert budget == 16000000
+        release_article(mut article,mut win)
+        assert article.rows.is_empty()
+    }
+    let photo = Photo { block:0, w:2400.0, h:7200.0, id:ui.ImageId.none() }
+    let size = photo_size(photo,800.0)
+    assert size.h == 1200.0 && size.w == 400.0
+}
+
+test "texture limits are independent from input pixel limits" {
+    let (w,h) = texture_size(4000,4000)
+    assert w == 1200 && h == 1200
+    let (wide,short) = texture_size(8000,2000)
+    assert wide == 1600 && short == 400
+    let (slim,tall) = texture_size(1,16000000)
+    assert slim == 1 && tall == 1200
+    let (small,thumb) = texture_size(640,480)
+    assert small == 640 && thumb == 480
+}
+
+test "Blood codecs decode and shrink local PNG and JPEG before allocating a texture" {
+    let source = image.Image { w:3200, h:16, pixels:Vec.filled(3200*16*4,255u8) }
+    for bytes in [image.png_encode(source)?, image.jpeg_encode(source,85)?] {
+        assert decode_photo(bytes.view_of(),12799) is .None
+        if decode_photo(bytes.view_of(),12800) is .Some(decoded) {
+            assert decoded.w == 1600 && decoded.h == 8
+            assert decoded.pixels.len() == 4*12800
+        } else { assert false }
+        assert decode_photo(bytes.view_of()[0..24],12000000) is .None
+    }
+}

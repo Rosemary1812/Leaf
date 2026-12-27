@@ -1,0 +1,131 @@
+namespace tools
+
+const APP: str = "dist/Bloodslide.app"
+const BUNDLE: str = "Bloodslide.app/Contents/MacOS/Bloodslide"
+const BINARY: str = "dist/Bloodslide"
+const WINDOWS: str = "dist/Bloodslide.exe"
+
+fn archive() -> str {
+    if std.os.macos() { "dist/Bloodslide-macos-arm64.zip" }
+    else if std.os.windows() { "dist/Bloodslide-windows-x64.zip" }
+    else { "dist/Bloodslide-linux-x86_64.tar.gz" }
+}
+
+// Pass arguments directly. In particular, paths with spaces never enter a shell.
+fn output(argv: Vec<str>) -> str needs { std.sys.Process, std.sys.Stdio } fails { std.sys.IoError } {
+    let cmd = std.sys.command(argv[0])
+    for i in 1..argv.len() { std.sys.arg(mut cmd, argv[i]) }
+    let out = std.sys.Process.run_status(cmd)?
+    if !(out.status is .Code(0)) {
+        std.sys.Stdio.eprintln(std.text.join(argv, " "))
+        std.sys.Stdio.eprintln(out.stdout)
+        std.sys.Stdio.eprintln(out.stderr)
+        fail std.sys.io(.Invalid, "command failed: ${out.status}")
+    }
+    out.stdout.clone()
+}
+
+fn run(argv: Vec<str>) needs { std.sys.Process, std.sys.Stdio } fails { std.sys.IoError } {
+    let _ = output(argv)?
+}
+
+fn unused(path: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    if std.sys.Fs.exists(path)? { fail std.sys.io(.Exists, "move existing output first: ${path}") }
+}
+
+fn licenses(dir: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(dir)?
+    for filename in ["LICENSE", "THIRD-PARTY-NOTICES.md", "UNICODE-LICENSE.txt"] {
+        let _ = std.sys.Fs.copy_file("vendor/${filename}", "${dir}/${filename}")?
+    }
+}
+
+fn build() needs { Resources, std.sys.Process, std.sys.Stdio, std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all("dist")?
+    let path = if std.os.windows() { WINDOWS } else { BINARY }
+    run(["blood", "build", "leaf.main", "-o", path.clone()])?
+    if std.os.windows() {
+        run(["editbin.exe", "/nologo", "/subsystem:windows", WINDOWS])?
+        embed_icon()?
+        check_manifest()?
+    }
+    std.sys.Stdio.eprintln(path)
+}
+
+fn package_reader() needs { std.sys.Process, std.sys.Stdio, std.sys.Env, std.sys.Fs } fails { std.sys.IoError } {
+    let dest = archive()
+    unused(dest)?
+    if std.os.macos() {
+        mac_bundle()?
+        run(["ditto", "-c", "-k", "--keepParent", APP, dest])?
+    } else {
+        let stage = "dist/portable"
+        unused(stage)?
+        licenses("${stage}/Licenses")?
+        if std.os.windows() {
+            let _ = std.sys.Fs.copy_file(WINDOWS, "${stage}/Bloodslide.exe")?
+            runtime_dlls(stage)?
+            run(["tar.exe", "-a", "-cf", dest, "-C", stage, "."])?
+        } else {
+            let _ = std.sys.Fs.copy_file(BINARY, "${stage}/Bloodslide")?
+            bundle_gpu(stage)?
+            run(["tar", "-czf", dest, "-C", stage, "."])?
+        }
+    }
+    std.sys.Stdio.eprintln(archive())
+}
+
+fn verify() needs { std.sys.Process, std.sys.Stdio, std.sys.Fs } fails { std.sys.IoError } {
+    let dir = "dist/中文 路径"
+    unused(dir)?
+    std.sys.Fs.make_dir_all(dir)?
+    if std.os.macos() {
+        run(["ditto", "-x", "-k", archive(), dir.clone()])?
+        run(["codesign", "--verify", "--deep", "--strict", "${dir}/Bloodslide.app"])?
+    } else {
+        run([if std.os.windows() { "tar.exe" } else { "tar" }, "-xf", archive(), "-C", dir.clone()])?
+    }
+    let name = if std.os.macos() { BUNDLE } else if std.os.windows() { "Bloodslide.exe" } else { "Bloodslide" }
+    let exe = "${dir}/${name}"
+    if std.os.linux() { verify_gpu(exe,dir)? }
+    run([exe.clone(), "--help"])?
+    let images: Vec<Vec<u8>> = []
+    for sample in ["reading", "search", "dark"] {
+        let path = "${dir}/${sample}.png"
+        unused(path)?
+        run([exe.clone(), "--headless-render", path.clone(), sample.clone()])?
+        let png = std.sys.Fs.read(path)?
+        if !is_png(png.view_of()) { fail std.sys.io(.Invalid, path) }
+        for previous in images {
+            if previous == png { fail std.sys.io(.Invalid, "duplicated scene: ${sample}") }
+        }
+        images.push(move png)
+    }
+}
+
+fn is_png(data: [u8]) -> bool {
+    data.len() >= 57 && std.bytes.load_u32_le(data,0) == 0x474e5089 &&
+        std.bytes.load_u32_le(data,4) == 0x0a1a0a0d &&
+        std.bytes.load_u32_le(data,8) == 0x0d000000 &&
+        std.bytes.load_u32_le(data,16) != 0 && std.bytes.load_u32_le(data,20) != 0 &&
+        std.bytes.load_u32_le(data,12) == 0x52444849 &&
+        std.bytes.load_u32_le(data,data.len()-8) == 0x444e4549
+}
+
+fn execute(args: Vec<str>) needs { Resources, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError } {
+    if args.len() == 1 {
+        if args[0] == "build" { build()?; return }
+        if args[0] == "package" { package_reader()?; return }
+        if args[0] == "verify" { verify()?; return }
+    }
+    fail std.sys.io(.Invalid, "usage: blood run tools.main -- build | package | verify")
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+    provide { Resources } {
+        match try execute(std.os.args()) {
+            .Ok(_) => 0,
+            .Err(err) => { std.sys.Stdio.eprintln("${err}"); 1 }
+        }
+    }
+}

@@ -1,0 +1,89 @@
+namespace leaf
+
+// SQLite owns each handle. Only the application entry point closes its Store.
+// A failed file open falls back to a distinct, connection-local in-memory store.
+@derive(Copy) @repr(transparent)
+struct Database { priv handle: u64 = 0 }
+
+@derive(Copy) @repr(transparent)
+struct Statement { priv handle: u64 = 0 }
+
+@derive(Copy)
+struct Store {
+    priv db: Database = Database {}
+    priv persistent: bool = false
+}
+
+// prepare_v2 sets its output to NULL on errors (including unavailable FTS5).
+// Store the nullable ABI result as a plain C word, separate from handle values.
+@repr(C)
+struct HandleOut { raw: u64 = 0 }
+
+extern service Sqlite {
+    fn open(path: std.ffi.CStr, mut db: HandleOut, flags: i32, vfs: u64) -> i32 = "sqlite3_open_v2"
+    fn close(db: Database) -> i32 = "sqlite3_close_v2"
+    fn timeout(db: Database, ms: i32) -> i32 = "sqlite3_busy_timeout"
+    fn exec(db: Database, sql: std.ffi.CStr, callback: u64, context: u64, error: u64) -> i32 = "sqlite3_exec"
+    fn prepare(db: Database, sql: std.ffi.CStr, len: i32, mut stmt: HandleOut, tail: u64) -> i32 = "sqlite3_prepare_v2"
+    fn finish(s: Statement) -> i32 = "sqlite3_finalize"
+    fn step(s: Statement) -> i32 = "sqlite3_step"
+    fn bind_text(s: Statement, index: i32, text: std.ffi.CStr, len: i32, destroy: u64) -> i32 = "sqlite3_bind_text"
+    fn bind_number(s: Statement, index: i32, value: i64) -> i32 = "sqlite3_bind_int64"
+    fn number(s: Statement, col: i32) -> i64 = "sqlite3_column_int64"
+    fn text(s: Statement, col: i32) -> u64 = "sqlite3_column_text"
+    fn copy_bytes(@ptr mut dst: [u8], src: u64, n: u64) -> u64 = "memcpy"
+    fn bytes(s: Statement, col: i32) -> i32 = "sqlite3_column_bytes"
+}
+
+fn close_library(store: Store) needs { Sqlite } {
+    if store.db.handle != 0 { let _ = Sqlite.close(store.db) }
+}
+
+fn library_persistent(store: Store) -> bool {
+    store.persistent
+}
+
+priv fn execute(store: Store, sql: std.ffi.CStr) -> bool needs { Sqlite } {
+    store.db.handle != 0 && Sqlite.exec(store.db,sql,0,0,0) == 0
+}
+
+priv fn prepare_sql(store: Store, sql: std.ffi.CStr) -> Statement needs { Sqlite } {
+    let out = HandleOut {}
+    if store.db.handle==0 || Sqlite.prepare(store.db,sql,-1,mut out,0)!=0 { return Statement {} }
+    Statement { handle: out.raw }
+}
+
+priv fn finish(s: Statement) needs { Sqlite } {
+    let _ = Sqlite.finish(s)
+}
+
+priv fn bind_text(s: Statement, index: i32, text: str) -> bool needs { Sqlite } {
+    // SQLITE_TRANSIENT asks SQLite to copy the bytes before this arena is released.
+    provide { std.mem.Arena } {
+        if (try std.ffi.CStr.from_str(text)) is .Ok(value) {
+            return Sqlite.bind_text(s,index,value,-1,0xffff_ffff_ffff_ffff) == 0
+        }
+        false
+    }
+}
+
+priv fn bind_number(s: Statement, index: i32, n: u64) -> bool needs { Sqlite } {
+    n <= 0x7fff_ffff_ffff_ffff && Sqlite.bind_number(s,index,n.to_i64()) == 0
+}
+
+priv fn value(s: Statement, col: i32) -> u64 needs { Sqlite } {
+    let n = Sqlite.number(s,col)
+    if n < 0 { 0u64 } else { n.to_u64() }
+}
+
+priv fn read_column(s: Statement, col: i32) -> str needs { Sqlite } {
+    let ptr = Sqlite.text(s,col)
+    if ptr == 0 { return "" }
+    let n = Sqlite.bytes(s,col)
+    if n <= 0 || n > 4096 { return "" }
+    // SQLite guarantees n bytes through the next conversion, step or finalize.
+    let buf = Vec.filled<u8>(n.to_u64(),0)
+    let _ = Sqlite.copy_bytes(mut buf.items.slice_mut(0,n.to_u64()),ptr,n.to_u64())
+    if std.bytes.find_byte(buf.view_of(),0,n.to_u64(),0)<n.to_u64() { return "" }
+    std.text.from_utf8_slice(buf.view_of()) ?? ""
+}

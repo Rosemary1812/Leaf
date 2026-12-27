@@ -1,0 +1,294 @@
+namespace leaf
+
+@derive(Copy)
+priv struct MatchRange {
+    start: u64
+    end: u64
+}
+
+// Case conversion can change byte lengths, e.g. İ → i. Walk the two strings
+// one scalar at a time to translate match offsets back into the original text.
+priv fn original_offset(text: str, folded: str, mut from: u64, mut to: u64, stop: u64) -> u64 {
+    while from < stop && to < text.len() {
+        from += std.text.scalar_len(folded.byte(from))
+        to += std.text.scalar_len(text.byte(to))
+    }
+    to
+}
+
+priv fn search_spans(text: str, query: str, first: u64, limit: u64) -> Vec<MatchRange> {
+    if first >= limit || query.is_empty() { return [] }
+    let pad = 4*query.len()
+    let lo = if first > pad { first-pad } else { 0u64 }
+    let hi = std.num.min(limit+pad,text.len())
+    while lo > 0 && text.byte(lo) & 0xc0 == 0x80 { lo -= 1 }
+    while hi < text.len() && text.byte(hi) & 0xc0 == 0x80 { hi += 1 }
+    let source = text[lo..hi]
+    let folded = std.text.lower(source)
+    let needle = std.text.lower(query)
+    let results: Vec<MatchRange> = []
+    let from: u64 = 0
+    let to: u64 = 0
+    while from < folded.len() {
+        let hit = folded.find_from(needle,from) ?? break
+        let start = lo+original_offset(source,folded,mut from,mut to,hit)
+        let end = lo+original_offset(source,folded,mut from,mut to,hit+needle.len())
+        if end > first && start < limit { results.push(MatchRange { start, end }) }
+    }
+    results
+}
+
+priv fn paint_box(mut v: ui.View<Msg>, x: f32, y: f32, w: f32, h: f32, radius: f32, fill: ui.Color) {
+    let _ = v.paint_rect(ui.PaintRect { at:ui.Rect.new(x,y,w,h), fill, radius })
+}
+
+priv fn paint_words(mut v: ui.View<Msg>, words: str, at: ui.Rect, font: ui.Font, color: ui.Color) {
+    // The host uses a multiline text frame for tall rectangles. Each mark
+    // here is already shaped as one line, including small scripts in math.
+    let h = std.f32.min(at.h,font.effective_pt()*1.68)
+    let line = ui.Rect.new(at.x,at.y+(at.h-h)*0.5,at.w,h)
+    let _ = v.paint_text(words,ui.PaintText { at:line, font, color })
+}
+
+priv fn code_color(flags: u32, style: ArticleStyle, p: Palette) -> ui.Color {
+    if flags == 0 { return p.ink }
+    let night = style.dark
+    let ink: u32 = if style.plum {
+        if flags == book.KEYWORD { if night { 0xffb3d2 } else { 0x762453 } }
+        else if flags == book.STRING { if night { 0xe5c6fb } else { 0x5e3875 } }
+        else if flags == book.NUMBER { if night { 0xf0b6c1 } else { 0x852f44 } }
+        else { if night { 0xd3b8cb } else { 0x6a4a5e } }
+    } else {
+        if flags == book.KEYWORD { if night { 0xf8f8f8 } else { 0x222222 } }
+        else if flags == book.STRING { if night { 0xdedede } else { 0x454545 } }
+        else if flags == book.NUMBER { if night { 0xefefef } else { 0x343434 } }
+        else { if night { 0xc1c1c1 } else { 0x595959 } }
+    }
+    ui.Color.from_rgb(ink,1.0)
+}
+
+priv fn text_ink(b: book.Block, style: ArticleStyle, p: Palette, flags: u32, linked: bool) -> ui.Color {
+    if b.kind == "code" { return code_color(flags,style,p) }
+    if linked && flags & book.LINK != 0 { return p.emphasis }
+    if b.kind == "heading" || b.kind == "th" || b.kind == "math" || flags & book.BOLD != 0 { return p.ink }
+    if b.kind == "quote" || b.unavailable || !b.image.is_empty() { return p.detail }
+    p.fg
+}
+
+priv fn highlight_at(row: ArticleRow, line: TextLine, k: u64, i: u64, lo: Position, hi: Position,
+                     hits: Vec<MatchRange>, mut current: u64, active: bool) -> u8 {
+    let start = row.glyphs[k].start.to_u64()
+    let end = glyph_end(row,line,k)
+    if (i > lo.block || (i == lo.block && start >= lo.byte)) &&
+       (i < hi.block || (i == hi.block && start < hi.byte)) { return 2 }
+    while current < hits.len() && hits[current].end <= start { current += 1 }
+    if current < hits.len() && end > hits[current].start {
+        if active { 2u8 } else { 1u8 }
+    } else { 0u8 }
+}
+
+priv fn paint_run(mut v: ui.View<Msg>, row: ArticleRow, b: book.Block, style: ArticleStyle,
+                  p: Palette, line: TextLine, first: u64, stop: u64, marked: u8, linked: bool) {
+    let glyph = row.glyphs[first]
+    let flags = glyph.flags
+    let end = glyph_end(row,line,stop-1)
+    let x = glyph.x
+    let w = row.glyphs[stop-1].x+row.glyphs[stop-1].w-x
+    let h = row.step
+    let y = line.y
+    let pt = script_pt(row.pt,flags)
+    let ink = text_ink(b,style,p,flags,linked)
+    let band = std.f32.min(h,1.29*row.pt)
+    if marked != 0 {
+        let color = if marked == 2 { p.hit } else { p.selected }
+        paint_box(mut v,x,y+(h-band)*0.5,w,band,1.5,color)
+        if marked == 2 { ink = p.hit_text }
+    } else if flags & book.MONO != 0 {
+        paint_box(mut v,x-1.5,y+(h-band)*0.5,w+3.0,band,4.0,p.band)
+    }
+    if b.text.byte(glyph.start.to_u64()) == 9 { return }
+    let center = y+h*0.5
+    let offset = if flags & book.SUPER != 0 { -0.32*row.pt } else if flags & book.SUB != 0 { 0.24*row.pt } else { 0.0 }
+    let face = run_face(row,flags)
+    let words = b.text[glyph.start.to_u64()..end]
+    let rect = ui.Rect.new(x,y+offset,w+pt,h)
+    paint_words(mut v,words,rect,ui.Font.sized(pt,face),ink)
+    if flags & book.STRIKE != 0 { paint_box(mut v,x,center+offset,w,1.0,0.0,ink) }
+    if flags & book.OVERLINE != 0 { paint_box(mut v,x,center-0.53*row.pt,w,1.0,0.0,ink) }
+    if linked && flags & book.LINK != 0 { paint_box(mut v,x,center+offset+0.51*pt,w,1.0,0.0,ink) }
+}
+
+priv fn paint_rows(mut v: ui.View<Msg>, a: Article, row: ArticleRow, p: Palette,
+                   b: book.Block, i: u64, query: str, active: bool, linked: bool, top: f32, bottom: f32) {
+    if row.lines.is_empty() { return }
+    let first = first_line(row,top)
+    if first >= row.lines.len() { return }
+    let stop = if row.columns > 1 { row.lines.len() } else { std.num.min(row.lines.len(),first_line(row,bottom)+1) }
+    if stop <= first { return }
+    let start = if row.lines[first].first < row.lines[first].limit {
+        row.glyphs[row.lines[first].first].start.to_u64()
+    } else { row.lines[first].end }
+    let limit = row.lines[stop-1].end
+    v.describe(ui.READ_ONLY | ui.SELECTABLE,b.text[start..limit])
+    let hits = search_spans(b.text,query,start,limit)
+    let (lo,hi) = ordered_selection(a)
+    let current: u64 = 0
+    for j in first..stop {
+        let line = row.lines[j]
+        if line.y+row.step <= top || line.y >= bottom { continue }
+        let k = line.first
+        while k < line.limit {
+            let glyph = row.glyphs[k]
+            let marked = highlight_at(row,line,k,i,lo,hi,hits,mut current,active)
+            let next = k+1
+            if b.text.byte(glyph.start.to_u64()) != 9 {
+                while next < line.limit && row.glyphs[next].flags == glyph.flags &&
+                      b.text.byte(row.glyphs[next].start.to_u64()) != 9 &&
+                      highlight_at(row,line,next,i,lo,hi,hits,mut current,active) == marked {
+                    next += 1
+                }
+            }
+            paint_run(mut v,row,b,a.style,p,line,k,next,marked,linked)
+            k = next
+        }
+    }
+}
+
+priv fn edge_ends(graph: Flow, edge: FlowEdge) -> (ui.canvas.Pt,ui.canvas.Pt) {
+    let src = graph.nodes[edge.start].box
+    let dst = graph.nodes[edge.end].box
+    if graph.horizontal {
+        (ui.canvas.Pt { x:src.x+src.w, y:src.y+src.h*0.5 },
+         ui.canvas.Pt { x:dst.x, y:dst.y+dst.h*0.5 })
+    } else {
+        (ui.canvas.Pt { x:src.x+src.w*0.5, y:src.y+src.h },
+         ui.canvas.Pt { x:dst.x+dst.w*0.5, y:dst.y })
+    }
+}
+
+priv fn graph_edges(mut ctx: ui.canvas.Ctx, graph: Flow, p: Palette) {
+    let wire = ui.canvas.StrokeStyle { width:1.3, ink:p.detail }
+    for edge in graph.edges {
+        let (a,b) = edge_ends(graph,edge)
+        let st = wire
+        if edge.kind == 2 { st.dash_period = 8.0; st.dash_duty = 0.56 }
+        if edge.kind == 3 { st.width = 2.5 }
+        if graph.horizontal {
+            let mid = (a.x+b.x)*0.5
+            ctx.cubic_bezier(a,ui.canvas.Pt { x:mid, y:a.y },ui.canvas.Pt { x:mid, y:b.y },b,st)
+            if edge.kind != 1 {
+                ctx.line(ui.canvas.Pt { x:b.x-6.0, y:b.y-4.0 },b,wire)
+                ctx.line(ui.canvas.Pt { x:b.x-6.0, y:b.y+4.0 },b,wire)
+            }
+        } else {
+            let mid = (a.y+b.y)*0.5
+            ctx.cubic_bezier(a,ui.canvas.Pt { x:a.x, y:mid },ui.canvas.Pt { x:b.x, y:mid },b,st)
+            if edge.kind != 1 {
+                ctx.line(ui.canvas.Pt { x:b.x-4.0, y:b.y-6.0 },b,wire)
+                ctx.line(ui.canvas.Pt { x:b.x+4.0, y:b.y-6.0 },b,wire)
+            }
+        }
+    }
+    for node in graph.nodes {
+        if node.shape != 2 { continue }
+        let r = node.box
+        let left = ui.canvas.Pt { x:r.x, y:r.y+r.h*0.5 }
+        let top = ui.canvas.Pt { x:r.x+r.w*0.5, y:r.y }
+        let right = ui.canvas.Pt { x:r.x+r.w, y:left.y }
+        let bottom = ui.canvas.Pt { x:top.x, y:r.y+r.h }
+        ctx.line(left,top,wire)
+        ctx.line(top,right,wire)
+        ctx.line(right,bottom,wire)
+        ctx.line(bottom,left,wire)
+    }
+}
+
+priv fn graph_view(mut v: ui.View<Msg>, row: ArticleRow, p: Palette, width: f32, source: str) {
+    let graph = row.graph
+    v.describe(ui.READ_ONLY,source)
+    for edge in graph.edges {
+        if edge.label.is_empty() { continue }
+        let (a,b) = edge_ends(graph,edge)
+        let mid = row.top+(a.y+b.y)*0.5
+        let right = b.x+9.0
+        let bounds = if graph.horizontal {
+            let y = if b.y <= a.y { row.top+b.y-21.0 } else { row.top+b.y+3.0 }
+            ui.Rect.new(a.x,y,b.x-a.x,18.0)
+        } else if b.x < a.x {
+            ui.Rect.new(0.0,mid-10.0,b.x-9.0,20.0)
+        } else { ui.Rect.new(right,mid-10.0,width-right,20.0) }
+        let font = if graph.horizontal { ui.Font.aligned(12.0,ui.FACE_MEDIUM,.Center) }
+            else if b.x < a.x { ui.Font.aligned(12.0,ui.FACE_MEDIUM,.Right) }
+            else { ui.Font.sized(12.0,ui.FACE_MEDIUM) }
+        paint_words(mut v,edge.label,bounds,font,p.detail)
+    }
+    for node in graph.nodes {
+        let rect = node.box
+        rect.y += row.top
+        if node.shape != 2 {
+            let radius = if node.shape == 0 { 4.0 } else if node.shape == 1 { 10.0 } else { rect.h*0.5 }
+            let _ = v.paint_rect(ui.PaintRect { at:rect, fill:p.band, radius, border_w:1.0, border_color:p.detail })
+        }
+        paint_words(mut v,node.label,rect,ui.Font.aligned(14.0,ui.FACE_MEDIUM,.Center),p.ink)
+    }
+    v.spacer("before",.Fill,.Fixed { pt:row.top })
+    v.canvas_static("wires",ui.Size { w:width, h:graph.height }) { mut ctx => graph_edges(mut ctx,graph,p) }
+}
+
+priv fn code_header(mut v: ui.View<Msg>, row: ArticleRow, i: u64, p: Palette) {
+    v.spacer("before",.Fill,.Fixed { pt:row.top-31.0 })
+    let head = v.open_row("header",ui.Box { h:.Fixed { pt:26.0 }, justify:.End })
+    let button = v.style(ui.Style { radius:6.0, hover_bg:.Some(p.hover), pressed_bg:.Some(p.selected) })
+    v.row("copy",ui.Box { w:.Fixed(32.0), h:.Fixed(26.0), style:button }) { mut v =>
+        let _ = v.paint_rect(ui.PaintRect { at:ui.Rect.new(9.0,6.0,9.0,9.0), radius:2.0,
+                                             fill:ui.Color.clear(), border_w:1.6, border_color:p.detail })
+        let _ = v.paint_rect(ui.PaintRect { at:ui.Rect.new(14.0,11.0,9.0,9.0), radius:2.0,
+                                             fill:p.band, border_w:1.6, border_color:p.detail })
+    }
+    v.on_click(.CopyCode(i))
+    v.describe(0u8,"复制代码")
+    v.spacer("inset",.Fixed { pt:8.0 },.Fill)
+    v.end(move head)
+}
+
+fn article_block(mut v: ui.View<Msg>, a: Article, b: book.Block, i: u64, query: str, active: bool,
+                 linked: bool, top: f32, bottom: f32) {
+    if i >= a.rows.len() { return }
+    let row = a.rows[i]
+    let width = a.style.width
+    let p = palette(a.style.plum,a.style.dark)
+    let style = v.style(ui.Style { clip_children:true })
+    let g = v.open_col_ix(i,ui.Box { w:.Fixed { pt:width }, h:.Fixed { pt:row.height }, align:.Center, style })
+    if b.kind == "rule" {
+        paint_box(mut v,0.0,row.top,width,1.0,0.0,p.rule)
+    } else if !row.graph.nodes.is_empty() {
+        graph_view(mut v,row,p,width,b.text)
+    } else {
+        if b.kind == "quote" {
+            paint_box(mut v,0.0,row.top-4.0,3.0,row.bottom-row.top+8.0,1.5,p.emphasis)
+        } else if b.kind == "th" || b.kind == "tr" {
+            if b.kind == "th" { paint_box(mut v,0.0,row.top-10.0,width,row.bottom-row.top+20.0,0.0,p.band) }
+            paint_box(mut v,0.0,row.bottom+10.0,width,1.0,0.0,p.rule)
+        } else if b.kind == "code" {
+            paint_box(mut v,0.0,row.top-36.0,width,row.bottom-row.top+50.0,10.0,p.band)
+            let lang = if b.lang == "mermaid" { "Mermaid · 源码" } else if b.lang.is_empty() { "纯文本" } else { b.lang.clone() }
+            paint_words(mut v,lang,ui.Rect.new(18.0,row.top-31.0,width-80.0,26.0),ui.Font.sized(12.0,ui.FACE_MEDIUM),p.detail)
+        } else if b.kind == "heading" && b.level == 1 && i == 0 {
+            let chars = a.style.chars
+            let minutes = (chars+349)/350
+            paint_words(mut v,"$chars 字     ·     约 $minutes 分钟",ui.Rect.new(0.0,row.bottom+9.0,width,21.0),ui.Font.sized(13.5,ui.FACE_REGULAR),p.detail)
+        } else if b.unavailable || (!b.image.is_empty() && row.picture.is_none()) {
+            paint_words(mut v,"图片不可用",ui.Rect.new(0.0,row.top-22.0,width,21.0),ui.Font.aligned(13.0,ui.FACE_MEDIUM,.Center),p.detail)
+        }
+        paint_rows(mut v,a,row,p,b,i,query,active,linked,top,bottom)
+        if b.kind == "code" {
+            code_header(mut v,row,i,p)
+        } else if !row.picture.is_none() {
+            v.spacer("before",.Fill,.Fixed { pt:row.top-row.display.h-8.0 })
+            v.image("photo",row.display,row.picture)
+            v.describe(ui.READ_ONLY,b.text)
+        }
+    }
+    v.end(move g)
+    v.on_drag { ev => .Some(.ArticleDrag(i,ev)) }
+}

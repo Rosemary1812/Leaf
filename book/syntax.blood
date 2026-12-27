@@ -1,12 +1,5 @@
 namespace book
 
-/// Native code colors track the reader's independent palette and brightness.
-@derive(Copy)
-pub struct Style {
-    pub plum: bool = false
-    pub night: bool = false
-}
-
 // A small lexical display pass. No plugins, theme files or code execution.
 @derive(Copy)
 priv enum Lexer {
@@ -60,25 +53,6 @@ priv fn keyword(lang: Lexer, name: str) -> bool {
     words.contains(" $name ")
 }
 
-priv struct Ink {
-    keyword: str
-    string: str
-    number: str
-    comment: str
-}
-
-priv fn colors(plum: bool, night: bool) -> Ink {
-    if plum && night {
-        Ink { keyword: "#ffb3d2", string: "#e5c6fb", number: "#f0b6c1", comment: "#d3b8cb" }
-    } else if plum {
-        Ink { keyword: "#762453", string: "#5e3875", number: "#852f44", comment: "#6a4a5e" }
-    } else if night {
-        Ink { keyword: "#f8f8f8", string: "#dedede", number: "#efefef", comment: "#c1c1c1" }
-    } else {
-        Ink { keyword: "#222222", string: "#454545", number: "#343434", comment: "#595959" }
-    }
-}
-
 priv fn quoted(s: [u8], at: u64, lang: Lexer) -> u64 {
     let q = s[at]
     let triple = lang is .Python && at + 2 < s.len && s[at+1] == q && s[at+2] == q
@@ -107,64 +81,42 @@ priv fn number_end(s: [u8], at: u64) -> u64 {
     i
 }
 
-priv fn unstyled(bytes: [u8]) -> str {
-    let b = Block { kind: "code" }
-    literal(mut b, bytes)
-    b.markup
-}
-
-/// Color known lexical tokens using only fixed Pango attributes. Unrecognized
-/// languages, long listings and excessive token counts stay readable as text.
-pub fn highlight(source: str, lang: str, style: Style) -> str {
+/// The lexer reports fixed semantic roles. Themes choose colors at draw time.
+priv fn highlight(source: str, lang: str) -> Vec<Span> {
     let mode = lexer(lang)
     let s: [u8] = source
-    if mode is .Plain || s.len > 65536 { return unstyled(s) }
-    let ink = colors(style.plum, style.night)
+    if mode is .Plain || s.len > 65536 { return [] }
     let hash = mode is .Shell || mode is .Python
     let slash = !hash && !(mode is .Json)
-    let out = ""
+    let out: Vec<Span> = []
     let i: u64 = 0
-    let start: u64 = 0
-    let count: u64 = 0
-    while i < s.len && count < 4096 {
+    while i < s.len && out.len() < 4096 {
         let at = i
         let c = s[i]
-        let color = ""
-        let emphasis = ""
+        let flags: u32 = 0
         if (hash && c == '#') || (slash && c == '/' && i+1 < s.len && s[i+1] == '/') {
             i = std.bytes.find_byte(s, i, s.len, '\n')
-            color = ink.comment.clone()
-            emphasis = "i"
+            flags = COMMENT
         } else if slash && c == '/' && i+1 < s.len && s[i+1] == '*' {
             i += 2
             while i+1 < s.len && !(s[i] == '*' && s[i+1] == '/') { i += 1 }
             i = std.num.min(i+2,s.len)
-            color = ink.comment.clone()
-            emphasis = "i"
+            flags = COMMENT
         } else if c == '"' || (c == 39 && !(mode is .Json)) || (c == 96 && (mode is .Script || mode is .Shell || mode is .Go)) {
             i = quoted(s, i, mode)
-            color = ink.string.clone()
+            flags = STRING
         } else if digit(c) {
             i = number_end(s, i)
-            color = ink.number.clone()
+            flags = NUMBER
         } else if ident(c) {
             while i < s.len && ident(s[i]) { i += 1 }
             if !keyword(mode, source[at..i]) { continue }
-            color = ink.keyword.clone()
-            emphasis = "b"
+            flags = KEYWORD
         } else {
             i += 1
             continue
         }
-        if start < at { out.push(unstyled(s[start..at])) }
-        out.push("<span foreground=\"$color\">")
-        if !emphasis.is_empty() { out.push("<$emphasis>") }
-        out.push(unstyled(s[at..i]))
-        if !emphasis.is_empty() { out.push("</$emphasis>") }
-        out.push("</span>")
-        start = i
-        count += 1
+        out.push(Span { start: at, end: i, flags })
     }
-    if start < s.len { out.push(unstyled(s[start..s.len])) }
     out
 }

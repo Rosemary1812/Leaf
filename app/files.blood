@@ -1,0 +1,156 @@
+namespace leaf
+
+// All path descent uses DirFd relative opens. Blood's Windows backend uses
+// NtCreateFile with a pinned RootDirectory, rejecting reparse points.
+extern service Files {
+    @target(os = "windows") fn attributes(@ptr wide: [u16]) -> u32 = "GetFileAttributesW"
+    @target(os = "linux", os = "macos") fn euid() -> u32 = "geteuid"
+}
+
+// Do not canonicalize through symlinks before opening the individual names.
+fn absolute_path(path: str) -> str needs { std.sys.Fs } {
+    if path.is_empty() || path.len()>4096 || std.bytes.find_byte(path,0,path.len(),0)<path.len() { return "" }
+    let win = std.os.windows()
+    let input = if win { path.replace("\\","/") } else { path.clone() }
+    if input.contains("\\") || (win && (input.starts_with("/") || (!reader.drive_rooted(input) && input.contains(":")))) { return "" }
+    let full = input.clone()
+    if !input.starts_with("/") && !(win && reader.drive_rooted(input)) {
+        let cwd = std.sys.Fs.resolve(".") ?? ""
+        if cwd.is_empty() { return "" }
+        let prefix = if win { cwd.replace("\\","/") } else { cwd.clone() }
+        full = "$prefix/$input"
+    }
+    if win && !reader.drive_rooted(full) { return "" }
+    let parts: Vec<str> = []
+    for p in full.split("/") {
+        if p.is_empty() || p=="." { continue }
+        if p==".." || (win && !parts.is_empty() && !reader.windows_component(p)) { return "" }
+        parts.push(p.clone())
+    }
+    if parts.is_empty() || (win && (parts.len()<2 || parts.len()>81)) { return "" }
+    let joined = std.text.join(parts,"/")
+    let result = if win { joined.clone() } else { "/$joined" }
+    if result.len()>4096 { "" } else { result }
+}
+
+priv fn state_directory() -> str needs { std.sys.Env } {
+    if std.os.target() is .Windows {
+        let base = (std.sys.Env.var("LOCALAPPDATA") ?? "").replace("\\","/")
+        if !reader.drive_rooted(base) { return "" }
+        return "$base/Leaf"
+    }
+    let xdg = std.sys.Env.var("XDG_STATE_HOME") ?? ""
+    if xdg=="/" { return "" }
+    if !xdg.is_empty() { return "$xdg/leaf" }
+    let home = std.sys.Env.var("HOME") ?? ""
+    if home.is_empty() || home=="/" { return "" }
+    if std.os.macos() { "$home/Library/Application Support/Bloodslide" } else { "$home/.local/state/leaf" }
+}
+
+priv fn safe_state_file(st: std.sys.CStat, uid: u32) -> bool {
+    let meta = std.sys.stat_meta(st)
+    meta.kind is .File && meta.nlink==1 &&
+        (std.os.windows() || (std.sys.stat_uid(st)==uid && (meta.mode & 63)==0))
+}
+
+// The database and any sidecars must be private, single-link regular files.
+priv fn prepare_database(dir: std.os.DirFd, uid: u32, directory: str) -> bool needs { Files, std.os.Libc } fails { std.os.Errno } {
+    for name in ["library.sqlite3","library.sqlite3-wal","library.sqlite3-shm","library.sqlite3-journal"] {
+        let safe = try {
+            safe_state_file(dir.fstatat(name,std.os.AT_SYMLINK_NOFOLLOW)?,uid) && normal_entry("$directory/$name",true)
+        } catch {
+            std.os.Errno { code } => code==std.os.ENOENT,
+        }
+        if !safe { return false }
+    }
+    let flags = std.sys.open_flags(.ReadWriteCreateNoFollow) | std.os.O_NONBLOCK
+    let fd = dir.open_at_bytes("library.sqlite3",flags,384)?
+    defer std.os.close_quiet(move fd)
+    safe_state_file(fd.fstat()?,uid) && normal_entry("$directory/library.sqlite3",true)
+}
+
+priv fn prepare_state_dir(dir: std.os.DirFd, parts: Vec<str>, i: u64, uid: u32, prefix: str) -> bool
+    needs { Files, std.os.Libc } fails { std.os.Errno } {
+    let name = parts[i]
+    let absent = try {
+        let _ = dir.fstatat(name,std.os.AT_SYMLINK_NOFOLLOW)?
+        false
+    } catch {
+        std.os.Errno { code } => code==std.os.ENOENT,
+    }
+    if absent {
+        if std.os.windows() && i+1!=parts.len() { return false }
+        try {
+            dir.mkdir_at_bytes(name,448)?
+        } catch {
+            std.os.Errno { code } => { if code!=std.os.EEXIST { return false } },
+        }
+    }
+    let path = "$prefix/$name"
+    if !normal_entry(path,true) { return false }
+    let child = dir.open_dir_at_nofollow(name)?
+    defer std.os.DirFd.close_quiet(move child)
+    if !std.os.windows() {
+        let st = child.borrow().fstat()?
+        let owner = std.sys.stat_uid(st)
+        let mode = std.sys.stat_mode(st)
+        if owner!=0 && owner!=uid { return false }
+        // Refuse writable ancestors except sticky directories (e.g. /tmp).
+        if (mode & 18)!=0 && (mode & 512)==0 { return false }
+        if i+1==parts.len() && (owner!=uid || (mode & 63)!=0) { return false }
+    }
+    if i+1==parts.len() { prepare_database(child,uid,path)? }
+    else { prepare_state_dir(child,parts,i+1,uid,path)? }
+}
+
+priv fn checked_database_path(directory: str) -> str needs { Files, std.os.Libc } {
+    let win = std.os.windows()
+    if std.bytes.find_byte(directory,0,directory.len(),0)<directory.len() { return "" }
+    if directory.len()>4068 || (if win { !reader.drive_rooted(directory) } else { !directory.starts_with("/") }) { return "" }
+    let at: u64 = if win { 3 } else { 1 }
+    let parts: Vec<str> = []
+    for name in directory[at..directory.len()].clone().split("/") {
+        if name.is_empty() { continue }
+        if name=="." || name==".." || name.len()>255 || (win && !reader.windows_component(name)) { return "" }
+        parts.push(name.clone())
+    }
+    if parts.is_empty() || parts.len()>128 { return "" }
+    let uid = if std.os.target() is .Windows { 0u32 } else { Files.euid() }
+    let root = directory[0..at].clone()
+    let ok = try {
+        let dir = std.os.DirFd.open_dir_nofollow(root)?
+        defer std.os.DirFd.close_quiet(move dir)
+        prepare_state_dir(dir,parts,0,uid,directory[0..at-1].clone())?
+    } catch {
+        std.os.Errno { .. } => false,
+    }
+    if ok { "$directory/library.sqlite3" } else { "" }
+}
+
+priv fn state_path() -> str needs { std.sys.Env, Files, std.os.Libc } {
+    checked_database_path(state_directory())
+}
+
+// DirFd guards name-surrogate reparse points. Also exclude other reparse
+// tags such as cloud placeholders before opening any entry.
+priv fn normal_entry(path: str, include_hidden: bool) -> bool needs { Files } {
+    if std.os.target() is .Windows {
+        if path.len()>4096 || std.bytes.find_byte(path,0,path.len(),0)<path.len() { return false }
+        let native = path.replace("/","\\")
+        let wide = std.utf16.utf8_to_utf16(if reader.drive_rooted(path) { "\\\\?\\$native" } else { native.clone() })
+        wide.push(0)
+        let flags = Files.attributes(wide.view_of())
+        return (flags & 0x400)==0 && (include_hidden || (flags & 2)==0)
+    }
+    true
+}
+
+// Hidden parents such as AppData may contain a visible selection.
+priv fn visible_root(path: str) -> bool needs { Files } {
+    if !std.os.windows() { return true }
+    let base = if reader.drive_rooted(path) { 3u64 } else { 0u64 }
+    for i in base..path.len() {
+        if std.text.byte(path,i)==47 && !normal_entry(path[0..i].clone(),true) { return false }
+    }
+    normal_entry(path,false)
+}

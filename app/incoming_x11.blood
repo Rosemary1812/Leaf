@@ -1,0 +1,227 @@
+namespace leaf
+
+// XDND v5, https://www.freedesktop.org/wiki/Specifications/XDND/
+// An unmapped proxy receives drag messages on our own XCB connection. The
+// visible window remains the protocol target, including in Status and Finished.
+priv struct XDrop {
+    c: u64
+    target: u32
+    proxy: u32
+    enter: u32
+    leave: u32
+    position: u32
+    status: u32
+    drop: u32
+    finished: u32
+    copy: u32
+    selection: u32
+    payload: u32
+    uri: u32
+    types: u32
+    source: u32 = 0
+    offered: bool = false
+    waiting: bool = false
+}
+
+priv fn xbytes(ptr: u64, len: u64) -> Vec<u8> needs { Incoming } {
+    if std.os.target() is .Linux && ptr != 0 && len > 0 && len <= 16384 {
+        let buf = Vec.filled<u8>(len,0)
+        let _ = Incoming.copy_bytes(mut buf.slice_mut(0,len),ptr,len)
+        return buf
+    }
+    []
+}
+
+priv fn xatom(c: u64, name: std.ffi.CStr) -> u32 needs { Incoming } {
+    if std.os.target() is .Linux {
+        let ptr = Incoming.atom_reply(c,Incoming.intern(c,0,name.len().to_u16(),name),0)
+        if ptr == 0 { return 0 }
+        defer Incoming.release(ptr)
+        let reply = xbytes(ptr,32)
+        return std.bytes.load_u32_le(reply.view_of(),8)
+    }
+    0
+}
+
+priv fn xread(c: u64, window: u32, atom: u32, kind: u32, bits: u8, remove: u8) -> Vec<u8> needs { Incoming } {
+    if std.os.target() is .Linux {
+        let ptr = Incoming.property_reply(c,Incoming.property(c,remove,window,atom,kind,0,4096),0)
+        if ptr == 0 { return [] }
+        defer Incoming.release(ptr)
+        let header = xbytes(ptr,32)
+        if header[1] != bits || std.bytes.load_u32_le(header.view_of(),8) != kind ||
+           std.bytes.load_u32_le(header.view_of(),12) != 0 { return [] }
+        let size = Incoming.property_size(ptr)
+        if size > 0 { return xbytes(Incoming.property_data(ptr),size.to_u64()) }
+    }
+    []
+}
+
+priv fn xwindow(c: u64, root: u32) -> u32 needs { Incoming } {
+    if std.os.target() is .Linux {
+        let pid = xatom(c,c"_NET_WM_PID")
+        let windows = xread(c,root,xatom(c,c"_NET_CLIENT_LIST"),33,32,0)
+        if windows.is_empty() {
+            // Xvfb without a window manager has no EWMH client list.
+            let reply = Incoming.tree_reply(c,Incoming.tree(c,root),0)
+            if reply == 0 { return 0 }
+            defer Incoming.release(reply)
+            let count = Incoming.child_count(reply)
+            if count <= 0 { return 0 }
+            windows = xbytes(Incoming.children(reply),count.to_u64()*4)
+        }
+        for i in 0..windows.len()/4 {
+            let win = std.bytes.load_u32_le(windows.view_of(),i*4)
+            let owner = xread(c,win,pid,6,32,0)
+            if owner.len() == 4 && std.bytes.load_u32_le(owner.view_of(),0) == Incoming.process().to_u32() {
+                return win
+            }
+        }
+    }
+    0
+}
+
+priv fn xset(c: u64, win: u32, prop: u32, kind: u32, value: u32) needs { Incoming } {
+    if std.os.target() is .Linux {
+        let word = value
+        let _ = Incoming.change(c,0,win,prop,kind,32,1,mut word)
+    }
+}
+
+priv fn xattach() -> u64 needs { Incoming } {
+    if std.os.target() is .Linux {
+        let index = 0i32
+        let c = Incoming.connect(0,mut index)
+        if c == 0 { return 0 }
+        if Incoming.broken(c) != 0 { Incoming.disconnect(c); return 0 }
+        let screen = Incoming.screens(Incoming.setup(c))
+        while index > 0 && screen.remaining > 0 {
+            Incoming.advance(mut screen)
+            index -= 1
+        }
+        if screen.remaining <= 0 || screen.data == 0 { Incoming.disconnect(c); return 0 }
+        let root_bytes = xbytes(screen.data,4)
+        let root = std.bytes.load_u32_le(root_bytes.view_of(),0)
+        let target = xwindow(c,root)
+        if target == 0 { Incoming.disconnect(c); return 0 }
+        let proxy = Incoming.generate(c)
+        let _ = Incoming.create(c,0,proxy,root,0,0,1,1,0,1,0,0,0)
+        let aware = xatom(c,c"XdndAware")
+        let route = xatom(c,c"XdndProxy")
+        xset(c,proxy,route,33,proxy)
+        xset(c,proxy,aware,4,5)
+        xset(c,target,route,33,proxy)
+        xset(c,target,aware,4,5)
+        let state = XDrop { c,target,proxy,
+            enter: xatom(c,c"XdndEnter"), leave: xatom(c,c"XdndLeave"),
+            position: xatom(c,c"XdndPosition"), status: xatom(c,c"XdndStatus"),
+            drop: xatom(c,c"XdndDrop"), finished: xatom(c,c"XdndFinished"),
+            copy: xatom(c,c"XdndActionCopy"), selection: xatom(c,c"XdndSelection"),
+            payload: xatom(c,c"_BLOODSLIDE_URI"), uri: xatom(c,c"text/uri-list"),
+            types: xatom(c,c"XdndTypeList") }
+        return std.hot.box_new(move state)
+    }
+    0
+}
+
+fn incoming_close(handle: u64) needs { Incoming } {
+    if std.os.target() is .Linux && handle != 0 {
+        let state = std.hot.box_into_inner<XDrop>(handle)
+        Incoming.disconnect(state.c)
+    }
+}
+
+priv fn xreply(d: XDrop, kind: u32, accepted: bool) needs { Incoming } {
+    if std.os.target() is .Linux {
+        let msg = Vec.filled<u8>(32,0)
+        msg[0] = 33
+        msg[1] = 32
+        msg.put_u32_le(4,d.source)
+        msg.put_u32_le(8,kind)
+        msg.put_u32_le(12,d.target)
+        if accepted {
+            msg.put_u32_le(16,if kind == d.status { 3 } else { 1 })
+            msg.put_u32_le(if kind == d.status { 28 } else { 20 },d.copy)
+        }
+        let _ = Incoming.send(d.c,0,d.source,0,msg.view_of())
+        let _ = Incoming.flush(d.c)
+    }
+}
+
+priv fn local_uri(text: str) -> str {
+    let path = ""
+    for line in text.replace("\r\n","\n").split("\n") {
+        if line.is_empty() || line.starts_with("#") { continue }
+        let prefix = if line.starts_with("file:///") { 7u64 }
+            else if line.starts_with("file://localhost/") { 16u64 } else { return "" }
+        if !path.is_empty() || line.contains("?") || line.contains("#") { return "" }
+        if (try std.url.decode_segment(line[prefix..line.len()],mut path)).is_err() { return "" }
+    }
+    if path.ends_with("\n") || path.starts_with("//") { return "" }
+    picker_path(path)
+}
+
+priv fn xevent(mut d: XDrop, bytes: [u8]) -> str needs { Incoming } {
+    let kind = bytes[0] & 127
+    if kind == 31 && d.waiting && std.bytes.load_u32_le(bytes,8) == d.proxy &&
+        std.bytes.load_u32_le(bytes,12) == d.selection && std.bytes.load_u32_le(bytes,16) == d.uri {
+        let path = ""
+        if std.bytes.load_u32_le(bytes,20) == d.payload {
+            let data = xread(d.c,d.proxy,d.payload,d.uri,8,1)
+            path = local_uri(std.text.from_utf8_slice(data.view_of()) ?? "")
+        }
+        xreply(d,d.finished,!path.is_empty())
+        d.source = 0
+        d.waiting = false
+        return path
+    }
+    if kind != 33 || bytes[1] != 32 || std.bytes.load_u32_le(bytes,4) != d.target { return "" }
+    let message = std.bytes.load_u32_le(bytes,8)
+    let source = std.bytes.load_u32_le(bytes,12)
+    if source == 0 { return "" }
+    if message == d.enter {
+        d.source = source
+        d.waiting = false
+        d.offered = false
+        let more = (bytes[16] & 1) != 0
+        let types = if more { xread(d.c,source,d.types,4,32,0) } else { [] }
+        if more {
+            for i in 0..types.len()/4 {
+                if std.bytes.load_u32_le(types.view_of(),i*4) == d.uri { d.offered = true }
+            }
+        } else {
+            for i in 0..3 {
+                if std.bytes.load_u32_le(bytes,20+i*4) == d.uri { d.offered = true }
+            }
+        }
+    } else if source == d.source && !d.waiting {
+        if message == d.position { xreply(d,d.status,d.offered) }
+        else if message == d.leave { d.source = 0 }
+        else if message == d.drop && std.os.target() is .Linux {
+            if d.offered {
+                d.waiting = true
+                let _ = Incoming.convert(d.c,d.proxy,d.selection,d.uri,d.payload,std.bytes.load_u32_le(bytes,20))
+                let _ = Incoming.flush(d.c)
+            } else { xreply(d,d.finished,false) }
+        }
+    }
+    ""
+}
+
+priv fn take_x11_drop(handle: u64) -> str needs { Incoming } {
+    if std.os.target() is .Linux {
+        let state = std.hot.box_take<XDrop>(handle)
+        let path = ""
+        for _i in 0..32 {
+            let ptr = Incoming.poll(state.c)
+            if ptr == 0 { break }
+            let msg = xbytes(ptr,32)
+            Incoming.release(ptr)
+            path = xevent(mut state,msg.view_of())
+            if !path.is_empty() { break }
+        }
+        std.hot.box_put(handle,move state)
+        return path
+    }
+    ""
+}

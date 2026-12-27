@@ -1,0 +1,115 @@
+namespace leaf
+
+// A shared 18-point grid avoids font and private-use glyph dependencies.
+// Every icon is painted at the host backing scale.
+@derive(Copy, Eq)
+enum Icon {
+    Sidebar, Outline, Back, Forward, Folder, File, Search, Star, Starred,
+    Moon, Sun, Full, Restore, Previous, Next, Close, Minus, Plus, Type
+}
+
+priv fn stroke(mut c: ui.canvas.Ctx, pen: ui.canvas.StrokeStyle, x0: f32, y0: f32, x1: f32, y1: f32) {
+    c.line(ui.canvas.Pt.new(x0,y0), ui.canvas.Pt.new(x1,y1), pen)
+}
+
+priv fn trace_icon(mut c: ui.canvas.Ctx, kind: Icon, ink: ui.Color) {
+    let pen = ui.canvas.StrokeStyle { width: 1.65, ink }
+    match kind {
+        .Sidebar | .Outline => {
+            let x = if kind == .Sidebar { 6.5 } else { 11.5 }
+            stroke(mut c, pen, 3.0, 3.0, 15.0, 3.0)
+            stroke(mut c, pen, 3.0, 15.0, 15.0, 15.0)
+            stroke(mut c, pen, 2.0, 4.0, 2.0, 14.0)
+            stroke(mut c, pen, 16.0, 4.0, 16.0, 14.0)
+            stroke(mut c, pen, x, 3.0, x, 15.0)
+        }
+        .Back | .Forward => {
+            let x = if kind == .Back { 11.5 } else { 6.5 }
+            stroke(mut c, pen, x, 3.0, 18.0-x, 9.0)
+            stroke(mut c, pen, 18.0-x, 9.0, x, 15.0)
+        }
+        .Next | .Previous => {
+            let y = if kind == .Next { 6.5 } else { 11.5 }
+            stroke(mut c, pen, 3.5, y, 9.0, 18.0-y)
+            stroke(mut c, pen, 9.0, 18.0-y, 14.5, y)
+        }
+        .Close => {
+            stroke(mut c, pen, 5.0, 5.0, 13.0, 13.0)
+            stroke(mut c, pen, 5.0, 13.0, 13.0, 5.0)
+        }
+        .Folder => {
+            stroke(mut c, pen, 2.0, 14.5, 2.0, 3.5)
+            stroke(mut c, pen, 2.0, 3.5, 7.0, 3.5)
+            stroke(mut c, pen, 7.0, 3.5, 9.0, 5.5)
+            stroke(mut c, pen, 9.0, 5.5, 14.0, 5.5)
+            stroke(mut c, pen, 14.0, 5.5, 14.0, 8.5)
+            stroke(mut c, pen, 16.0, 8.5, 5.0, 8.5)
+            stroke(mut c, pen, 5.0, 8.5, 2.0, 14.5)
+            stroke(mut c, pen, 2.0, 14.5, 13.0, 14.5)
+            stroke(mut c, pen, 13.0, 14.5, 16.0, 8.5)
+        }
+        .File => {
+            stroke(mut c, pen, 4.0, 2.5, 10.0, 2.5)
+            stroke(mut c, pen, 10.0, 2.5, 14.0, 6.5)
+            stroke(mut c, pen, 14.0, 6.5, 14.0, 15.5)
+            stroke(mut c, pen, 14.0, 15.5, 4.0, 15.5)
+            stroke(mut c, pen, 4.0, 15.5, 4.0, 2.5)
+        }
+        .Search => {
+            c.arc(ui.canvas.Pt.new(7.5,7.5), 5.5, 0.0, 6.284, pen)
+            stroke(mut c, pen, 11.5, 11.5, 15.5, 15.5)
+        }
+        .Moon => {
+            c.arc(ui.canvas.Pt.new(9.0,9.0), 6.5, 0.0, 4.71, pen)
+            c.arc(ui.canvas.Pt.new(13.2,4.8), 4.75, 1.07, 3.64, pen)
+        }
+        .Sun => {
+            c.arc(ui.canvas.Pt.new(9.0,9.0), 3.7, 0.0, 6.284, pen)
+            for angle in 0..8 {
+                let t = angle.to_f32() * 0.785398
+                let dx = std.f32.cos(t)
+                let dy = std.f32.sin(t)
+                stroke(mut c, pen, 9.0+5.9*dx, 9.0+5.9*dy, 9.0+7.5*dx, 9.0+7.5*dy)
+            }
+        }
+        .Star | .Starred => {
+            let x = [9.0f32,11.2,16.4,12.4,13.6,9.0,4.4,5.6,1.6,6.8]
+            let y = [1.8f32,6.4,7.0,10.6,15.7,13.0,15.7,10.6,7.0,6.4]
+            for i in 0..10 {
+                let j = (i+1)%10
+                if kind == .Starred {
+                    c.tri_solid(ui.canvas.Pt.new(9.0,9.0), ui.canvas.Pt.new(x[i],y[i]), ui.canvas.Pt.new(x[j],y[j]), ink, 0)
+                }
+                stroke(mut c, pen, x[i], y[i], x[j], y[j])
+            }
+        }
+        .Full | .Restore => {
+            for z in 0..2 {
+                let x = if z == 0 { 2.0 } else { 16.0 }
+                let y = if z == 0 { 16.0 } else { 2.0 }
+                let d = if z == 0 { 4.5 } else { -4.5 }
+                let a = if kind == .Full { x } else { x+d }
+                let b = if kind == .Full { y } else { y-d }
+                let delta = if kind == .Full { d } else { -d }
+                stroke(mut c, pen, a, b, a+delta, b)
+                stroke(mut c, pen, a, b, a, b-delta)
+                stroke(mut c, pen, x, y, x+d, y-d)
+            }
+        }
+        .Minus | .Plus => {
+            stroke(mut c, pen, 4.5, 9.0, 13.5, 9.0)
+            if kind == .Plus { stroke(mut c, pen, 9.0, 4.5, 9.0, 13.5) }
+        }
+        .Type => ()
+    }
+}
+
+fn icon(mut v: ui.View<Msg>, kind: Icon, ink: ui.Color) {
+    if kind == .Type {
+        v.text("type", "Aa", label_style(mut v, ink, 16.0, true))
+    } else {
+        v.canvas_static("mark", ui.Size { w: 18.0, h: 18.0 }) { mut c =>
+            trace_icon(mut c, kind, ink)
+        }
+    }
+}

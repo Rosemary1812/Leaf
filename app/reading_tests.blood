@@ -1,0 +1,128 @@
+namespace leaf
+
+priv fn key_event(code: i32, mods: u32) -> ui.engine.HostEvent {
+    ui.engine.HostEvent { kind: ui.engine.EV_KEY, a: code, b: 0, mods, t_ns: 2_000_000 }
+}
+
+priv fn frame(s: App, mut win: ui.Window, mut scene: ui.Scene<Msg>) needs { ui.WindowHost } {
+    let _ = scene.step_host_with(s, mut win, draw)
+}
+
+test "Reader routes focus, Chinese search and typed text in the actual scene" {
+    provide { std.sys.Host, std.os.Libc, ui.WindowHost, ui.desktop.Host.Memory, Sqlite, Files } {
+        let store = init_store(":memory:")
+        defer close_library(store)
+        let s = new_app(store)
+        s.offscreen = true
+        let win = ui.Window.headless(.Light)
+        let scene = ui.Scene.open<Msg>(512,s.width,s.height)
+        scene.prefer(.Instant)
+        display(mut s,mut win,4,false,false)
+        frame(s,mut win,mut scene)
+        assert scene.rect_of(search_id()) is .Some(_)
+        route(mut s,mut win,mut scene,key_event(102,1))
+        frame(s,mut win,mut scene)
+        assert s.within && scene.focused() == find_id()
+        for scalar in "石桥".chars() {
+            let ev = ui.engine.HostEvent { kind: ui.engine.EV_TEXT, mods: 0, a: 0, b: scalar.to_i32(), t_ns: 4_000_000 }
+            route(mut s,mut win,mut scene,ev)
+            frame(s,mut win,mut scene)
+        }
+        assert s.find_text == "石桥" && s.found.len() > 1
+        let hit = s.hit
+        route(mut s,mut win,mut scene,key_event(13,0))
+        assert s.hit == hit+1
+        route(mut s,mut win,mut scene,key_event(27,0))
+        frame(s,mut win,mut scene)
+        assert !s.within
+        route(mut s,mut win,mut scene,key_event(107,1))
+        frame(s,mut win,mut scene)
+        assert scene.focused() == search_id()
+        send(mut s,mut win,mut scene,.Input(false,"植物志"))
+        assert !s.matches.is_empty()
+        send(mut s,mut win,mut scene,.Input(false,"雨天书单"))
+        assert s.matches.len() == 1
+        send(mut s,mut win,mut scene,.Next(false))
+        assert s.docs[s.doc].path == "雨天书单.md"
+        send(mut s,mut win,mut scene,.Travel(true))
+        assert s.doc == 4
+        send(mut s,mut win,mut scene,.Travel(false))
+        assert s.docs[s.doc].path == "雨天书单.md"
+    }
+}
+
+test "Reader preserves heading anchors and the end through reflow and compact panels" {
+    provide { std.sys.Host, std.os.Libc, ui.WindowHost, ui.desktop.Host.Memory, Sqlite, Files } {
+        let store = init_store(":memory:")
+        defer close_library(store)
+        let s = new_app(store)
+        s.offscreen = true
+        let source = "# 开始\n\n"
+        for i in 0..24 {
+            source.push("## 小节 $i\n\n")
+            for _ in 0..8 { source.push("这里是足够长的段落，方便验证滚动时标题的相对位置。") }
+            source.push("\n\n")
+        }
+        s.docs = documents([reader.File { path:"长文.md", source: move source }])
+        let win = ui.Window.headless(.Light)
+        display(mut s,mut win,0,false,false)
+        let row = s.headings[18]
+        perform(mut s,mut win,.Jump(row))
+        for width in [980.0f32,1440.0,660.0,410.0,992.0] {
+            resize_window(mut s,mut win,width,621.0)
+            assert s.tops[row]-s.page.offset() == ui.engine.units(20.0)
+            assert s.page.shown().first <= row && row < s.page.shown().end
+        }
+        perform(mut s,mut win,.Format(.Size(1)))
+        perform(mut s,mut win,.Format(.Spacing(1)))
+        assert s.tops[row]-s.page.offset() == ui.engine.units(20.0)
+        perform(mut s,mut win,.Page(2))
+        assert s.pct == 10000
+        perform(mut s,mut win,.Format(.Reset))
+        assert s.pct == 10000 && s.page.offset() == extent(s)
+        resize_window(mut s,mut win,380.0,480.0)
+        perform(mut s,mut win,.ToggleOutline)
+        assert metrics(s).page == 0.0
+        perform(mut s,mut win,.Jump(row))
+        assert metrics(s).page == 380.0 && s.tops[row]-s.page.offset() == ui.engine.units(20.0)
+        bookmark(s)
+        assert position(store,shelf_key(s),"长文.md") == s.pct
+    }
+}
+
+test "Reader refresh keeps good content, a chosen result and cleared library state" {
+    provide { std.sys.Host, std.os.Libc, ui.WindowHost, ui.desktop.Host.Memory, Sqlite, Files } {
+        let root = visible_fixture()?
+        defer { std.os.remove_all(root) ?? () }
+        let path = "$root/示例.md"
+        std.sys.Fs.write(path,std.bytes.of_str("# 示例\n\n笔记一\n\n笔记二"))?
+        let store = init_store(":memory:")
+        defer close_library(store)
+        let s = new_app(store)
+        s.offscreen = true
+        let win = ui.Window.headless(.Light)
+        initial_document(mut s,mut win,path)
+        assert s.file_only && s.root == path
+        perform(mut s,mut win,.ToggleStar)
+        perform(mut s,mut win,.Find)
+        edit_query(mut s,mut win,true,"笔记")
+        perform(mut s,mut win,.Next(false))
+        assert s.hit == 1
+        std.sys.Fs.write(path,[255u8])?
+        reload(mut s,mut win)
+        assert !s.notice.is_empty() && s.hit == 1 && s.docs[0].blocks.len() == 3
+        std.sys.Fs.write(path,std.bytes.of_str("# 示例\n\n笔记一\n\n笔记二\n\n笔记三"))?
+        reload(mut s,mut win)
+        assert s.notice.is_empty() && s.hit == 1 && s.found.len() == 3
+        perform(mut s,mut win,.Switch(.Recent))
+        perform(mut s,mut win,.AskClear)
+        perform(mut s,mut win,.Escape)
+        assert !library_rows(store,false).is_empty()
+        perform(mut s,mut win,.AskClear)
+        perform(mut s,mut win,.ConfirmClear)
+        reload(mut s,mut win)
+        bookmark(s)
+        assert library_rows(store,false).is_empty()
+        assert is_star(store,path,"示例.md") && index_search(store,path,"笔记").is_empty()
+    }
+}

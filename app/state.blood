@@ -1,0 +1,182 @@
+namespace leaf
+
+@derive(Copy, Eq)
+enum Section { Documents, Recent, Stars }
+
+@derive(Copy, Eq)
+enum Sheet { Closed, Type, Confirm }
+
+@derive(Copy, Eq)
+enum Format {
+    Size(i32)
+    Width(i32)
+    Spacing(i32)
+    Reset
+    Night
+    Plum(bool)
+}
+
+@derive(Eq)
+enum Msg {
+    Open(bool)
+    Refresh
+    Show(u64)
+    SavedRow(u64)
+    ToggleStar
+    Switch(Section)
+    AskClear
+    ConfirmClear
+    Travel(bool)
+    Jump(u64)
+    Neighbour(bool)
+    ToggleShelf
+    ToggleOutline
+    ToggleFull
+    Focus(ui.Id)
+    Search
+    Find
+    Input(bool, str)
+    Next(bool)
+    EndFind
+    Escape
+    FormatSheet
+    Format(Format)
+    Page(i32)
+    Scroll(f32)
+    Scrollbar(ui.DragEvent)
+    ArticleDrag(u64, ui.DragEvent)
+    CopyCode(u64)
+    SelectAll
+    Copy
+    Dismiss
+    Quit
+}
+
+struct App {
+    store: Store
+    docs: Vec<Document>
+    doc: u64 = 0
+    loaded: bool = false
+    cleared: bool = false
+    root: str = ""
+    folder: str = "示例文集"
+    file_only: bool = false
+    watch_seed: WatchSeed = WatchSeed {}
+    outline_y: f32 = 0.0
+    section: Section = .Documents
+    saved: Vec<Saved> = []
+    stars: Set<str>
+    matches: Vec<u64> = []
+    trail: Vec<Place> = []
+    ahead: Vec<Place> = []
+    moving: bool = false
+    query: str = ""
+    find_text: str = ""
+    within: bool = false
+    found: Vec<u64> = []
+    hit: u64 = 0
+    find_hit: u64 = 0
+    full: bool = false
+    want_shelf: bool = true
+    want_outline: bool = true
+    shelf: bool = true
+    outline: bool = true
+    width: f32 = 1180.0
+    height: f32 = 760.0
+    size: u64 = 17
+    spacing: u64 = 2
+    column: u64 = 700
+    dark: bool = false
+    plum: bool = false
+    sheet: Sheet = .Closed
+    notice: str = ""
+    article: Article = Article {}
+    page: ui.VList
+    tops: Vec<i64> = []
+    headings: Vec<u64> = []
+    active: u64 = 0
+    pinned: Option<u64> = .None
+    offscreen: bool = false
+    pct: u64 = 0
+    actions: Vec<Msg> = []
+    mouse_x: f32 = 0.0
+    mouse_y: f32 = 0.0
+    zoom_ns: u64 = 0
+    zoom_delta: f32 = 0.0
+    animating: bool = false
+    quit: bool = false
+}
+
+fn new_app(store: Store) -> App {
+    App { store, docs: documents(samples()), stars: Set.new<str>(),
+          page: ui.VList.from(0, 0, [], [], 1.0, 0.0) }
+}
+
+fn metrics(s: App) -> Geometry {
+    geometry(s.width, s.height, s.column, s.shelf, s.outline, s.within)
+}
+
+fn shelf_key(s: App) -> str {
+    if s.root.is_empty() { "leaf:samples" } else { s.root.clone() }
+}
+
+fn article_style(s: App) -> ArticleStyle {
+    ArticleStyle { width: metrics(s).column, size: s.size, spacing: s.spacing,
+                   dark: s.dark, plum: s.plum, chars: s.docs[s.doc].chars }
+}
+
+fn adapt_panels(mut s: App) {
+    s.shelf = !s.full && s.want_shelf && s.width >= 760.0
+    s.outline = !s.full && s.want_outline && s.width >= 970.0
+}
+
+fn load_settings(mut s: App) needs { Sqlite } {
+    s.width = std.num.clamp(setting(s.store, "window-width", 1180), 340, 16384).to_f32()
+    s.height = std.num.clamp(setting(s.store, "window-height", 760), 352, 16384).to_f32()
+    s.want_shelf = setting(s.store, "sidebar", 1) != 0
+    s.want_outline = setting(s.store, "outline", 1) != 0
+    s.plum = setting(s.store, "plum", 0) == 1
+    s.dark = setting(s.store, "dark", 0) == 1
+    s.size = std.num.clamp(setting(s.store, "font-size", 17), 14, 26)
+    s.column = std.num.clamp(setting(s.store, "column-width", 700), 500, 900)
+    s.spacing = std.num.min(5, setting(s.store, "line-spacing", 2))
+    adapt_panels(mut s)
+}
+
+fn save_window(s: App) needs { Sqlite } {
+    if !s.full {
+        set_pref(s.store, "window-width", s.width.to_u64())
+        set_pref(s.store, "window-height", s.height.to_u64())
+    }
+    set_pref(s.store, "sidebar", if s.want_shelf { 1 } else { 0 })
+    set_pref(s.store, "outline", if s.want_outline { 1 } else { 0 })
+}
+
+fn bookmark(s: App) needs { Sqlite } {
+    if s.loaded && !s.cleared {
+        remember(s.store, shelf_key(s), s.docs[s.doc].path, s.pct)
+    }
+}
+
+fn adjust(mut s: App, change: Format) needs { Sqlite } {
+    let size = s.size
+    let width = s.column
+    let spacing = s.spacing
+    match change {
+        .Size(n) => s.size = std.num.clamp(s.size.to_i32() + n, 14, 26).to_u64()
+        .Width(n) => s.column = std.num.clamp(s.column.to_i32() + n * 50, 500, 900).to_u64()
+        .Spacing(n) => s.spacing = std.num.clamp(s.spacing.to_i32() + n, 0, 5).to_u64()
+        .Reset => { s.size = 17; s.spacing = 2; s.column = 700 }
+        .Night => {
+            s.dark = !s.dark
+            set_pref(s.store, "dark", if s.dark { 1 } else { 0 })
+        }
+        .Plum(on) => {
+            s.plum = on
+            set_pref(s.store, "plum", if on { 1 } else { 0 })
+        }
+    }
+    if size != s.size { set_pref(s.store, "font-size", s.size) }
+    if width != s.column { set_pref(s.store, "column-width", s.column) }
+    if spacing != s.spacing { set_pref(s.store, "line-spacing", s.spacing) }
+}

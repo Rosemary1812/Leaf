@@ -1,0 +1,116 @@
+namespace leaf
+
+// Keep the AppKit host's App, Edit, View and Window menus and their responders.
+// Its poll loop dispatches menu equivalents before forwarding other key events.
+priv fn mac_text(value: std.ffi.CStr) -> DropObject needs { Incoming } {
+    if std.os.target() is .MacOs { return Incoming.string(mac_class(c"NSString"),value) }
+    DropObject {}
+}
+
+priv fn reader_menu(bar: DropObject, index: i64, name: std.ffi.CStr) -> DropObject needs { Incoming } {
+    if std.os.target() is .MacOs {
+        let title = mac_text(name)
+        let top = Incoming.insert(bar,title,0,mac_text(c""),index)
+        let menu = Incoming.autorelease(Incoming.init_menu(Incoming.alloc(mac_class(c"NSMenu")),title))
+        Incoming.submenu(top,menu)
+        return menu
+    }
+    DropObject {}
+}
+
+priv fn menu_action(menu: DropObject, delegate: DropObject, id: i64, title: std.ffi.CStr, key: std.ffi.CStr) needs { Incoming } {
+    if std.os.target() is .MacOs {
+        let item = Incoming.add(menu,mac_text(title),Incoming.selector(c"bloodslideCommand:"),mac_text(key))
+        Incoming.set_tag(item,id)
+        Incoming.target(item,delegate)
+        if id == 3 || id == 14 { Incoming.modifiers(item,0x120000) } // Shift+Command
+    }
+}
+
+priv fn install_reader_menu() needs { Incoming } {
+    if std.os.target() is .MacOs {
+        let app = Incoming.app(mac_class(c"NSApplication"))
+        let bar = Incoming.main_menu(app) ?? DropObject {}
+        let delegate = Incoming.delegate(app) ?? DropObject {}
+        if bar.word == 0 || delegate.word == 0 { return }
+        let key = Incoming.selector(c"bloodslideCommands")
+        if Incoming.associated(mac_class(c"NSString"),key) != 0 { return }
+        let queue = Incoming.empty_list(mac_class(c"NSMutableArray"))
+        Incoming.associate(mac_class(c"NSString"),key,queue.word,1)
+        let files = reader_menu(bar,1,c"文件")
+        menu_action(files,delegate,2,c"打开 Markdown…",c"o")
+        menu_action(files,delegate,3,c"打开文件夹…",c"O")
+        menu_action(files,delegate,41,c"重新加载",c"r")
+        let read = reader_menu(bar,3,c"阅读")
+        menu_action(read,delegate,35,c"查找本文",c"f")
+        menu_action(read,delegate,13,c"查找下一处",c"g")
+        menu_action(read,delegate,14,c"查找上一处",c"G")
+        menu_action(read,delegate,4,c"搜索文集",c"k")
+        menu_action(read,delegate,31,c"后退",c"[")
+        menu_action(read,delegate,32,c"前进",c"]")
+        menu_action(read,delegate,22,c"切换收藏",c"d")
+        menu_action(read,delegate,19,c"文档",c"1")
+        menu_action(read,delegate,20,c"最近",c"2")
+        menu_action(read,delegate,21,c"收藏",c"3")
+        let view = reader_menu(bar,4,c"排版")
+        menu_action(view,delegate,23,c"阅读设置",c"t")
+        menu_action(view,delegate,10,c"放大文字",c"=")
+        menu_action(view,delegate,9,c"缩小文字",c"-")
+        menu_action(view,delegate,28,c"恢复默认排版",c"0")
+        menu_action(view,delegate,11,c"切换文档栏",c"b")
+        menu_action(view,delegate,12,c"切换目录",c"")
+        menu_action(view,delegate,8,c"切换深浅模式",c"")
+    }
+}
+
+priv fn command_queue() -> DropObject needs { Incoming } {
+    if std.os.target() is .MacOs {
+        return DropObject { word: Incoming.associated(mac_class(c"NSString"),Incoming.selector(c"bloodslideCommands")) }
+    }
+    DropObject {}
+}
+
+@c_fn("bloodslide_menu_command")
+pub fn menu_command_cb(_delegate: DropObject, _cmd: u64, item: DropObject) {
+    if std.os.target() is .MacOs {
+        provide { Incoming } {
+            let queue = command_queue()
+            if queue.word != 0 && Incoming.count(queue) < 128 { Incoming.append(queue,item) }
+        }
+    }
+}
+
+fn incoming_command() -> u32 needs { Incoming } {
+    if std.os.target() is .MacOs {
+        let queue = command_queue()
+        if queue.word != 0 && Incoming.count(queue) != 0 {
+            let tag = Incoming.tag(Incoming.at(queue,0))
+            Incoming.remove_at(queue,0)
+            if tag > 0 && tag <= 41 { return tag.to_u32() }
+        }
+    }
+    0
+}
+
+fn incoming_fullscreen() -> Option<bool> needs { Incoming } {
+    if std.os.target() is .MacOs {
+        let pool = Incoming.push()
+        defer Incoming.pop(pool)
+        let windows = Incoming.windows(Incoming.app(mac_class(c"NSApplication")))
+        let view = mac_class(c"UiMetalView")
+        if view.word != 0 {
+            for i in 0..Incoming.count(windows) {
+                let window = Incoming.at(windows,i)
+                let content = Incoming.content(window) ?? DropObject {}
+                if content.word == 0 { continue }
+                let children = Incoming.views(content)
+                for j in 0..Incoming.count(children) {
+                    if Incoming.instance(Incoming.at(children,j),view) != 0 {
+                        return .Some((Incoming.style(window) & 0x4000) != 0)
+                    }
+                }
+            }
+        }
+    }
+    .None
+}

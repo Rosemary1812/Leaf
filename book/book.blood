@@ -1,10 +1,33 @@
 namespace book
 
-/// Owned display data. Only markup is Pango input. Cells, text and link are plain text.
+/// UTF-8 byte intervals inside the text the reader displays, searches and copies.
+/// Runs are sorted and disjoint. Unstyled text needs no spans.
+@derive(Copy)
+pub struct Span {
+    pub start: u64
+    pub end: u64
+    pub flags: u32
+}
+
+pub const BOLD: u32 = 1
+pub const EMPHASIS: u32 = 2
+pub const STRIKE: u32 = 4
+pub const MONO: u32 = 8
+pub const LINK: u32 = 16
+pub const SUPER: u32 = 32
+pub const SUB: u32 = 64
+pub const OVERLINE: u32 = 128
+pub const KEYWORD: u32 = 256
+pub const NUMBER: u32 = 512
+pub const STRING: u32 = 1024
+pub const COMMENT: u32 = 2048
+
+/// Only Markdown events can apply a style. Raw tags are always plain text.
 pub struct Block {
     pub kind: str
     pub text: str = ""
-    pub markup: str = ""
+    pub spans: Vec<Span> = []
+    pub unavailable: bool = false
     pub level: u64 = 0
     pub cells: Vec<str> = []
     pub link: str = ""
@@ -15,7 +38,8 @@ pub struct Block {
 priv struct Line {
     priv block: Block
     priv images: u64 = 0
-    priv underline: bool = false
+    priv flags: u32 = 0
+    priv parents: Vec<u32> = []
     priv started: bool = false
     priv standalone_image: bool = false
     priv alt_start: u64 = 0
@@ -23,24 +47,30 @@ priv struct Line {
     priv pending: std.bytes.Bytes = std.bytes.Bytes.new()
 }
 
-/// In a text node no attribute or tag can be created by the source. Replace
-/// control bytes that could terminate a native string or invalidate markup.
-priv fn literal(mut b: Block, bytes: [u8]) {
+priv fn append(mut b: Block, s: str, flags: u32) {
+    let start = b.text.len()
+    b.text.push(s)
+    if flags == 0 || s.is_empty() { return }
+    let n = b.spans.len()
+    if n > 0 && b.spans[n-1].flags == flags && b.spans[n-1].end == start {
+        b.spans[n-1].end = b.text.len()
+    } else {
+        b.spans.push(Span { start, end: b.text.len(), flags })
+    }
+}
+
+// Markdown can contain bytes that the text host would treat as control characters.
+priv fn literal(mut b: Block, bytes: [u8], flags: u32) {
     let start: u64 = 0
     for i in 0..bytes.len {
         let c = bytes[i]
         if (c < 32 && c != '\n' && c != '\t') || c == 127 {
-            append(mut b, std.text.from_utf8_slice(bytes[start..i]) ?? "")
-            append(mut b, "�")
+            append(mut b, std.text.from_utf8_slice(bytes[start..i]) ?? "",flags)
+            append(mut b, "�",flags)
             start = i + 1
         }
     }
-    append(mut b, std.text.from_utf8_slice(bytes[start..bytes.len]) ?? "")
-}
-
-priv fn append(mut b: Block, s: str) {
-    b.text.push(s)
-    b.markup.push(s.replace("&","&amp;").replace("<","&lt;").replace(">","&gt;"))
+    append(mut b, std.text.from_utf8_slice(bytes[start..bytes.len]) ?? "",flags)
 }
 
 /// A logical path only. The host must resolve it against the selected document map.
@@ -113,21 +143,16 @@ priv fn inline_event(mut line: Line, event: md.Inline) {
     }
     flush(mut line)
     match event {
-        .Text { text } => literal(mut line.block, text)
-        .Html { text } => literal(mut line.block, text)
-        .Autolink { text, .. } => literal(mut line.block, text)
-        .Code { text } => {
-            if line.images == 0 { line.block.markup.push("<tt>") }
-            literal(mut line.block, text)
-            if line.images == 0 { line.block.markup.push("</tt>") }
-        }
+        .Text { text } => literal(mut line.block, text,line.flags)
+        .Html { text } => literal(mut line.block, text,line.flags)
+        .Autolink { text, .. } => literal(mut line.block, text,line.flags)
+        .Code { text } => literal(mut line.block, text,if line.images == 0 { line.flags | MONO } else { line.flags })
         .Open { tag } => if line.images == 0 {
-            line.block.markup.push(match tag { .Em => "<i>", .Strong => "<b>", .Del => "<s>" })
+            line.parents.push(line.flags)
+            line.flags = line.flags | (match tag { .Em => EMPHASIS, .Strong => BOLD, .Del => STRIKE })
         }
-        .Close { tag } => if line.images == 0 {
-            line.block.markup.push(match tag { .Em => "</i>", .Strong => "</b>", .Del => "</s>" })
-        }
-        .Break { kind } => append(mut line.block, if kind is .Hard { "\n" } else { " " })
+        .Close { .. } => if line.images == 0 { line.flags = line.parents.pop() ?? 0 }
+        .Break { kind } => append(mut line.block, if kind is .Hard { "\n" } else { " " },line.flags)
         .Image { .. } => {
             if line.images == 0 { line.alt_start = line.block.text.len() }
             line.images += 1
@@ -135,29 +160,23 @@ priv fn inline_event(mut line: Line, event: md.Inline) {
         .EndImage => {
             line.images -= 1
             if line.images == 0 && line.alt_start == line.block.text.len() {
-                if line.block.image.is_empty() { append(mut line.block,"图片") }
+                if line.block.image.is_empty() { append(mut line.block,"图片",line.flags) }
                 else {
                     let parts = line.block.image.split("/")
-                    append(mut line.block,parts[parts.len()-1])
+                    append(mut line.block,parts[parts.len()-1],line.flags)
                 }
             }
         }
         .Link { dest, safe, .. } => if line.images == 0 && safe && line.block.link.is_empty() {
             line.block.link = relative(dest)
-            if !line.block.link.is_empty() {
-                line.underline = true
-                line.block.markup.push("<u>")
-            }
+            if !line.block.link.is_empty() { line.flags = line.flags | LINK }
         }
-        .EndLink => if line.images == 0 && line.underline {
-            line.block.markup.push("</u>")
-            line.underline = false
-        }
+        .EndLink => if line.images == 0 { line.flags = line.flags & (std.u32.MAX ^ LINK) }
     }
 }
 
 priv fn cell(mut row: Line, mut inlines: md.Inlines, bytes: [u8]) {
-    if !row.block.cells.is_empty() { append(mut row.block, "\t") }
+    if !row.block.cells.is_empty() { append(mut row.block, "\t",0) }
     let start = row.block.text.len()
     inlines.parse_cell(bytes, |event| { inline_event(mut row, event) })
     let value = row.block.text[start..row.block.text.len()].clone()
@@ -203,7 +222,7 @@ priv fn marker(kind: md.ListKind, task: md.TaskState) -> str {
 priv fn verbatim(kind: str, data: [u8]) -> Block {
     let b = Block { kind: kind.clone() }
     let end = if data.len > 0 && data[data.len - 1] == '\n' { data.len - 1 } else { data.len }
-    literal(mut b, data[0..end])
+    literal(mut b, data[0..end],0)
     b
 }
 
@@ -223,7 +242,7 @@ priv fn blocks(batch: md.Batch, mut inlines: md.Inlines, mut out: Vec<Block>) {
                 let line = Line { block: Block { kind } }
                 if i > 0 && batch.events[i - 1] is .Item { kind: list, task, .. } {
                     line.block.kind = "item"
-                    append(mut line.block, marker(list, task))
+                    append(mut line.block, marker(list, task),0)
                 }
                 let data = text.slice(batch.text)
                 if line.block.kind == "para" && displays(mut out, mut inlines, data) { continue }
@@ -235,6 +254,7 @@ priv fn blocks(batch: md.Batch, mut inlines: md.Inlines, mut out: Vec<Block>) {
             .Code { text, info } => {
                 let b = verbatim("code", text.slice(batch.text))
                 b.lang = language(info.slice(batch.text))
+                b.spans = highlight(b.text, b.lang)
                 out.push(move b)
             }
             .Table { text, layout } => table(mut out, mut inlines, text.slice(batch.text), layout, batch.columns)

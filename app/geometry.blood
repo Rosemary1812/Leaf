@@ -1,0 +1,40 @@
+namespace leaf
+
+// All lengths in this module are logical points, including on Retina and
+// mixed-DPI desktops. Only the variable-height list uses 1/64 pt internally.
+priv const BAR: f32 = 50.0
+priv const FIND_BAR: f32 = 46.0
+priv const SHELF: f32 = 251.0
+priv const OUTLINE: f32 = 204.0
+
+@derive(Copy)
+struct Geometry {
+    width: f32
+    height: f32
+    left: f32
+    right: f32
+    page: f32
+    body: f32
+    column: f32
+}
+
+fn geometry(width: f32, height: f32, column: u64, shelf: bool, outline: bool, find: bool) -> Geometry {
+    let left = if shelf { if width < 620.0 { width } else { SHELF } } else { 0.0 }
+    let right = if outline && !shelf { if width < 620.0 { width } else { OUTLINE } }
+        else if outline && width >= 970.0 { OUTLINE } else { 0.0 }
+    let page = std.num.max(0.0, width - left - right)
+    let body = std.num.max(1.0, height - BAR - if find { FIND_BAR } else { 0.0 })
+    let gutters = if page >= 440.0 { 48.0 } else { 28.0 }
+    Geometry { width, height, left, right, page, body,
+        column: std.num.max(1.0, std.num.min(column.to_f32(), page - gutters)) }
+}
+
+test "compact window panels take turns with the article" {
+    let g = geometry(350.0, 530.0, 700, true, false, false)
+    assert g.page == 0.0 && g.left == 350.0
+    let page = geometry(350.0, 530.0, 700, false, false, true)
+    assert page.column == 322.0 && page.body == 434.0
+    let wide = geometry(1360.0, 810.0, 700, true, true, false)
+    assert wide.column == 700.0 && wide.body == 760.0
+    assert wide.page + wide.left + wide.right == wide.width
+}

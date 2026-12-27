@@ -1,0 +1,75 @@
+namespace leaf
+
+// The default suite never maps an OS window. This opt-in CI test also runs
+// the native host's event loop and delivers keys only to this reader instance.
+priv fn exercise_window(mut s: App, mut win: ui.Window, mut scene: ui.Scene<Msg>, drops: u64,
+                        key: str, primary: bool) -> bool
+    needs { tools.DesktopDriver, Incoming, ui.WindowHost, ui.desktop.Host, Sqlite, Files, std.sys.Fs,
+            std.sys.Process, std.sys.Clock, std.os.Libc } {
+    if !key.is_empty() && !tools.desktop_key(key,primary) { return false }
+    let events = event_buffer()
+    let end = std.sys.Clock.now()+250_000_000
+    while !s.quit && std.sys.Clock.now() < end {
+        poll_reader(mut s, mut win, mut scene, drops, mut events, 20)
+        paint(mut s, mut win, mut scene)
+    }
+    !s.quit
+}
+
+test "Native reader window" {
+    provide { std.sys.Host, std.os.Libc, ui.WindowHost, ui.desktop.DesktopSys, ui.desktop.Host.Live,
+              Sqlite, Files, Incoming, tools.DesktopDriver } {
+        if (std.sys.Env.var("BLOODSLIDE_WINDOW_TEST") ?? "") != "1" { return }
+        let root = visible_fixture()?
+        defer { std.os.remove_all(root) ?? () }
+        let path = "$root/中文 阅读.md"
+        let source = "# 中文检索\n\n"
+        for i in 0..40 { source.push("第 $i 节的本地内容。\n\n") }
+        source.push("最后一节 abc 中文。\n")
+        std.sys.Fs.write(path,std.bytes.of_str(source))?
+        let store = init_store(":memory:")
+        defer close_library(store)
+        let s = new_app(store)
+        s.width = 992.0
+        s.height = 621.0
+        let win = reader_window(s)
+        assert win.is_open()
+        defer win.close()
+        let drops = incoming_attach()
+        defer incoming_close(drops)
+        initial_document(mut s,mut win,path)
+        defer release_article(mut s.article,mut win)
+        let scene = ui.Scene.open<Msg>(512,s.width,s.height)
+        paint(mut s,mut win,mut scene)
+        assert exercise_window(mut s,mut win,mut scene,drops,"",false)
+        assert s.file_only && s.docs[s.doc].path == "中文 阅读.md"
+        let pixels = win.pixel_size()
+        let scale = tools.desktop_scale()
+        std.sys.Stdio.eprintln("Reader window ${s.width} × ${s.height}, ${pixels.w} × ${pixels.h} px, native scale $scale")
+        assert s.width >= 340.0 && s.height >= 352.0
+        if !std.os.linux() { assert scale >= 1.0 }
+        if pixels.w != 0 && scale > 0.0 {
+            assert (s.width.to_f64()*scale-pixels.w.to_f64()).abs() <= 2.0
+        }
+        assert exercise_window(mut s,mut win,mut scene,drops,"PageDown",false)
+        assert s.pct > 0 && s.pct < 10000
+        assert exercise_window(mut s,mut win,mut scene,drops,"f",true)
+        assert s.within && scene.focused() == find_id()
+        assert exercise_window(mut s,mut win,mut scene,drops,"a",false)
+        assert s.find_text == "a" && s.found.len() == 1 && s.pct == 10000
+        assert exercise_window(mut s,mut win,mut scene,drops,"Escape",false)
+        assert !s.within
+        assert exercise_window(mut s,mut win,mut scene,drops,"k",true)
+        assert scene.focused() == search_id()
+        assert exercise_window(mut s,mut win,mut scene,drops,"b",false)
+        assert s.query == "b" && s.matches.len() == 1
+        assert exercise_window(mut s,mut win,mut scene,drops,"Escape",false)
+        assert s.query.is_empty()
+        assert exercise_window(mut s,mut win,mut scene,drops,"d",true)
+        assert is_star(store,path,"中文 阅读.md")
+        assert exercise_window(mut s,mut win,mut scene,drops,"=",true)
+        assert s.size == 18
+        bookmark(s)
+        assert position(store,path,"中文 阅读.md") == s.pct
+    }
+}

@@ -1,0 +1,107 @@
+namespace leaf
+
+fn initial_document(mut s: App, mut win: ui.Window, path: str)
+    needs { Sqlite, Files, std.sys.Fs, std.os.Libc, ui.WindowHost } {
+    if !path.is_empty() {
+        open_selection(mut s, mut win, path, "", false)
+        if s.loaded { return }
+    }
+    // Start on an embedded guide without reopening private files, indexing
+    // anything new, or displacing the user's latest real document.
+    for item in library_rows(s.store,false) {
+        if item.root != "leaf:samples" { s.section = .Recent; break }
+    }
+    let guide: u64 = 0
+    for i in 0..s.docs.len() {
+        if s.docs[i].path == "工具箱/阅读指南.md" { guide = i }
+    }
+    display(mut s, mut win, guide, false, true)
+    if !path.is_empty() { s.notice = "无法打开指定路径。请选择 UTF-8 Markdown 或包含文档的文件夹。" }
+}
+
+fn paint(mut s: App, mut win: ui.Window, mut scene: ui.Scene<Msg>) needs { ui.WindowHost } {
+    let kind = scene.step_host_with(s, mut win, draw)
+    let active = scene.wants_frame()
+    if !(kind is .Idle) || win.has_pending_submit() || active != s.animating {
+        let _ = win.present(mut scene, kind, active)
+        s.animating = active
+    }
+}
+
+fn platform_events(mut s: App, mut win: ui.Window, mut scene: ui.Scene<Msg>, drops: u64)
+    needs { Incoming, ui.WindowHost, ui.desktop.Host, Sqlite, Files, std.sys.Fs, std.sys.Process, std.os.Libc } {
+    let path = incoming_take(drops)
+    if !path.is_empty() {
+        open_selection(mut s, mut win, path, "", false)
+        scene.invalidate()
+    }
+    for _ in 0..32 {
+        let code = incoming_command()
+        if code == 0 { break }
+        if menu_message(code) is .Some(action) { send(mut s, mut win, mut scene, move action) }
+    }
+    if incoming_fullscreen() is .Some(full) && full != s.full {
+        s.full = full
+        adapt_panels(mut s)
+        reshape(mut s, mut win)
+        scene.invalidate()
+    }
+}
+
+fn poll_reader(mut s: App, mut win: ui.Window, mut scene: ui.Scene<Msg>, drops: u64,
+               mut events: buf<ui.engine.HostEvent>, wait_ms: u64)
+    needs { Incoming, ui.WindowHost, ui.desktop.Host, Sqlite, Files, std.sys.Fs, std.sys.Process, std.os.Libc } {
+    let n = {
+        let into: [ui.engine.HostEvent] = std.buf.slice_mut<ui.engine.HostEvent>(mut events,0,32)
+        win.poll_window(wait_ms, mut into, mut scene, ui.OutlineText {})
+    }
+    for i in 0..n {
+        route(mut s, mut win, mut scene, events.get(i))
+        if s.quit { return }
+    }
+    platform_events(mut s, mut win, mut scene, drops)
+}
+
+fn event_buffer() -> buf<ui.engine.HostEvent> {
+    std.buf.filled<ui.engine.HostEvent>(32,ui.engine.HostEvent { kind: 0, mods: 0, a: 0, b: 0, t_ns: 0 })
+}
+
+fn reader_window(s: App) -> ui.Window needs { Incoming, ui.WindowHost } {
+    incoming_prepare()
+    ui.Window.open(s.width,s.height,"Bloodslide",if s.dark { .Dark } else { .Light },
+                   .Standard { min_w_pt: 340.0, min_h_pt: 352.0 })
+}
+
+fn desktop(path: str) -> u8
+    needs { Incoming, ui.WindowHost, ui.desktop.Host, Sqlite, Files, std.sys.Fs, std.sys.Process, std.os.Libc,
+            std.sys.Clock, std.sys.Env, std.sys.Stdio } {
+    let store = open_library()
+    defer close_library(store)
+    let s = new_app(store)
+    load_settings(mut s)
+    let win = reader_window(s)
+    if !win.is_open() { std.sys.Stdio.eprintln("Bloodslide needs a graphical desktop."); return 2 }
+    defer win.close()
+    let drops = incoming_attach()
+    defer incoming_close(drops)
+    let opened = incoming_take(drops)
+    initial_document(mut s, mut win, if opened.is_empty() { path } else { opened })
+    defer release_article(mut s.article, mut win)
+    let monitor = watch_open()
+    defer watch_end(move monitor)
+    let scene = ui.Scene.open<Msg>(1024, s.width, s.height)
+    let events = event_buffer()
+    while !s.quit {
+        watch_sync(mut monitor, s.root, s.file_only, mut s.watch_seed)
+        if watch_dirty(mut monitor) {
+            reload(mut s, mut win)
+            scene.invalidate()
+        }
+        paint(mut s, mut win, mut scene)
+        let wait_ms: u64 = if scene.wants_frame_now() { 16 } else if s.root.is_empty() { 250 } else { 80 }
+        poll_reader(mut s, mut win, mut scene, drops, mut events, wait_ms)
+    }
+    bookmark(s)
+    save_window(s)
+    0
+}

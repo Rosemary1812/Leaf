@@ -1,0 +1,28 @@
+namespace tools
+
+// pkg/ui links via /usr/local/lib. Scope that search path to the extracted
+// reader instead: Vulkan drivers and system libraries still come from the host.
+fn bundle_gpu(stage: str) needs { std.sys.Stdio, std.sys.Process, std.sys.Fs } fails { std.sys.IoError } {
+    let binary = "${stage}/Bloodslide"
+    let needed = output(["patchelf","--print-needed",binary.clone()])?
+    if !needed.split("\n").contains("libwgpu_native.so") {
+        fail std.sys.io(.Invalid, "rebuild with wgpu-native v29 dynamic library and headers installed")
+    }
+    let lib = "${stage}/lib"
+    std.sys.Fs.make_dir_all(lib)?
+    let path = std.sys.Fs.resolve("/usr/local/lib/libwgpu_native.so")?
+    let _ = std.sys.Fs.copy_file(path,"${lib}/libwgpu_native.so")?
+    let _ = std.sys.Fs.copy_file("linux/wgpu-native.LICENSE","${stage}/Licenses/wgpu-native.LICENSE")?
+    run(["patchelf","--set-rpath","$$ORIGIN/lib",binary])?
+}
+
+fn verify_gpu(binary: str, dir: str) needs { std.sys.Stdio, std.sys.Process, std.sys.Fs } fails { std.sys.IoError } {
+    let absolute = std.sys.Fs.resolve(binary)?
+    let expected = std.sys.Fs.resolve("${dir}/lib/libwgpu_native.so")?
+    let deps = output(["ldd",absolute])?
+    if !links_bundled_gpu(deps,expected) { fail std.sys.io(.Invalid, "unresolved library or wrong wgpu-native path: ${deps}") }
+}
+
+fn links_bundled_gpu(deps: str, expected: str) -> bool {
+    !deps.contains("=> not found") && deps.contains("libwgpu_native.so => ${expected} (")
+}

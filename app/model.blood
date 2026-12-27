@@ -96,43 +96,25 @@ fn anchor(d: Document, link: str) -> u64 {
     d.blocks.len()
 }
 
-// Platform adapters return UTF-8 keys relative to the selected directory.
-// Keep validation, decoding and collection limits independent of OS spelling.
-priv fn native_files(path: str, file_only: bool, required: str) -> Vec<reader.File> needs { Library } {
-    let count = Library.scan(path,if file_only { 1 } else { 0 })
-    defer Library.release()
-    let files: Vec<reader.File> = []
-    let key = Vec.filled<u8>(4097,0)
-    let buf = Vec.filled<u8>(1048576,0)
-    let total: u64 = 0
-    let i: u64 = 0
-    while i < count {
-        let k = Library.key(i,mut key.items.slice_mut(0,4097))
-        let name = std.text.from_utf8_slice(key.view_of()[0..k]) ?? ""
-        i += 1
-        if !reader.accepts(name) { continue }
-        let n = Library.read(i-1,mut buf.items.slice_mut(0,1048576))
-        if n > 1048576 { return [] }
-        total += n
-        if total > 16777216 { return [] }
-        let source = if std.bytes.find_byte(buf.view_of(),0,n,0) < n { "" }
-            else { std.text.from_utf8_slice(buf.view_of()[0..n]) ?? "" }
-        if source.trim().is_empty() {
-            // Editors may truncate a file before writing its replacement.
-            // Only an absent key means the active document actually moved.
-            if name == required { return [] }
-            continue
-        }
-        if files.len() >= 256 { return [] }
-        files.push(reader.File { path: move name, source: move source })
-    }
-    files
+struct WatchSeed {
+    root: str = ""
+    snapshot: reader.Snapshot = reader.Snapshot {}
 }
 
-fn imported(path: str, file_only: bool, required: str) -> Vec<Document> needs { Library, std.sys.Fs, std.os.Libc } {
-    if Library.native_paths() != 0 { return documents(native_files(path,file_only,required)) }
-    try { documents(if file_only { reader.collect_as(path,true)? } else { reader.collect(path)? }) } catch {
-        std.sys.IoError { .. } => [],
-        std.os.Errno { .. } => [],
+fn imported(path: str, file_only: bool, required: str) -> Vec<Document> needs { Files, std.sys.Fs, std.os.Libc } {
+    let seed = WatchSeed {}
+    import_tracked(path,file_only,required,mut seed)
+}
+
+fn import_tracked(path: str, file_only: bool, required: str, mut seed: WatchSeed) -> Vec<Document>
+    needs { Files, std.sys.Fs, std.os.Libc } {
+    if std.os.windows() && !reader.drive_rooted(path) { return [] }
+    if !visible_root(path) { return [] }
+    let snapshot = reader.Snapshot {}
+    let docs = try { documents(reader.collect_snapshot(path,file_only,required,mut snapshot)?) } catch {
+        std.sys.IoError { .. } => return [],
+        std.os.Errno { .. } => return [],
     }
+    if !docs.is_empty() { seed = WatchSeed { root: path.clone(), snapshot: move snapshot } }
+    docs
 }

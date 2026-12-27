@@ -23,25 +23,12 @@ priv fn image_key(path: str, dest: str) -> str {
     key
 }
 
-priv fn render_image(root: str, path: str, dest: str, width: i32) -> W needs { Gtk } {
-    let key = image_key(path, dest)
-    if root.is_empty() || key.is_empty() || width < 1 { return W {} }
-    provide { std.mem.Arena } {
-        W { handle: Gtk.media_image(std.ffi.CStr.from_str(root) ?? c"", std.ffi.CStr.from_str(path) ?? c"", std.ffi.CStr.from_str(key) ?? c"", width) }
-    }
-}
-
-// The monitor rescans the selected scope, including new directories and
-// Markdown files absent from the current rendered document list.
-priv fn watch_collection(root: str, _docs: Vec<Document>) needs { Gtk } {
-    provide { std.mem.Arena } { Gtk.media_watch(std.ffi.CStr.from_str(root) ?? c"") }
-}
-
 priv struct FlowNode {
     id: str
     label: str
     shape: u32 = 0
     rank: u32 = 0
+    box: ui.Rect = ui.Rect.new(0.0,0.0,0.0,0.0)
 }
 priv struct FlowEdge {
     start: u64
@@ -51,6 +38,7 @@ priv struct FlowEdge {
 }
 priv struct Flow {
     horizontal: bool = false
+    height: f32 = 0.0
     nodes: Vec<FlowNode> = []
     edges: Vec<FlowEdge> = []
 }
@@ -168,12 +156,119 @@ priv fn flow_graph(source: str) -> Flow fails { std.Malformed } {
     fail std.Malformed { at: 0 }
 }
 
-priv fn render_flow(source: str, width: i32, plum: bool, dark: bool) -> W needs { Gtk } {
-    let graph = flow_graph(source) ?? Flow {}
-    if graph.nodes.is_empty() || width < 80 { return W {} }
-    let g = Gtk.media_chart()
-    if g == 0 { return W {} }
-    for node in graph.nodes { Gtk.media_node(g, node.rank, node.shape, node.label) }
-    for edge in graph.edges { Gtk.media_edge(g, edge.start.to_u32(), edge.end.to_u32(), edge.kind, edge.label) }
-    W { handle: Gtk.media_finish(g, width, if graph.horizontal { 1 } else { 0 }, if plum { 1 } else { 0 }, if dark { 1 } else { 0 }) }
+// Decode through the official Blood codec only after the sandbox has returned
+// the file's bytes. Admission tracks the total upload budget for this article.
+@derive(Copy)
+priv struct Photo {
+    block: u64
+    id: ui.ImageId
+    w: f32
+    h: f32
+}
+
+// A decoded image can be larger than its texture. Bound retained GPU memory
+// independently from the decoder's single-file limit and keep the aspect ratio.
+priv fn texture_size(w: u64, h: u64) -> (u64,u64) {
+    if w <= 1600 && h <= 1200 { return (w,h) }
+    if w*1200 >= h*1600 { (1600,std.num.max(1u64,h*1600/w)) }
+    else { (std.num.max(1u64,w*1200/h),1200) }
+}
+
+priv fn decode_photo(bytes: [u8], remaining: u64) -> Option<image.Image> {
+    if remaining == 0 || bytes.len == 0 || bytes.len > 8_388_608 { return .None }
+    let caps = image.Caps { max_pixels:16_000_000 }
+    let header = image.probe(bytes,caps) ?? return .None
+    if !(header.format is .Png) && !(header.format is .Jpeg) { return .None }
+    let w = header.w.to_u64()
+    let h = header.h.to_u64()
+    if w == 0 || h == 0 || w*h > caps.max_pixels { return .None }
+    let (tw,th) = texture_size(w,h)
+    if tw*th > remaining { return .None }
+    let pixels = image.decode(bytes,caps) ?? return .None
+    if pixels.w != header.w || pixels.h != header.h || pixels.pixels.len() != 4*w*h { return .None }
+    if tw != w || th != h {
+        pixels = image.resize_with_cap(pixels,tw.to_u32(),th.to_u32(),remaining) ?? return .None
+    }
+    .Some(move pixels)
+}
+
+priv fn upload_photo(mut win: ui.Window, bytes: [u8], block: u64, mut remaining: u64) -> Option<Photo> needs { ui.WindowHost } {
+    let pixels = decode_photo(bytes,remaining) ?? return .None
+    let tw = pixels.w.to_u64()
+    let th = pixels.h.to_u64()
+    let id = win.upload_image(pixels.pixels.view_of(),tw,th)
+    if id.is_none() { return .None }
+    remaining -= tw*th
+    .Some(Photo { block, id, w:tw.to_f32(), h:th.to_f32() })
+}
+
+priv fn photo_size(photo: Photo, width: f32) -> ui.Size {
+    let scale: f32 = 1.0
+    if photo.w > width { scale = width/photo.w }
+    if photo.h*scale > 1200.0 { scale = 1200.0/photo.h }
+    ui.Size { w: photo.w*scale, h: photo.h*scale }
+}
+
+priv fn label_width(win: ui.Window, label: str, size: f32) -> f32 needs { ui.WindowHost } {
+    let measured = win.measure_text(label,size,ui.FACE_MEDIUM,"")
+    if measured > 0.0 { return measured }
+    let width: f32 = 0.0
+    for cp in label.chars() { width += if cp >= 0x2e80 { size } else { size*0.6 } }
+    width
+}
+
+// Preserve LR where it fits. Switch to a vertical layout before letting any
+// rank run out of space. If even that fails, keep selectable Mermaid source.
+priv fn layout_flow(win: ui.Window, source: str, width: f32) -> Flow needs { ui.WindowHost } {
+    let graph = flow_graph(source) ?? return Flow {}
+    let ranks: u64 = 0
+    let widest: f32 = 78.0
+    let tallest: f32 = 38.0
+    let gap: f32 = 38.0
+    for i in 0..graph.nodes.len() {
+        let node = graph.nodes[i]
+        ranks = std.num.max(ranks,node.rank.to_u64()+1)
+        let w = label_width(win,node.label,14.0)+24.0
+        let h: f32 = 38.0
+        if node.shape == 2 { w = w*1.6; h = 58.0 }
+        if node.shape == 3 { w = std.f32.max(w,46.0); h = w }
+        widest = std.f32.max(widest,w)
+        tallest = std.f32.max(tallest,h)
+        graph.nodes[i].box = ui.Rect.new(0.0,0.0,std.f32.max(48.0,w),h)
+    }
+    for edge in graph.edges {
+        if !edge.label.is_empty() {
+            gap = std.f32.max(gap,label_width(win,edge.label,12.0)+20.0)
+        }
+    }
+    let breadth: u64 = 0
+    for rank in 0..ranks {
+        let count: u64 = 0
+        for node in graph.nodes { if node.rank.to_u64() == rank { count += 1 } }
+        breadth = std.num.max(breadth,count)
+    }
+    if widest*ranks.to_f32()+gap*(ranks-1).to_f32() > width { graph.horizontal = false }
+    if !graph.horizontal && (widest+14.0)*breadth.to_f32()-14.0 > width { return Flow {} }
+    if !graph.horizontal && gap > width*0.5 { return Flow {} }
+    let dx = widest + (if graph.horizontal { gap } else { 14.0 })
+    let dy = tallest + (if graph.horizontal { 16.0 } else { 48.0 })
+    graph.height = tallest + dy*(if graph.horizontal { breadth-1 } else { ranks-1 }).to_f32()
+    for i in 0..graph.nodes.len() {
+        let rank = graph.nodes[i].rank
+        let prior: u64 = 0
+        let count: u64 = 0
+        for j in 0..graph.nodes.len() {
+            if graph.nodes[j].rank == rank {
+                count += 1
+                if j < i { prior += 1 }
+            }
+        }
+        let x = if graph.horizontal { rank.to_f32() - (ranks-1).to_f32()*0.5 }
+            else { prior.to_f32() - (count-1).to_f32()*0.5 }
+        let y = if graph.horizontal { prior.to_f32() - (count-1).to_f32()*0.5 }
+            else { rank.to_f32() - (ranks-1).to_f32()*0.5 }
+        let box = graph.nodes[i].box
+        graph.nodes[i].box = ui.Rect.new((width-box.w)*0.5 + dx*x,(graph.height-box.h)*0.5 + dy*y,box.w,box.h)
+    }
+    graph
 }

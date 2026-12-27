@@ -1,0 +1,73 @@
+namespace leaf
+
+test "case folding keeps byte offsets in original Unicode and finds hits across viewport edges" {
+    let text = "甲İI 乙İI 丙"
+    let hits = search_spans(text,"ii",5,13)
+    assert hits.len() == 2
+    for hit in hits { assert text[hit.start..hit.end] == "İI" }
+    assert search_spans(text,"",0,text.len()).is_empty()
+    assert search_spans(text,"乙",0,3).is_empty()
+}
+
+priv struct ArticleFixture {
+    article: Article
+    blocks: Vec<book.Block>
+    copied: u64 = 0
+    links: u64 = 0
+}
+
+priv fn draw_fixture(f: ArticleFixture, mut v: ui.View<Msg>) {
+    let group = v.open_col("doc",ui.Box { h:.Fill })
+    for i in 0..f.blocks.len() {
+        article_block(mut v,f.article,f.blocks[i],i,"代码",true,true,0.0,article_height(f.article,i))
+    }
+    v.end(move group)
+}
+
+test "headless frame lays out rich paragraphs, media and source in one group per block" {
+    provide { ui.WindowHost } {
+        let blocks = book.parse("# 标题\n\n段落 **粗体** *强调* ~~去除~~ [链接](a.md)\n\n> 提示\n\n~~~blood\n// 代码\nlet n = 1\n~~~\n\n~~~mermaid\ngraph LR; A --> B{选择}\n~~~\n\n![图片](x.jpg)")
+        let article = test_article(blocks,600.0)
+        let fixture = ArticleFixture { article:move article, blocks:move blocks }
+        let sh = ui.Window.headless(.Light)
+        let scene = ui.Scene.open<Msg>(128,600.0,960.0)
+        let _ = scene.step_host_with(fixture,mut sh,draw_fixture)
+        assert scene.node_count() >= 9 && scene.node_count() < 28
+    }
+}
+
+priv fn fixture_on(mut f: ArticleFixture, move msg: Msg, move out: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    match msg {
+        .ArticleDrag(i,ev) => if article_drag(mut f.article,i,ev) { f.links += 1 }
+        .CopyCode(i) => f.copied = i
+        _ => ()
+    }
+    out
+}
+
+test "pointer routing distinguishes a copy button from a drag across article blocks" {
+    provide { ui.WindowHost } {
+        let blocks = book.parse("甲[链接](a.md)乙\n\n~~~blood\nlet one = 1\n~~~")
+        let article = test_article(blocks,400.0)
+        let header = article.rows[0].height+article.rows[1].top-18.0
+        let second = article.rows[0].height+article.rows[1].top+5.0
+        let fixture = ArticleFixture { article:move article, blocks:move blocks }
+        let sh = ui.Window.headless(.Light)
+        let scene = ui.Scene.open<Msg>(64,400.0,500.0)
+        scene.prefer(.Instant)
+        let _ = scene.step_host_with(fixture,mut sh,draw_fixture)
+        scene.input_with(mut fixture,.Down { x:376.0, y:header },draw_fixture,fixture_on)
+        scene.input_with(mut fixture,.Up { x:376.0, y:header },draw_fixture,fixture_on)
+        assert fixture.copied == 1
+        let _ = scene.step_host_with(fixture,mut sh,draw_fixture)
+        scene.input_with(mut fixture,.Down { x:20.0, y:45.0 },draw_fixture,fixture_on)
+        scene.input_with(mut fixture,.Up { x:20.0, y:45.0 },draw_fixture,fixture_on)
+        assert fixture.links == 1
+        let _ = scene.step_host_with(fixture,mut sh,draw_fixture)
+        scene.input_with(mut fixture,.Down { x:1.0, y:45.0 },draw_fixture,fixture_on)
+        scene.input_with(mut fixture,.Move { x:380.0, y:second },draw_fixture,fixture_on)
+        scene.input_with(mut fixture,.Up { x:380.0, y:second },draw_fixture,fixture_on)
+        assert article_selection(fixture.article,fixture.blocks) == "甲链接乙\nlet one = 1"
+        assert fixture.links == 1
+    }
+}

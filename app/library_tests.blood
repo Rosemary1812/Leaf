@@ -2,94 +2,304 @@ namespace leaf
 
 // Force :memory: even if the user's real XDG state directory is available.
 test "reading history, favorites and settings are independent" {
-    provide { Library } {
-        assert init_store(1)
-        defer close_library()
-        assert !library_persistent()
-        assert absolute_path("/tmp/./notes//a.md") == "/tmp/notes/a.md"
-        assert absolute_path("../private").is_empty()
-        assert setting("size",18) == 18
-        set_pref("size",22)
-        assert setting("size",18) == 22
+    provide { Sqlite } {
+        let store = init_store(":memory:")
+        assert store.db.handle != 0
+        defer close_library(store)
+        assert !library_persistent(store)
+        assert setting(store,"size",18) == 18
+        set_pref(store,"size",22)
+        assert setting(store,"size",18) == 22
         let root = "/tmp/O'Brien"
         let path = "中文/第一篇.md"
-        remember(root,path,1234)
-        toggle_star(root,path)
-        remember(root,path,4321)
-        remember("leaf:samples",path,11000)
-        assert position(root,path) == 4321
-        assert position("leaf:samples",path) == 10000
-        assert is_star(root,path)
-        assert !is_star("leaf:samples",path)
-        let recent = library_rows(false)
+        remember(store,root,path,1234)
+        toggle_star(store,root,path)
+        remember(store,root,path,4321)
+        remember(store,"leaf:samples",path,11000)
+        assert position(store,root,path) == 4321
+        assert position(store,"leaf:samples",path) == 10000
+        assert is_star(store,root,path)
+        assert !is_star(store,"leaf:samples",path)
+        let recent = library_rows(store,false)
         assert recent.len() == 2
         assert recent[0].root == "leaf:samples"
         assert recent[1].pct == 4321 && recent[1].star
-        let stars = library_rows(true)
+        let stars = library_rows(store,true)
         assert stars.len() == 1
         assert stars[0].root == root && stars[0].path == path
-        assert clear_history()
-        assert library_rows(false).is_empty()
-        assert position(root,path) == 0
-        assert is_star(root,path)
-        toggle_star(root,path)
-        assert library_rows(true).is_empty()
-        assert setting("size",0) == 22
+        assert clear_history(store)
+        assert library_rows(store,false).is_empty()
+        assert position(store,root,path) == 0
+        assert is_star(store,root,path)
+        toggle_star(store,root,path)
+        assert library_rows(store,true).is_empty()
+        assert setting(store,"size",0) == 22
     }
 }
 
 test "folder search is literal and cannot return stale or unselected documents" {
-    provide { Library } {
-        assert init_store(1)
-        defer close_library()
+    provide { Sqlite } {
+        let store = init_store(":memory:")
+        assert store.db.handle != 0
+        defer close_library(store)
         let docs = documents([
             reader.File { path: "书架/A.md", source: "# 中文笔记\n\n100%_ Done" },
             reader.File { path: "Tree.MD", source: "# Other\n\n中国" },
         ])
-        index_docs("/one",docs)
-        assert index_search("/one","中").len() == 2
-        assert index_search("/one","文笔")[0] == 0
-        assert index_search("/one","书架")[0] == 0
-        assert index_search("/one","TREE.MD")[0] == 1
-        assert index_search("/one","%_").len() == 1
-        assert index_search("/one","' OR 1=1").is_empty()
-        assert index_search("/two","中").is_empty()
-        index_docs("/two",docs)
-        assert index_search("/one","中").is_empty()
-        assert index_search("/two","国")[0] == 1
-        assert clear_history()
-        assert index_search("/two","国").is_empty()
-        assert search_docs("/two",docs,"国")[0] == 1
-        index_docs("",docs)
-        assert search_docs("",docs,"DONE")[0] == 0
+        index_docs(store,"/one",docs)
+        assert index_search(store,"/one","中").len() == 2
+        assert index_search(store,"/one","文笔")[0] == 0
+        assert index_search(store,"/one","书架")[0] == 0
+        assert index_search(store,"/one","TREE.MD")[0] == 1
+        assert index_search(store,"/one","%_").len() == 1
+        assert index_search(store,"/one","' OR 1=1").is_empty()
+        assert index_search(store,"/two","中").is_empty()
+        index_docs(store,"/two",docs)
+        assert index_search(store,"/one","中").is_empty()
+        assert index_search(store,"/two","国")[0] == 1
+        assert clear_history(store)
+        assert index_search(store,"/two","国").is_empty()
+        assert search_docs(store,"/two",docs,"国")[0] == 1
+        index_docs(store,"",docs)
+        assert search_docs(store,"",docs,"DONE")[0] == 0
     }
 }
 
 test "FTS candidates agree with literal substring search and handle missing FTS" {
-    provide { Library } {
-        assert init_store(1)
-        defer close_library()
+    provide { Sqlite } {
+        let store = init_store(":memory:")
+        assert store.db.handle != 0
+        defer close_library(store)
         let docs: Vec<Document> = [
             Document { path: "A/报告.MD", blocks: [], chars: 0, index: "中文关键词 \"a\" or x%_ [a+b] 😊🐾🐾 ©\n下一行" },
             Document { path: "中文标签/Other.md", blocks: [], chars: 0, index: "operator near   symbols*" },
         ]
-        index_docs("/one",docs)
-        let has_fts = Library.exec(c"CREATE VIRTUAL TABLE temp.support USING fts5(x,tokenize='trigram case_sensitive 1')") != 0
+        index_docs(store,"/one",docs)
+        let has_fts = execute(store,c"CREATE VIRTUAL TABLE temp.support USING fts5(x,tokenize='trigram case_sensitive 1')")
         for q in ["中","中文","文关键","中文关键词","标签/o","报告.md","OTHER","\"a\"","\" or","or ","%_ ","[a+b]","😊🐾🐾","©\n下","NEAR","   ","ls*","' OR 1=1 --"] {
             let needle = std.text.lower(q)
             let expected = find_docs(docs,needle)
             if has_fts && q != "中" && q != "中文" {
-                let fast = query_pages("/one",needle,true)
+                let fast = query_pages(store,"/one",needle,true)
                 assert fast.count == docs.len()
                 assert fast.ids == expected
             }
-            assert index_search("/one",q) == expected
-            assert search_docs("/one",docs,q) == expected
+            assert index_search(store,"/one",q) == expected
+            assert search_docs(store,"/one",docs,q) == expected
         }
-        let _ = Library.exec(c"DROP TABLE IF EXISTS page_fts")
-        assert index_search("/one","文关键").len() == 1
-        index_docs("/one",[docs[1].clone()])
-        assert index_search("/one","文关键").is_empty()
-        assert index_search("/one","other.md")[0] == 0
+        let _ = execute(store,c"DROP TABLE IF EXISTS page_fts")
+        assert index_search(store,"/one","文关键").len() == 1
+        index_docs(store,"/one",[docs[1].clone()])
+        assert index_search(store,"/one","文关键").is_empty()
+        assert index_search(store,"/one","other.md")[0] == 0
+    }
+}
+
+test "the library closes and reopens an existing private SQLite file" {
+    if !std.os.windows() {
+        provide { std.os.Libc, Files, Sqlite } {
+            let base = if std.os.macos() { "/private/tmp" } else { "/tmp" }
+            let tmp = std.os.temp_dir(base,"bloodslide")?
+            defer { std.os.remove_all(tmp) ?? () }
+            let path = checked_database_path("$tmp/leaf")
+            assert path=="$tmp/leaf/library.sqlite3"
+            let original = init_store(path)
+            assert library_persistent(original)
+            remember(original,"/中文","位置.md",4235)
+            toggle_star(original,"/中文","位置.md")
+            set_pref(original,"font-size",22)
+            close_library(original)
+            assert checked_database_path("$tmp/leaf")==path
+            let reopened = init_store(path)
+            defer close_library(reopened)
+            assert library_persistent(reopened)
+            assert is_star(reopened,"/中文","位置.md")
+            assert position(reopened,"/中文","位置.md")==4235
+            assert setting(reopened,"font-size",17)==22
+        }
+    }
+}
+
+test "a broken file never turns a path into an in-memory library marked persistent" {
+    provide { Sqlite } {
+        let invalid = init_store("")
+        assert !library_persistent(invalid)
+        assert invalid.db.handle==0
+        assert setting(invalid,"font-size",17)==17
+        assert !clear_history(invalid)
+        close_library(invalid)
+        assert init_store("bad\x00name").db.handle==0
+    }
+}
+
+test "separate store handles never share preferences or history" {
+    provide { Sqlite } {
+        let first = init_store(":memory:")
+        defer close_library(first)
+        let second = init_store(":memory:")
+        defer close_library(second)
+        remember(first,"/a","a.md",3210)
+        set_pref(second,"font-size",25)
+        assert position(second,"/a","a.md")==0
+        assert position(first,"/a","a.md")==3210
+        assert setting(first,"font-size",17)==17
+        assert setting(second,"font-size",17)==25
+    }
+}
+
+test "selection paths reject traversal before filesystem access" {
+    provide { std.sys.Host } {
+        if std.os.windows() {
+            assert absolute_path("C:\\目录\\.\\文件.md")=="C:/目录/文件.md"
+            for bad in ["C:/","C:/notes/../private","//server/share/doc.md","C:/a./file.md","C:/abc /doc.md","c:relative.md"] {
+                assert absolute_path(bad).is_empty()
+            }
+        } else {
+            assert absolute_path("/tmp/./notes//a.md")=="/tmp/notes/a.md"
+        }
+        assert absolute_path("../private").is_empty()
+    }
+}
+
+test "images are scoped, bounded and checked before decoding" {
+    assert valid_asset_name("assets/照片.JPG")
+    for bad in ["/absolute.png","../escape.png","a/.hidden.png","file:c.png","file.png#q","x.svg","x%2f.jpg","a//b.png"] {
+        assert !valid_asset_name(bad)
+    }
+    assert image_header(b"\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00",true)
+    assert !image_header(b"\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR\xff\xff\xff\xff\x00\x00\x00\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00",true)
+    assert image_header(b"\xff\xd8\xff\xc2\x00\x08\x08\x00\x02\x00\x03\x00",false)
+    assert !image_header(b"\xff\xd8\xff\xc2\x00\x08\x08\x00\x02",false)
+    assert !image_header(b"\xff\xd8\xff\xda\x00\x02",false)
+}
+
+test "refresh preserves the active document while a save is incomplete" {
+    provide { std.sys.Host, std.os.Libc, Files } {
+        let dir = visible_fixture()?
+        defer { std.os.remove_all(dir) ?? () }
+        let root = absolute_path(dir)
+        assert !root.is_empty()
+        std.sys.Fs.write("$root/正文.md",std.bytes.of_str("# 正文"))?
+        std.sys.Fs.write("$root/empty.md",[])?
+        std.sys.Fs.write("$root/binary.md",[255u8])?
+        assert imported(root,false,"").len()==1
+        assert imported(root,false,"empty.md").is_empty()
+        assert imported(root,false,"binary.md").is_empty()
+        assert imported(root,false,"gone.md").len()==1
+        assert imported(root,true,"").is_empty()
+        assert imported("$root/正文.md",true,"正文.md").len()==1
+    }
+}
+
+test "private state and image reads refuse links without touching their targets" {
+    if !std.os.windows() {
+        provide { std.sys.Host, std.os.Libc, Files } {
+            let root = visible_fixture()?
+            defer { std.os.remove_all(root) ?? () }
+            let path = checked_database_path("$root/leaf")
+            assert !path.is_empty()
+            std.os.link(path,"$root/copy")?
+            assert checked_database_path("$root/leaf").is_empty()
+            std.os.unlink("$root/copy")?
+            std.os.symlink("library.sqlite3","$root/leaf/library.sqlite3-shm")?
+            assert checked_database_path("$root/leaf").is_empty()
+            std.os.symlink("leaf","$root/link")?
+            assert checked_database_path("$root/link").is_empty()
+            std.sys.Fs.write("$root/a.md",std.bytes.of_str("# 标题"))?
+            std.sys.Fs.write("$root/图.jpg",[255u8,216,255,194,0,8,8,0,2,0,3,0])?
+            std.os.symlink("图.jpg","$root/alias.jpg")?
+            assert asset_bytes(root,"a.md","图.jpg").len()==12
+            assert asset_bytes("$root/a.md","a.md","图.jpg").len()==12
+            assert asset_bytes("$root/a.md","b.md","图.jpg").is_empty()
+            assert asset_bytes(root,"a.md","alias.jpg").is_empty()
+            std.os.link("$root/图.jpg","$root/other.jpg")?
+            assert asset_bytes(root,"a.md","图.jpg").is_empty()
+        }
+    }
+}
+
+test "legacy SQLite rows survive an upgrade and concurrent selections stay isolated" {
+    provide { Files, Sqlite, std.sys.Host, std.os.Libc } {
+        let root = visible_fixture()?
+        defer { std.os.remove_all(root) ?? () }
+        let path = checked_database_path("$root/leaf")
+        assert !path.is_empty()
+        let old = init_store(path)
+        assert library_persistent(old)
+        // Simulate the pre-index library using its original rows and schema.
+        assert execute(old,c"DROP TABLE pages; DROP TABLE selection; INSERT INTO history VALUES('leaf:samples','sample.md',4235,1,29); INSERT INTO prefs VALUES('font-size',19)")
+        close_library(old)
+        let first = init_store(path)
+        defer close_library(first)
+        let second = init_store(path)
+        defer close_library(second)
+        assert is_star(first,"leaf:samples","sample.md")
+        assert position(first,"leaf:samples","sample.md")==4235
+        assert setting(second,"font-size",17)==19
+        let docs = documents([reader.File { path: "旧版.md", source: "# 旧版内容" }])
+        index_docs(first,root,docs)
+        assert index_search(first,root,"旧版内容").len()==1
+        assert index_search(second,root,"旧版内容").is_empty()
+        index_docs(second,root,documents([reader.File { path: "新版.md", source: "# 新版内容" }]))
+        assert index_search(first,root,"新版内容").is_empty()
+        assert search_docs(first,root,docs,"旧版内容").len()==1
+        assert clear_history(second)
+        assert position(first,"leaf:samples","sample.md")==0
+        assert is_star(first,"leaf:samples","sample.md")
+        assert setting(first,"font-size",17)==19
+    }
+}
+
+test "insecure state directories, databases and sidecars stay untouched" {
+    if !std.os.windows() {
+        provide { Files, std.sys.Host, std.os.Libc } {
+            let root = visible_fixture()?
+            defer { std.os.remove_all(root) ?? () }
+            let dir = "$root/leaf"
+            let db = checked_database_path(dir)
+            let d = std.os.DirFd.open_dir_nofollow(dir)?
+            defer std.os.DirFd.close_quiet(move d)
+            std.os.fchmod(d.raw_fd(),493)?
+            assert checked_database_path(dir).is_empty()
+            assert (std.sys.Fs.stat(dir)?.mode & 63)==45
+            std.os.fchmod(d.raw_fd(),448)?
+            let fd = std.os.open_bytes(db,std.sys.open_flags(.ReadWriteNoFollow),0)?
+            defer std.os.close_quiet(move fd)
+            std.os.fchmod(fd.borrow().raw_fd(),420)?
+            assert checked_database_path(dir).is_empty()
+            assert (std.sys.Fs.stat(db)?.mode & 63)==36
+            std.os.fchmod(fd.borrow().raw_fd(),384)?
+            for suffix in ["-journal","-shm","-wal"] {
+                let sidecar = "$db$suffix"
+                std.os.symlink("library.sqlite3",sidecar)?
+                assert checked_database_path(dir).is_empty()
+                std.os.unlink(sidecar)?
+            }
+            assert checked_database_path(dir)==db
+        }
+    }
+}
+
+test "folder and single-document media obey the same nested path and byte limits" {
+    provide { Files, std.sys.Host, std.os.Libc } {
+        let root = visible_fixture()?
+        defer { std.os.remove_all(root) ?? () }
+        std.os.mkdir("$root/assets",448)?
+        std.sys.Fs.write("$root/doc.md",std.bytes.of_str("# Local"))?
+        let key = "assets/photo.jpg"
+        let header: Vec<u8> = [255u8,216,255,194,0,8,8,0,2,0,3,0]
+        std.sys.Fs.write("$root/$key",header)?
+        assert asset_bytes(root,"doc.md",key)==header
+        assert asset_bytes("$root/doc.md","doc.md",key)==header
+        if !std.os.windows() {
+            std.os.symlink("assets","$root/alias")?
+            assert asset_bytes(root,"doc.md","alias/photo.jpg").is_empty()
+        }
+        let payload = Vec.filled<u8>(ASSET_MAX_BYTES+1,0)
+        for i in 0..header.len() { payload[i] = header[i] }
+        std.sys.Fs.write("$root/$key",payload)?
+        assert asset_bytes(root,"doc.md",key).is_empty()
+        std.sys.Fs.write("$root/$key",std.bytes.of_str("<svg/>"))?
+        assert asset_bytes(root,"doc.md",key).is_empty()
     }
 }
