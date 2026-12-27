@@ -23,6 +23,7 @@ priv fn choose_native(mut s: App, mut win: ui.Window, mut scene: ui.Scene<Msg>, 
     if !out.stderr.is_empty() { std.sys.Stdio.eprintln(out.stderr) }
     assert active && out.status is .Code(0)
     assert exercise_window(mut s,mut win,mut scene,drops,"",false)
+    std.sys.Stdio.eprintln("Chooser result root=${s.root}, files=${s.docs.len()}, notice=${s.notice}")
     assert s.notice.is_empty()
 }
 

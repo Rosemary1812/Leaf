@@ -79,6 +79,26 @@ test "Native reader window" {
         assert s.query == "b" && s.matches.len() == 1
         assert exercise_window(mut s,mut win,mut scene,drops,"Escape",false)
         assert s.query.is_empty()
+        // Never touch a developer's clipboard. Use the disposable runner's
+        // own window and synthetic document for a native copy/paste round trip.
+        if (std.sys.Env.var("BLOODSLIDE_CLIPBOARD_TEST") ?? "")=="1" {
+            assert (std.sys.Env.var("GITHUB_ACTIONS") ?? "")=="true"
+            assert (std.sys.Env.var("RUNNER_ENVIRONMENT") ?? "")=="github-hosted"
+            assert win.clipboard_write("Bloodslide fixture")
+            assert exercise_window(mut s,mut win,mut scene,drops,"a",true)
+            assert exercise_window(mut s,mut win,mut scene,drops,"c",true)
+            let selection = article_selection(s.article,s.docs[s.doc].blocks)
+            assert selection.starts_with("中文检索\n第 0 节") && selection.ends_with("最后一节 abc 中文。")
+            let copied = win.clipboard_read() ?? ""
+            assert copied.replace("\r\n","\n")==selection
+            assert win.clipboard_write("中文检索")
+            assert exercise_window(mut s,mut win,mut scene,drops,"k",true)
+            assert exercise_window(mut s,mut win,mut scene,drops,"v",true)
+            assert s.query=="中文检索" && s.matches==[0u64] && s.found==[0u64]
+            assert exercise_window(mut s,mut win,mut scene,drops,"Escape",false)
+            assert s.query.is_empty()
+            std.sys.Stdio.eprintln("Native clipboard: full article copy and Chinese search paste passed")
+        }
         assert exercise_window(mut s,mut win,mut scene,drops,"d",true)
         assert is_star(store,path,"中文 阅读.md")
         assert exercise_window(mut s,mut win,mut scene,drops,"=",true)

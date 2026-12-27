@@ -45,14 +45,18 @@ fn drive_picker(path: str) needs { std.sys.Env, std.sys.Clock, std.sys.Fs, std.s
     // Browse the fixture parent. Pressing Return on a full file path can
     // leave GTK focused on its first subdirectory instead of opening the file.
     let parent = std.path.parent(path) ?? ""
-    let _ = xdo(["type","--delay","8","$parent/"])?
-    std.sys.Clock.sleep(std.time.millis(500))
+    // In SELECT_FOLDER mode GTK accepts the typed directory directly.
+    let folder = path.ends_with("/shelf")
+    let location = if folder { path.clone() } else { "$parent/" }
+    let _ = xdo(["type","--delay","12",location])?
+    std.sys.Clock.sleep(std.time.millis(750))
+    if folder { trace_picker("folder-input") }
     let _ = xdo(["key","Return"])?
     std.sys.Clock.sleep(std.time.millis(650))
     if picker_xid()!=id { return }
     // The private directory contains exactly one folder and one Markdown file.
     // In folder mode "Open" accepts the selection, Return would descend into it.
-    let _ = xdo(["key",if path.ends_with("/shelf") { "Home" } else { "End" }])?
+    let _ = xdo(["key",if folder { "Home" } else { "End" }])?
     std.sys.Clock.sleep(std.time.millis(250))
     let geometry = xdo(["getwindowgeometry","--shell",id.clone()])?
     let width = 0u32
@@ -65,7 +69,7 @@ fn drive_picker(path: str) needs { std.sys.Env, std.sys.Clock, std.sys.Fs, std.s
         let _ = xdo(["key","Escape"])?
         fail std.sys.io(.Invalid,"no usable GTK file chooser")
     }
-    let tag = if path.ends_with("/shelf") { "folder" } else { "file" }
+    let tag = if folder { "folder" } else { "file" }
     trace_picker(tag)
     let _ = xdo(["mousemove","--window",id.clone(),"${width-40}","${height-29}"])?
     let _ = xdo(["click","1"])?

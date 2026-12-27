@@ -89,22 +89,25 @@ jobs:
           BLOODSLIDE_MEDIA_TEST: '1'
           BLOODSLIDE_MEDIA_CAPTURE: '1'
         run: blood test leaf reader book tools --engine native --show-output --timeout 60
-      - name: Verify X11 selection transfer under Xvfb
+      - name: Verify X11 selection, fullscreen and window state under Xvfb
         if: ${{ !cancelled() && steps.build.outcome == 'success' && runner.os == 'Linux' }}
         env:
           BLOODSLIDE_XDND_TEST: '1'
-        run: xvfb-run -a blood test 'leaf.XDND proxy delivery' --engine native
-      - name: Exercise native window and keyboard routing
+        run: |
+          xvfb-run -a blood test 'leaf.XDND proxy delivery' --engine native
+          xvfb-run -a -s '-screen 0 1920x1080x24 -dpi 96' blood test 'leaf.X11 window state' --engine native --show-output
+      - name: Exercise native window, keyboard, copy and Chinese paste
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         timeout-minutes: 5
         env:
           BLOODSLIDE_WINDOW_TEST: '1'
+          BLOODSLIDE_CLIPBOARD_TEST: '1'
         shell: bash
         run: |
           if [[ "$RUNNER_OS" == Linux ]]; then
-            xvfb-run -a -s "-screen 0 1920x1080x24 -dpi 144" blood test 'leaf.Native reader window' --engine native
+            xvfb-run -a -s "-screen 0 1920x1080x24 -dpi 144" blood test 'leaf.Native reader window' --engine native --show-output
           else
-            blood test 'leaf.Native reader window' --engine native
+            blood test 'leaf.Native reader window' --engine native --show-output
           fi
       - name: Verify initial placement against the Windows work area
         if: ${{ !cancelled() && steps.build.outcome == 'success' && runner.os == 'Windows' }}
