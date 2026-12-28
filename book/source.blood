@@ -1,15 +1,14 @@
 namespace book
 
 /// Half-open UTF-8 byte range and absolute insertion point in the original file.
-@derive(Copy)
 pub struct SourceRange {
     pub start: u64
     pub end: u64
     pub caret: u64
     pub scope: u64 = 0
     pub outside: Option<u64> = .None
-    /// Row-relative source of [id] when the displayed label doubles as its own ID.
-    pub reference: md.Span = md.Span { start:0, end:0 }
+    /// The innermost link label or image description, relative to this row.
+    pub label: md.DisplayLabel = md.DisplayLabel {}
 }
 
 priv fn newline(c: u8) -> bool { c == '\n' || c == '\r' }
@@ -108,8 +107,9 @@ priv fn table_caret(mut inlines: md.Inlines, b: Block, data: [u8], offset: u64, 
             let hit = inlines.display_offset(cell.slice(data),n,cursor,true,edge,|_| { image_placeholder("").len() })
             let found = if edge is .Caret { hit ?? md.DisplayOffset { at:0 } } else { hit? }
             found.at += cell.start
-            if found.reference is .Some(r) {
-                found.reference = .Some(md.Span { start:cell.start+r.start, end:cell.start+r.end })
+            let r = found.label.span
+            if !r.is_empty() {
+                found.label.span = md.Span { start:cell.start+r.start, end:cell.start+r.end }
             }
             if !(edge is .Caret) {
                 found.scope = ((i+1)<<32)|found.scope
@@ -163,10 +163,11 @@ priv fn block_caret(b: Block, batch: md.Batch, i: u64, mut inlines: md.Inlines, 
     }
     hit.at = absolute_offset(batch,start,end,hit.at)
     if hit.outside is .Some(at) { hit.outside = .Some(absolute_offset(batch,start,end,at)) }
-    if hit.reference is .Some(r) {
+    let r = hit.label.span
+    if !r.is_empty() {
         let src = batch.source_span(md.Span { start:start+r.start, end:start+r.end })
         if src.start<b.source_start || src.end>b.source_end { return .None }
-        hit.reference = .Some(md.Span { start:src.start-b.source_start, end:src.end-b.source_start })
+        hit.label.span = md.Span { start:src.start-b.source_start, end:src.end-b.source_start }
     }
     .Some(hit)
 }
@@ -187,7 +188,15 @@ pub fn selection_bounds(first: SourceRange, last: SourceRange) -> Option<(u64,u6
     let same = first.start==last.start && first.end==last.end
     let a = first.caret
     let b = last.caret
-    if first.scope!=last.scope || (first.scope!=0 && !same) {
+    let label = first.label.span
+    let other = last.label.span
+    if same && label!=other && label.start<other.end && other.start<label.end { return .None }
+    if same && first.scope!=last.scope && !label.is_empty() && label==other {
+        if !first.label.at_edge || !last.label.at_edge { return .None }
+        if first.end<first.start || label.end>first.end-first.start { return .None }
+        a = first.start+label.start+1
+        b = first.start+label.end-1
+    } else if first.scope!=last.scope || (first.scope!=0 && !same) {
         if first.scope!=0 { a = first.outside? }
         if last.scope!=0 { b = last.outside? }
     }
@@ -208,22 +217,17 @@ pub fn selection_edit(source: str, first: SourceRange, last: SourceRange, text: 
     let (start,end) = selection_bounds(first,last)?
     if start>=end || end>source.len() { return .None }
     let edit = SelectionEdit { start,end,text:text.clone() }
-    let label = first.reference
-    if first.start!=last.start || label.is_empty() || label!=last.reference { return .Some(move edit) }
+    let label = first.label.span
+    if first.start!=last.start || label.is_empty() || label!=last.label.span { return .Some(move edit) }
     if first.end>source.len() || first.start>first.end || label.end>first.end-first.start { return .None }
     let open = first.start+label.start
     let after = first.start+label.end
     if source.byte(open)!=91 || source.byte(after-1)!=93 { return .None }
-    if first.scope!=last.scope {
-        if start>open || end<after { return .None }
-        edit.start = open+1
-        edit.end = after-1
-    }
-    if open>=edit.start || edit.start>=edit.end || edit.end>=after ||
-        !source.is_char_boundary(edit.start) || !source.is_char_boundary(edit.end) { return .None }
+    if open>=start || end>=after || !source.is_char_boundary(start) || !source.is_char_boundary(end) { return .None }
     if text.contains("[") || text.contains("]") || text.ends_with("\\") ||
         text.contains("\r") || text.contains("\n") { return .None }
-    edit.text.push(source[edit.end..after])
+    if !first.label.implicit { return .Some(move edit) }
+    edit.text.push(source[end..after])
     edit.text.push(source[open..after])
     edit.end = if source[after..first.end].starts_with("[]") { after+2 } else { after }
     edit.suffix = edit.text.len()-text.len()
@@ -262,8 +266,7 @@ priv fn source_point(source: str, blocks: Vec<Block>, index: u64, offset: u64, e
                     if caret >= start && caret <= end && boundary(source,caret) {
                         let outside = hit.outside
                         if outside is .Some(at) && (at<start || at>end || !boundary(source,at)) { outside = .None }
-                        let reference = hit.reference ?? md.Span { start:0, end:0 }
-                        found = .Some(SourceRange { start,end,caret,scope:hit.scope,outside,reference })
+                        found = .Some(SourceRange { start,end,caret,scope:hit.scope,outside,label:hit.label })
                     }
                 }
                 break

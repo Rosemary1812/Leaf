@@ -164,3 +164,47 @@ test "Selection edits keep a reference when mixed formatting ends inside its lab
     expect_selection_edit("甲[**文**献][]乙$defs",0,3,9,"新","甲[新][**文**献]乙$defs","甲[新")
     expect_selection_edit("甲[文**献**]乙$defs",0,3,9,"新","甲[新][文**献**]乙$defs","甲[新")
 }
+
+test "Selection edits preserve mixed inline link destinations" {
+    expect_selection_edit("甲[**文**献](a.md)乙",0,3,9,"新","甲[新](a.md)乙","甲[新")
+}
+
+test "Selection edits preserve mixed reference IDs" {
+    let defs = "\n\n[doc]: a.md"
+    expect_selection_edit("甲[文**献**][doc]乙$defs",0,3,9,"新","甲[新][doc]乙$defs","甲[新")
+}
+
+test "Selection edits preserve link titles when a label contains code" {
+    expect_selection_edit("甲[文\x60献\x60](a.md \"题\")乙",0,3,9,"新","甲[新](a.md \"题\")乙","甲[新")
+}
+
+test "Selection edits preserve the image when its alt text has mixed formatting" {
+    expect_selection_edit("甲![文**献**](a.png)乙",0,3,9,"新","甲![新](a.png)乙","甲![新")
+    expect_selection_edit("甲![文**献**](a.png)乙",0,0,3,"新","新![文**献**](a.png)乙","新")
+}
+
+test "Selection edits preserve adjacent mixed links" {
+    expect_selection_edit("甲[**文**献](a.md)[好](b.md)乙",0,3,9,"新","甲[新](a.md)[好](b.md)乙","甲[新")
+    expect_selection_edit("甲[好](b.md)[**文**献](a.md)乙",0,6,12,"新","甲[好](b.md)[新](a.md)乙","甲[好](b.md)[新")
+}
+
+test "Selection edits retain nested image links and preserve matching styles" {
+    expect_selection_edit("甲[![文**献**](a.png)](b.md)乙",0,3,9,"新","甲[![新](a.png)](b.md)乙","甲[![新")
+    expect_selection_edit("甲[**文献**](a.md)乙",0,3,9,"新","甲[**新**](a.md)乙","甲[**新")
+    expect_selection_edit("甲![文**献**](a.png)乙",0,6,9,"新","甲![文**新**](a.png)乙","甲![文**新")
+    let table = "| 列 | 列 |\n| --- | --- |\n| 甲 | "
+    expect_selection_edit("$table[**A**\\|B](a.md) |",1,4,7,"新","$table[新](a.md) |","$table[新")
+}
+
+test "Selection edits refuse partial mixed labels and competing targets" {
+    assert selected_slice("甲[文**献**正](a.md)乙",0,3,9) is .None
+    let src = "甲[**文**献](a.md)乙"
+    let blocks = parse(src)
+    let first = source_selection(src,blocks,0,3,false)
+    let last = source_selection(src,blocks,0,9,true)
+    assert first is .Some(_) && last is .Some(_)
+    if first is .Some(a) && last is .Some(b) {
+        assert selection_edit(src,a,b,"新](b.md)[") is .None
+    }
+    assert selected_slice("甲[![**文**献](a.png)正](b.md)乙",0,3,12) is .None
+}

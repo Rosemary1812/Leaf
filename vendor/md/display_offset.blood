@@ -45,12 +45,20 @@ priv fn closed_prefix(d: Delim, tags: Vec<TagNode>) -> u64 {
 @derive(Copy)
 pub enum DisplayEdge { Caret, Start, End }
 
+/// Includes the source brackets. The visible edge can fall inside emphasis or code.
+@derive(Copy)
+pub struct DisplayLabel {
+    pub span: Span = Span { start:0, end:0 }
+    pub implicit: bool = false
+    pub at_edge: bool = false
+}
+
 @derive(Copy)
 pub struct DisplayOffset {
     pub at: u64
     pub scope: u64 = 0
     pub outside: Option<u64> = .None
-    pub reference: Option<Span> = .None
+    pub label: DisplayLabel = DisplayLabel {}
 }
 
 priv fn tag_count(head: u64, tags: Vec<TagNode>) -> u64 {
@@ -68,7 +76,7 @@ priv fn visible_offset(mut sc: InlScratch, data: [u8], length: u64, offset: u64,
     if offset > length { return .None }
     sc.decoded.clear()
     sc.markers.clear()
-    sc.implicit_labels.clear()
+    sc.labels.clear()
     sc.image_sources.clear()
     sc.locate = true
     let parsed = inl_parse_into(data,mut sc)
@@ -129,6 +137,7 @@ priv fn visible_offset(mut sc: InlScratch, data: [u8], length: u64, offset: u64,
             }
             .Open { slot } => {
                 opens = 1
+                if edge is .Start && offset==pos { sc.labels[slot].at_edge = true }
                 if sc.links[slot].kind is .Image {
                     if depth==0 { alt_start = pos }
                     depth+=1
@@ -136,6 +145,7 @@ priv fn visible_offset(mut sc: InlScratch, data: [u8], length: u64, offset: u64,
             }
             .Close { slot } => {
                 closes = 1
+                if edge is .End && offset==pos { sc.labels[slot].at_edge = true }
                 let link = sc.links[slot]
                 if link.kind is .Image {
                     depth-=1
@@ -185,9 +195,9 @@ priv fn visible_offset(mut sc: InlScratch, data: [u8], length: u64, offset: u64,
     let found = result?
     if found.scope!=0 {
         found.outside = outside
-        for span in sc.implicit_labels {
-            if span.start<found.at && found.at<span.end {
-                found.reference = .Some(span)
+        for label in sc.labels {
+            if label.span.start<found.at && found.at<label.span.end {
+                found.label = label
                 break
             }
         }
@@ -214,8 +224,9 @@ pub fn Inlines.display_offset(mut sc: Inlines, data: [u8], length: u64, offset: 
         let result = visible_offset(mut sc.inl,sc.cell_unesc.view_of(),length,offset,edge,empty_alt)?
         result.at = pipe_origin(data,result.at)
         if result.outside is .Some(at) { result.outside = .Some(pipe_origin(data,at)) }
-        if result.reference is .Some(r) {
-            result.reference = .Some(Span { start:pipe_origin(data,r.start), end:pipe_origin(data,r.end) })
+        let r = result.label.span
+        if !r.is_empty() {
+            result.label.span = Span { start:pipe_origin(data,r.start), end:pipe_origin(data,r.end) }
         }
         return .Some(result)
     }

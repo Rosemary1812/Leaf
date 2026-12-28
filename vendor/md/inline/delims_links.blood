@@ -680,6 +680,7 @@ priv fn close_bracket(s: [u8], at: u64, mut last_link: u64, mut tr: TextRun, mut
             last_link = at
             let slot: u64 = sc.links.len()
             let dest = Span { start: d0, end: j }
+            if sc.locate { sc.labels.push(DisplayLabel { span:Span { start:b.at, end:at+1 } }) }
             sc.links.push(Link { kind: .Link, target: Target { origin: .Source, dest, title: .None, safe: safe_url_bytes(s[d0..j]), url_safe: usafe } })
             sc.toks[b.token] = .Open { slot }
             sc.toks.push(.Close { slot })
@@ -688,9 +689,6 @@ priv fn close_bracket(s: [u8], at: u64, mut last_link: u64, mut tr: TextRun, mut
     }
     let .Some(found) = resolve_target(s, b.at, at, mut sc) else { return .None }
     let (target, end) = found
-    if sc.locate && target.origin is .Document && (end == at + 1 || end == at + 3) {
-        sc.implicit_labels.push(Span { start:b.at, end:at+1 })
-    }
     tr_flush(mut tr, mut sc.toks)
     if b.kind is .Link { last_link = at }
     else {
@@ -711,6 +709,10 @@ priv fn close_bracket(s: [u8], at: u64, mut last_link: u64, mut tr: TextRun, mut
         if sc.locate { sc.image_sources.push(Span { start:b.at-1, end }) }
     }
     let slot = sc.links.len()
+    if sc.locate {
+        let implicit = target.origin is .Document && (end==at+1 || end==at+3)
+        sc.labels.push(DisplayLabel { span:Span { start:b.at, end:at+1 }, implicit })
+    }
     sc.links.push(Link { kind: b.kind, target })
     sc.toks[b.token] = .Open { slot }
     sc.toks.push(.Close { slot })

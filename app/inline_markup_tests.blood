@@ -100,16 +100,18 @@ test "Inline markup renames shortcut and collapsed links without changing the ta
     provide { std.sys.Host, std.os.Libc, ui.WindowHost, ui.desktop.Host.Memory, Sqlite, Files } {
         let root = visible_fixture()?
         defer { std.os.remove_all(root) ?? () }
-        let path = "$root/文献.md"
+        let path = "$root/0.md"
+        std.sys.Fs.write("$root/a.md",std.bytes.of_str("目标 A"))?
+        std.sys.Fs.write("$root/b.md",std.bytes.of_str("目标 B"))?
         let defs = "\r\n\r\n[文献]: a.md\r\n[文集]: b.md\r\n"
-        let store = init_store(":memory:")
-        defer close_library(store)
         for label in ["[文献]","[文献][]","[文献][文献]"] {
+            let store = init_store(":memory:")
+            defer close_library(store)
             let original = "甲${label}乙$defs"
             std.sys.Fs.write(path,std.bytes.of_str(original))?
-            let w = workflow(store,path)
+            let w = workflow(store,root)
             defer { release_article(mut w.app.article,mut w.win); w.win.close() }
-            assert w.app.docs[0].blocks[0].link=="a.md"
+            assert w.app.docs[w.app.doc].path=="0.md" && w.app.docs[0].blocks[0].link=="a.md"
             drag_markup(mut w,0,3,0,1)
             assert article_selection(w.app.article,w.app.docs[0].blocks)=="文献"
             inline_type(mut w,"新")
@@ -120,9 +122,11 @@ test "Inline markup renames shortcut and collapsed links without changing the ta
             inline_type(mut w,"文集")
             article_event(mut w,key_event(115,1))
             assert std.sys.Fs.read_text(path)?=="甲[文集][文献]乙$defs"
-            open_selection(mut w.app,mut w.win,path,"",false)
+            open_selection(mut w.app,mut w.win,root,"0.md",false)
+            frame(w.app,mut w.win,mut w.scene)
             assert w.app.docs[0].blocks[0].text=="甲文集乙"
-            assert w.app.docs[0].blocks[0].link=="a.md"
+            place_in_text(mut w,0,"甲".len())
+            assert w.app.docs[w.app.doc].path=="a.md"
         }
     }
 }
@@ -145,5 +149,15 @@ test "Inline markup typing beside a placeholder for an empty image label stays a
         assert std.sys.Fs.read_text(path)?=="甲![](pic.png)乙戊丙丁"
         article_event(mut w,key_event(122,1))
         assert draft_text(w.app.writer.draft)==original
+    }
+}
+
+test "Inline markup replacing mixed formatting within a label preserves explicit destinations" {
+    provide { std.sys.Host, std.os.Libc, ui.WindowHost, ui.desktop.Host.Memory, Sqlite, Files } {
+        check_markup("甲[**文**献](a.md)乙",1,3,"文献","甲[戊](a.md)乙")?
+        check_markup("甲[文**献**][doc]乙\n\n[doc]: a.md",3,1,"文献","甲[戊][doc]乙\n\n[doc]: a.md")?
+        check_markup("甲[文`献`](a.md \"题\")乙",1,3,"文献","甲[戊](a.md \"题\")乙")?
+        check_markup("甲![文**献**](a.png)乙",1,3,"文献","甲![戊](a.png)乙")?
+        check_markup("甲[**文**献](a.md)[好](b.md)乙",1,3,"文献","甲[戊](a.md)[好](b.md)乙")?
     }
 }
