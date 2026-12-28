@@ -189,6 +189,7 @@ fn reshape(mut s: App, mut win: ui.Window) needs { ui.WindowHost } {
     arrange(mut s)
     if pin is .Some(i) { reveal(mut s,win,i) }
     else { position_page(mut s,win,point) }
+    align_caret_line(mut s,win)
 }
 
 fn resize_window(mut s: App, mut win: ui.Window, width: f32, height: f32) needs { ui.WindowHost } {

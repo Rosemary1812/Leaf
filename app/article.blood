@@ -663,6 +663,14 @@ priv fn hit_row(row: ArticleRow, width: f32, x: f32, y: f32) -> (u64,bool) {
     hit_line(row,row.lines[n],x)
 }
 
+priv fn pointer_row(a: Article, anchor: u64, offset: f32) -> (u64,f32) {
+    let at = anchor
+    let y = offset
+    while y < 0.0 && at > 0 { at -= 1; y += a.rows[at].height }
+    while at+1 < a.rows.len() && y >= a.rows[at].height { y -= a.rows[at].height; at += 1 }
+    (at,y)
+}
+
 fn article_drag(mut a: Article, i: u64, ev: ui.DragEvent) -> bool {
     if i >= a.rows.len() || ev.kind is .Cancel {
         if a.drag_origin is .Some(old) {
@@ -679,11 +687,8 @@ fn article_drag(mut a: Article, i: u64, ev: ui.DragEvent) -> bool {
     if ev.kind is .Start {
         a.drag_origin = .Some(DragOrigin { anchor:a.anchor,focus:a.focus,whole:a.whole,caret:a.caret })
     }
-    let at = i
     let x = ev.x-ev.rect.x
-    let y = ev.y-ev.rect.y
-    while y < 0.0 && at > 0 { at -= 1; y += a.rows[at].height }
-    while at+1 < a.rows.len() && y >= a.rows[at].height { y -= a.rows[at].height; at += 1 }
+    let (at,y) = pointer_row(a,i,ev.y-ev.rect.y)
     let (byte,link) = hit_row(a.rows[at],a.style.width,x,y)
     a.focus = Position { block:at, byte }
     if ev.kind is .Start {

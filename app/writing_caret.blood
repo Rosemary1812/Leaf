@@ -61,10 +61,63 @@ priv fn caret_on_page(s: App) -> Option<ui.Rect> {
     .Some(rect)
 }
 
+// A trailing CJK stop may be half width. The line's overall scale cannot
+// tell us which glyph shrank. Shape just the line under the pointer or caret.
+priv fn align_line(mut row: ArticleRow, win: ui.Window, text: str, line: TextLine) needs { ui.WindowHost } {
+    let n = line.limit-line.first
+    if !std.os.macos() || n<2 || n>1024 || win.host_handle()==0 { return }
+    let start = line_start(row,line)
+    if line.end>text.len() || line.end<=start || line.end-start>8192 { return }
+    let stops = Vec.with_capacity<u64>(n+1)
+    for k in line.first..line.limit {
+        let g = row.glyphs[k]
+        if g.flags!=0 || text.byte(g.start.to_u64())==9 { return }
+        stops.push(g.start.to_u64()-start)
+    }
+    stops.push(line.end-start)
+    let xs = Vec.filled<f32>(n+1,0.0)
+    let bytes: [u8] = text
+    if ui.WindowHost.field_offsets(win.host_handle(),bytes[start..line.end],row.pt,row.face.to_u64(),
+        stops.view_of(),mut xs.slice_mut(0,n+1))!=n+1 { return }
+    let left = row.glyphs[line.first].x
+    let last = row.glyphs[line.limit-1]
+    if xs[0]!=0.0 || std.f32.abs(left+xs[n]-last.x-last.w)>0.5 { return }
+    for j in 0..n {
+        if !std.f32.is_finite(xs[j+1]) || xs[j+1]<xs[j] { return }
+    }
+    for j in 0..n {
+        row.glyphs[line.first+j].x = left+xs[j]
+        row.glyphs[line.first+j].w = xs[j+1]-xs[j]
+    }
+}
+
+fn align_pointer_line(mut s: App, win: ui.Window, anchor: u64, offset: f32) needs { ui.WindowHost } {
+    if anchor>=s.article.rows.len() { return }
+    let (i,y) = pointer_row(s.article,anchor,offset)
+    let row = s.article.rows[i]
+    if row.pending || !row.column_ends.is_empty() || y<row.top || y>=row.bottom { return }
+    let at = first_line(row,y,0,row.lines.len())
+    if at<row.lines.len() {
+        let line = row.lines[at]
+        align_line(mut s.article.rows[i],win,s.docs[s.doc].blocks[i].text,line)
+    }
+}
+
+fn align_caret_line(mut s: App, win: ui.Window) needs { ui.WindowHost } {
+    if !s.writer.focused { return }
+    let pos = if s.article.preedit.is_empty() { s.article.focus } else { input_position(s.article) }
+    let i = pos.block
+    if i>=s.article.rows.len() || s.article.rows[i].lines.is_empty() { return }
+    let row = s.article.rows[i]
+    let line = row.lines[caret_line(row,pos.byte)]
+    align_line(mut s.article.rows[i],win,s.docs[s.doc].blocks[i].text,line)
+}
+
 fn ensure_caret_visible(mut s: App, win: ui.Window) needs { ui.WindowHost } {
     let pos = if s.article.preedit.is_empty() { s.article.focus } else { input_position(s.article) }
     if pos.block>=s.article.rows.len() { return }
     if s.article.rows[pos.block].pending { reveal(mut s,win,pos.block) }
+    align_caret_line(mut s,win)
     let .Some(rect) = projected_caret(s,pos) else { return }
     let delta = if rect.y<5.0 { rect.y-5.0 }
         else { std.f32.max(0.0,rect.y+rect.h+8.0-metrics(s).body) }
@@ -139,7 +192,9 @@ fn arrow_written(mut s: App, mut win: ui.Window, key: ui.KeyIn, mods: ui.Mods)
     } else if (key is .Up && line>0) || (key is .Down && line+1<row.lines.len()) {
         let x = caret_box(row,byte,s.article.style.width).x
         let next = if backwards { line-1 } else { line+1 }
-        let (hit,_) = hit_line(row,row.lines[next],x)
+        let target = row.lines[next]
+        align_line(mut s.article.rows[pos.block],win,text,target)
+        let (hit,_) = hit_line(s.article.rows[pos.block],target,x)
         byte = hit
     } else {
         if (backwards && pos.block==0) || (!backwards && pos.block+1>=s.page.len()) { return }

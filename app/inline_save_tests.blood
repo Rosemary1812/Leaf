@@ -120,3 +120,31 @@ test "Inline composition only changes text once on commit and cannot leak into s
         assert draft_text(w.app.writer.draft)=="读书吧。" && w.app.find_text=="读"
     }
 }
+
+test "Inline the first paragraph in the opening guide can be edited and saved as a personal copy" {
+    provide { std.sys.Host, std.os.Libc, ui.WindowHost, ui.desktop.Host.Memory, Sqlite, Files } {
+        let root = visible_fixture()?
+        defer { std.os.remove_all(root) ?? () }
+        let file = "$root/我的笔记.md"
+        let store = init_store(":memory:")
+        defer close_library(store)
+        let w = workflow(store,"")
+        defer { release_article(mut w.app.article,mut w.win); w.win.close() }
+        let path = w.app.docs[w.app.doc].path.clone()
+        let original = w.app.docs[w.app.doc].source.clone()
+        place_in_text(mut w,1,0)
+        inline_type(mut w,"试写。")
+        let draft = draft_text(w.app.writer.draft).to_owned()
+        assert draft!=original && draft.contains("试写。")
+        ui.desktop.MemoryDesktopCtrl.push_save_reply(.None)
+        press_inline_button(mut w,toolbar_id().child("save"))
+        assert has_edits(w.app) && w.app.writer.focused && w.app.root.is_empty()
+        ui.desktop.MemoryDesktopCtrl.push_save_reply(.Some(file.clone()))
+        press_inline_button(mut w,toolbar_id().child("save"))
+        assert w.app.root==file && !has_edits(w.app) && w.app.writer.focused
+        assert std.sys.Fs.read_text(file)?==draft
+        article_event(mut w,key_event(91,1))
+        assert w.app.root.is_empty() && w.app.docs[w.app.doc].path==path
+        assert w.app.docs[w.app.doc].source==original
+    }
+}

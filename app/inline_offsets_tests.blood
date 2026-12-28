@@ -1,0 +1,65 @@
+namespace leaf
+
+priv fn native_stop(w: Workflow, i: u64, byte: u64) -> f32 needs { ui.WindowHost } {
+    let text = w.app.docs[w.app.doc].blocks[i].text
+    let row = w.app.article.rows[i]
+    let stops: Vec<u64> = [byte]
+    let xs: Vec<f32> = []
+    assert ui.host_field_offsets(w.win.host_handle(),std.bytes.of_str(text),row.pt,row.face.to_u64(),stops,mut xs)==1
+    xs[0]
+}
+
+test "Inline clicks and caret follow native offsets before CJK and Latin punctuation" {
+    provide { std.sys.Host, std.os.Libc, ui.WindowHost, ui.desktop.Host.Memory, Sqlite, Files } {
+        if !std.os.macos() || (std.sys.Env.var("BLOODSLIDE_MEDIA_TEST") ?? "")!="1" { return }
+        let root = visible_fixture()?
+        defer { std.os.remove_all(root) ?? () }
+        let path = "$root/书.md"
+        let source = "山路转过一座小桥，孩子们在石阶上数星星。\n\nThe morning light reached the windows.\n\n我们一起读 Markdown。"
+        std.sys.Fs.write(path,std.bytes.of_str(source))?
+        let store = init_store(":memory:")
+        defer close_library(store)
+        let s = new_app(store)
+        s.offscreen = true
+        let win = ui.Window.open(s.width,s.height,"Bloodslide",.Light,.Headless { scale:.Scale1x })
+        assert win.is_open()
+        initial_document(mut s,mut win,path)
+        let scene = ui.Scene.open<Msg>(1024,s.width,s.height)
+        scene.prefer(.Instant)
+        let w = Workflow { app:move s,win:move win,scene:move scene }
+        defer { release_article(mut w.app.article,mut w.win); w.win.close() }
+        frame(w.app,mut w.win,mut w.scene)
+        let first = w.scene.rect_of(page_id().index(0)) ?? ui.Rect.zero()
+        let third = w.scene.rect_of(page_id().index(2)) ?? ui.Rect.zero()
+        let end = w.app.docs[0].blocks[2].text.len()-3
+        let last_x = third.x+native_stop(w,2,end)+1.0
+        let last_y = third.y+w.app.article.rows[2].top+8.0
+        article_event(mut w,article_pointer(ui.engine.EV_DOWN,first.x+1.0,first.y+w.app.article.rows[0].top+8.0))
+        article_event(mut w,article_pointer(ui.engine.EV_MOVE,last_x,last_y))
+        article_event(mut w,article_pointer(ui.engine.EV_UP,last_x,last_y))
+        assert w.app.article.anchor.block==0 && w.app.article.focus.block==2
+        assert w.app.article.focus.byte==end
+        article_event(mut w,key_event(27,0))
+        for i in 0..3 {
+            w.scene.invalidate()
+            frame(w.app,mut w.win,mut w.scene)
+            let at = w.app.docs[0].blocks[i].text.len()-(if i==1 { 1u64 } else { 3u64 })
+            let rect = w.scene.rect_of(page_id().index(i)) ?? ui.Rect.zero()
+            let x = rect.x+native_stop(w,i,at)+1.0
+            let y = rect.y+w.app.article.rows[i].top+8.0
+            article_event(mut w,article_pointer(ui.engine.EV_DOWN,x,y))
+            article_event(mut w,article_pointer(ui.engine.EV_UP,x,y))
+            assert w.app.writer.focused && w.app.article.focus.byte==at
+            let typed = if i==0 { "和月亮" } else if i==1 { " too" } else { " é👩‍💻" }
+            inline_type(mut w,typed)
+            let cursor = at+typed.len()
+            assert w.app.article.focus.byte==cursor
+            for _ in 0..2 {
+                let box = caret_box(w.app.article.rows[i],cursor,w.app.article.style.width)
+                assert std.f32.abs(box.x-native_stop(w,i,cursor))<0.1
+                resize_window(mut w.app,mut w.win,w.app.width-8.0,w.app.height)
+            }
+            article_event(mut w,key_event(27,0))
+        }
+    }
+}

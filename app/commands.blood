@@ -153,6 +153,7 @@ fn perform(mut s: App, mut win: ui.Window, move msg: Msg)
         .Scrollbar(ev) => drag_scrollbar(mut s,win,ev)
         .ArticleDrag(i, ev) => {
             if ev.kind is .Start && !s.article.preedit.is_empty() { end_composition(mut s,mut win) }
+            if !(ev.kind is .Cancel) { align_pointer_line(mut s,win,i,ev.y-ev.rect.y) }
             if article_drag(mut s.article, i, ev) {
                 let target = s.docs[s.doc].blocks[s.article.focus.block].link.clone()
                 perform(mut s,mut win,.Follow(target))
