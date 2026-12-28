@@ -6,6 +6,8 @@ pub struct SourceRange {
     pub start: u64
     pub end: u64
     pub caret: u64
+    pub scope: u64 = 0
+    pub outside: Option<u64> = .None
 }
 
 priv fn newline(c: u8) -> bool { c == '\n' || c == '\r' }
@@ -54,6 +56,8 @@ priv fn normalized_bound(batch: md.Batch, span: md.Span, pos: u64) -> u64 {
 @derive(Copy)
 priv struct MathOrigin {
     priv target: u64 = std.u64.MAX
+    priv selection: bool = false
+    priv partial: bool = false
     priv caret: u64 = 0
     priv shown: u64 = 0
     priv raw: u64 = 0
@@ -64,22 +68,29 @@ priv fn track_math(mut pos: MathOrigin, start: u64, shown: u64, raw: u64) {
     pos.raw = from+raw
     pos.shown = start+shown
     if pos.target >= pos.shown { pos.caret = pos.raw+(pos.target-pos.shown) }
-    else if pos.target >= start { pos.caret = from+1 }
+    else if pos.target >= start {
+        pos.caret = if pos.selection { from } else { from+1 }
+        pos.partial = pos.target>start
+    }
 }
 
-priv fn prose_caret(mut inlines: md.Inlines, data: [u8], length: u64, offset: u64) -> u64 {
+priv fn prose_caret(mut inlines: md.Inlines, data: [u8], length: u64, offset: u64, edge: md.DisplayEdge)
+    -> Option<md.DisplayOffset> {
     if std.bytes.find_byte(data,0,data.len,36) != data.len {
-        let line = Line { block: Block { kind:"para" }, origin: MathOrigin { target:offset, caret:offset } }
+        let origin = MathOrigin { target:offset, caret:offset, selection:!(edge is .Caret) }
+        let line = Line { block: Block { kind:"para" }, origin }
         prose(mut line,mut inlines,data)
         if line.origin.shown > 0 && line.block.text.len()==length {
+            if line.origin.partial && !(edge is .Caret) { return .None }
             let raw = line.origin.raw+(length-line.origin.shown)
-            return inlines.display_offset(data,raw,line.origin.caret,false) ?? 0
+            return inlines.display_offset(data,raw,line.origin.caret,false,edge)
         }
     }
-    inlines.display_offset(data,length,offset,false) ?? 0
+    inlines.display_offset(data,length,offset,false,edge)
 }
 
-priv fn table_caret(mut inlines: md.Inlines, b: Block, data: [u8], offset: u64) -> u64 {
+priv fn table_caret(mut inlines: md.Inlines, b: Block, data: [u8], offset: u64, edge: md.DisplayEdge)
+    -> Option<md.DisplayOffset> {
     let nl = std.bytes.find_byte(data,0,data.len,'\n')
     let cells: Vec<md.Span> = []
     md.split_table_row(data[0..nl],mut cells)
@@ -88,53 +99,90 @@ priv fn table_caret(mut inlines: md.Inlines, b: Block, data: [u8], offset: u64) 
         let n = b.cells[i].len()
         if cursor <= n {
             let cell = cells[i]
-            return cell.start+(inlines.display_offset(cell.slice(data),n,cursor,true) ?? 0)
+            let hit = inlines.display_offset(cell.slice(data),n,cursor,true,edge)
+            let found = if edge is .Caret { hit ?? md.DisplayOffset { at:0 } } else { hit? }
+            found.at += cell.start
+            if !(edge is .Caret) {
+                found.scope = ((i+1)<<32)|found.scope
+                found.outside = .None
+            }
+            return .Some(found)
         }
         cursor -= n+1
     }
-    nl
+    if edge is .Caret { .Some(md.DisplayOffset { at:nl }) } else { .None }
 }
 
-priv fn block_caret(b: Block, batch: md.Batch, i: u64, mut inlines: md.Inlines, offset: u64) -> u64 {
+priv fn absolute_offset(batch: md.Batch, start: u64, end: u64, at: u64) -> u64 {
+    if at>=end-start { return batch.source_span(md.Span { start:end-1, end }).end }
+    batch.source_span(md.Span { start:start+at, end:start+at+1 }).start
+}
+
+priv fn block_caret(b: Block, batch: md.Batch, i: u64, mut inlines: md.Inlines, offset: u64, edge: md.DisplayEdge)
+    -> Option<md.DisplayOffset> {
     let span = match batch.events[i] {
         .Table { text, .. } | .Para { text, .. } | .Heading { text, .. } |
         .Code { text, .. } | .Raw { text } => text
-        _ => return b.source_start
+        _ => return if edge is .Caret { .Some(md.DisplayOffset { at:b.source_start }) } else { .None }
     }
     let start = normalized_bound(batch,span,b.source_start)
     let end = normalized_bound(batch,span,b.source_end)
-    if start >= end { return b.source_end }
+    if start >= end { return if edge is .Caret { .Some(md.DisplayOffset { at:b.source_end }) } else { .None } }
     let data = batch.text[start..end]
-    let at: u64 = 0
+    let hit = md.DisplayOffset { at:0 }
     if batch.events[i] is .Raw { .. } | .Code { .. } {
-        at = std.num.min(offset,data.len)
+        hit.at = std.num.min(offset,data.len)
+        if !(edge is .Caret) && batch.events[i] is .Code { .. } { hit.scope = std.u64.MAX }
     } else if b.kind == "math" {
-        // Typeset glyphs can be reordered or synthesized. Enter the formula
-        // at its first source token rather than splitting a TeX command.
-        at = 2
-        while at < data.len && data[at] <= 32 { at += 1 }
+        if !(edge is .Caret) { return .None }
+        hit.at = 2
+        while hit.at < data.len && data[hit.at] <= 32 { hit.at += 1 }
     } else if batch.events[i] is .Table { .. } {
-        at = table_caret(mut inlines,b,data,offset)
+        hit = table_caret(mut inlines,b,data,offset,edge)?
     } else {
         let prefix: u64 = 0
         if i>0 && b.kind=="item" && batch.events[i-1] is .Item { kind, task, .. } {
             prefix = marker(kind,task).len()
-            if offset < prefix { return b.source_start }
+            if offset < prefix {
+                return if edge is .Caret { .Some(md.DisplayOffset { at:b.source_start }) } else { .None }
+            }
         }
         if prefix <= b.text.len() {
-            at = prose_caret(mut inlines,data,b.text.len()-prefix,offset-prefix)
+            let found = prose_caret(mut inlines,data,b.text.len()-prefix,offset-prefix,edge)
+            hit = if edge is .Caret { found ?? md.DisplayOffset { at:0 } } else { found? }
         }
     }
-    if at >= data.len {
-        return batch.source_span(md.Span { start:end-1, end }).end
-    }
-    batch.source_span(md.Span { start:start+at, end:start+at+1 }).start
+    hit.at = absolute_offset(batch,start,end,hit.at)
+    if hit.outside is .Some(at) { hit.outside = .Some(absolute_offset(batch,start,end,at)) }
+    .Some(hit)
 }
 
-/// Resolve a caret in the rendered UTF-8 text of a block returned by parse(source).
-/// Only requests for formatted content need the parser's transient token positions.
-/// No per-character source maps are retained by the reader.
+/// A click reveals source at the visible token to the right of that boundary.
 pub fn source_range(source: str, blocks: Vec<Block>, index: u64, offset: u64) -> Option<SourceRange> {
+    source_point(source,blocks,index,offset,.Caret)
+}
+
+/// Resolve an ordered selection endpoint, retaining any wrapper on its inside.
+pub fn source_selection(source: str, blocks: Vec<Block>, index: u64, offset: u64, end: bool) -> Option<SourceRange> {
+    source_point(source,blocks,index,offset,if end { .End } else { .Start })
+}
+
+/// Keep a wrapper shared by both ends. Otherwise include only whole wrappers
+/// when a plain outer boundary is available, never half of a link or tag.
+pub fn selection_bounds(first: SourceRange, last: SourceRange) -> Option<(u64,u64)> {
+    let same = first.start==last.start && first.end==last.end
+    let a = first.caret
+    let b = last.caret
+    if first.scope!=last.scope || (first.scope!=0 && !same) {
+        if first.scope!=0 { a = first.outside? }
+        if last.scope!=0 { b = last.outside? }
+    }
+    if same && a>=b { return .None }
+    .Some((a,b))
+}
+
+priv fn source_point(source: str, blocks: Vec<Block>, index: u64, offset: u64, edge: md.DisplayEdge)
+    -> Option<SourceRange> {
     if index >= blocks.len() { return .None }
     let b = blocks[index]
     let start = b.source_start
@@ -160,9 +208,13 @@ pub fn source_range(source: str, blocks: Vec<Block>, index: u64, offset: u64) ->
                 if src.start >= end || src.end <= start { continue }
                 if batch.events[i] is .Quote { .. } | .Item { .. } | .EndQuote { .. } |
                     .EndItem | .EndList { .. } { continue }
-                let caret = block_caret(b,batch,i,mut inlines,offset)
-                if caret >= start && caret <= end && boundary(source,caret) {
-                    found = .Some(SourceRange { start,end,caret })
+                if block_caret(b,batch,i,mut inlines,offset,edge) is .Some(hit) {
+                    let caret = hit.at
+                    if caret >= start && caret <= end && boundary(source,caret) {
+                        let outside = hit.outside
+                        if outside is .Some(at) && (at<start || at>end || !boundary(source,at)) { outside = .None }
+                        found = .Some(SourceRange { start,end,caret,scope:hit.scope,outside })
+                    }
                 }
                 break
             }

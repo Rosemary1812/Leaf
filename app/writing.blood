@@ -34,20 +34,47 @@ priv fn same_position(a: Position, b: Position) -> bool {
     a.block==b.block && a.byte==b.byte
 }
 
-priv fn source_position(s: App, point: Position) -> Option<u64> {
+priv fn mapped_point(s: App, point: Position, last: Option<bool>) -> Option<book.SourceRange> {
     let d = s.docs[s.doc]
-    let active = s.writer.row
-    if active is .Some(r) && point.block==r.index {
-        if point.byte>r.end-r.start { return .None }
-        return .Some(r.start+point.byte)
+    if s.writer.row is .Some(row) && point.block==row.index {
+        if point.byte>row.end-row.start { return .None }
+        return .Some(book.SourceRange { start:row.start, end:row.end, caret:row.start+point.byte })
     }
     if point.block>=d.blocks.len() { return .None }
     let b = d.blocks[point.block]
-    let range = if b.kind=="para" && point.byte==0 && b.source_start==b.source_end {
-        book.SourceRange { start:b.source_start, end:b.source_end, caret:b.source_start }
-    } else { book.source_range(d.source,d.blocks,point.block,point.byte)? }
-    if active is .Some(r) && range.caret>=r.before { return .Some(range.caret-r.before+r.end) }
+    let raw = if b.kind=="para" && point.byte==0 && b.source_start==b.source_end {
+        Option<book.SourceRange>.Some(book.SourceRange { start:b.source_start, end:b.source_end, caret:b.source_start })
+    } else if last is .Some(end) { book.source_selection(d.source,d.blocks,point.block,point.byte,end) }
+        else { book.source_range(d.source,d.blocks,point.block,point.byte) }
+    let range = raw?
+    if s.writer.row is .Some(row) && point.block>row.index {
+        if range.start<row.before { return .None }
+        range.start = range.start-row.before+row.end
+        range.end = range.end-row.before+row.end
+        range.caret = range.caret-row.before+row.end
+        if range.outside is .Some(n) { range.outside = .Some(n-row.before+row.end) }
+    }
+    .Some(range)
+}
+
+priv fn source_position(s: App, point: Position) -> Option<u64> {
+    let range = mapped_point(s,point,.None)?
     .Some(range.caret)
+}
+
+priv const PARTIAL_FORMAT: str = "选区跨过了部分格式标记。请点击段落，直接编辑 Markdown。"
+
+priv fn selected_source(s: App) -> Option<(u64,u64)> {
+    let (first,last) = ordered_selection(s.article)
+    if same_position(first,last) {
+        let pos = source_position(s,first)?
+        return .Some((pos,pos))
+    }
+    let a = mapped_point(s,first,.Some(false))?
+    let b = mapped_point(s,last,.Some(true))?
+    let (start,end) = book.selection_bounds(a,b)?
+    if start>=end || end>draft_text(s.writer.draft).len() { return .None }
+    .Some((start,end))
 }
 
 // The library index only ever sees committed text. An unsaved document
@@ -253,8 +280,11 @@ fn insert_written(mut s: App, mut win: ui.Window, text: str, paragraph: bool = f
         write_range(mut s,mut win,start,end,text,paragraph)
         return
     }
-    let .Some(a) = source_position(s,s.article.anchor) else { return }
-    let .Some(b) = source_position(s,s.article.focus) else { return }
+    let .Some(range) = selected_source(s) else {
+        s.notice = PARTIAL_FORMAT
+        return
+    }
+    let (a,b) = range
     write_range(mut s,mut win,a,b,text,paragraph)
 }
 
@@ -277,11 +307,13 @@ priv fn deletion_edge(s: App, at: u64, back: bool) -> u64 {
 
 fn erase_written(mut s: App, mut win: ui.Window, back: bool)
     needs { ui.WindowHost, std.sys.Fs, std.os.Libc, Files, Sqlite } {
-    if s.article.whole { insert_written(mut s,mut win,""); return }
-    let .Some(a) = source_position(s,s.article.anchor) else { return }
-    let .Some(b) = source_position(s,s.article.focus) else { return }
-    let other = if a!=b { a } else { deletion_edge(s,b,back) }
-    write_range(mut s,mut win,other,b,"")
+    if s.article.whole || !same_position(s.article.anchor,s.article.focus) {
+        insert_written(mut s,mut win,"")
+        return
+    }
+    let .Some(at) = writing_point(s) else { return }
+    let other = deletion_edge(s,at,back)
+    write_range(mut s,mut win,other,at,"")
 }
 
 fn history_written(mut s: App, mut win: ui.Window, redo: bool)

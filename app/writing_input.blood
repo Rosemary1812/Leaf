@@ -25,6 +25,10 @@ fn written_input(mut s: App, mut win: ui.Window, move input: ui.Input)
 
 priv fn copy_written(mut s: App, mut win: ui.Window, cut: bool)
     needs { ui.WindowHost, std.sys.Fs, std.os.Libc, Files, Sqlite } {
+    if cut && !s.article.whole && selected_source(s) is .None {
+        s.notice = PARTIAL_FORMAT
+        return
+    }
     let text = if s.article.whole { draft_text(s.writer.draft).to_owned() }
         else { article_selection(s.article,s.docs[s.doc].blocks) }
     if text.is_empty() || s.offscreen { return }

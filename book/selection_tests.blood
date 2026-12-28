@@ -1,0 +1,43 @@
+namespace book
+
+priv fn selected_slice(text: str, row: u64, start: u64, end: u64) -> Option<str> {
+    let blocks = parse(text)
+    let first = source_selection(text,blocks,row,start,false)?
+    let last = source_selection(text,blocks,row,end,true)?
+    let (a,b) = selection_bounds(first,last)?
+    .Some(text[a..b].clone())
+}
+
+test "Selection offsets follow the inside of each label without changing ordinary clicks" {
+    let src = "甲**乙丙**[丁](d.md)戊"
+    let blocks = parse(src)
+    let clicked = source_range(src,blocks,0,3)
+    assert clicked is .Some(p) && p.caret=="甲**".len()
+    assert selected_slice(src,0,0,3) is .Some(a) && a=="甲"
+    assert selected_slice(src,0,3,9) is .Some(b) && b=="乙丙"
+    assert selected_slice(src,0,9,12) is .Some(c) && c=="丁"
+    assert selected_slice(src,0,12,15) is .Some(d) && d=="戊"
+    assert selected_slice(src,0,3,12) is .Some(e) && e=="**乙丙**[丁](d.md)"
+    assert selected_slice(src,0,6,12) is .None
+}
+
+test "Selection offsets respect repeated links, inline code, nested markup and decoded atoms" {
+    let src = "[甲乙](a.md)[甲乙](a.md)"
+    assert selected_slice(src,0,3,9) is .None
+    assert selected_slice(src,0,0,12) is .Some(all) && all==src
+    assert selected_slice("甲[**乙**](b.md)丙",0,3,6) is .Some(label) && label=="乙"
+    assert selected_slice("甲\x60 乙 \x60丙",0,3,6) is .Some(code) && code=="乙"
+    assert selected_slice("甲[&amp;](a.md)丁",0,3,4) is .Some(ent) && ent=="&amp;"
+    assert selected_slice("甲[\\*](b.md)丙",0,3,4) is .Some(esc) && esc=="\\*"
+    assert selected_slice("甲&fjlig;乙",0,3,4) is .None
+    assert selected_slice("甲\x24x^2\x24乙",0,0,3) is .Some(prefix) && prefix=="甲"
+    assert selected_slice("甲\x24x^2\x24乙",0,3,4) is .None
+}
+
+test "Selection offsets distinguish identical table cells and preserve escaped pipes" {
+    let src = "| 题 | 题 |\r\n| --- | --- |\r\n| **x\\|y** | **x\\|y** |"
+    assert selected_slice(src,1,4,7) is .Some(c) && c=="x\\|y"
+    assert selected_slice(src,1,1,2) is .Some(p) && p=="\\|"
+    assert selected_slice(src,1,0,7) is .None
+    assert selected_slice(src,0,0,7) is .None
+}

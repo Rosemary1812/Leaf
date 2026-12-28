@@ -145,3 +145,26 @@ test "Inline typing replaces a drag selection extended with the scroll wheel" {
         assert source=="林风。\n\n林风。\n\n新\n\n$tail"
     }
 }
+
+test "Inline markup selection follows a longer unsaved paragraph and Undo restores its target" {
+    provide { std.sys.Host, std.os.Libc, ui.WindowHost, ui.desktop.Host.Memory, Sqlite, Files } {
+        let root = visible_fixture()?
+        defer { std.os.remove_all(root) ?? () }
+        let path = "$root/选区.md"
+        let original = "甲\n\n乙[正文](notes.md)丙"
+        std.sys.Fs.write(path,std.bytes.of_str(original))?
+        let store = init_store(":memory:")
+        defer close_library(store)
+        let w = workflow(store,path)
+        defer { release_article(mut w.app.article,mut w.win); w.win.close() }
+        place_in_text(mut w,0,0)
+        inline_type(mut w,"段首先增加文字")
+        drag_markup(mut w,1,3,1,1)
+        inline_type(mut w,"链接")
+        article_event(mut w,key_event(115,1))
+        assert std.sys.Fs.read_text(path)?=="段首先增加文字甲\n\n乙[链接](notes.md)丙"
+        article_event(mut w,key_event(122,1))
+        article_event(mut w,key_event(122,1))
+        assert draft_text(w.app.writer.draft)=="段首先增加文字$original"
+    }
+}

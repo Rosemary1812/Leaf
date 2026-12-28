@@ -13,13 +13,13 @@ priv struct DecodedRange {
 
 // The inline parser coalesces escaped punctuation, character references and
 // their plain neighbors into one pool token. Its unaffected bytes remain 1:1.
-priv fn pooled_offset(sc: InlScratch, start: u64, end: u64, at: u64) -> Option<u64> {
+priv fn pooled_offset(sc: InlScratch, start: u64, end: u64, at: u64, edge: DisplayEdge) -> Option<u64> {
     let result: Option<u64> = .None
     for d in sc.decoded {
         if d.end<=start { continue }
         if d.start>=end { break }
         if at<d.start { return .Some(d.from-(d.start-at)) }
-        if at<d.end { return .Some(d.from) }
+        if at<d.end { return if at==d.start || edge is .Caret { .Some(d.from) } else { .None } }
         result = .Some(d.to+(at-d.end))
     }
     result
@@ -40,7 +40,29 @@ priv fn closed_prefix(d: Delim, tags: Vec<TagNode>) -> u64 {
     count
 }
 
-priv fn visible_offset(mut sc: InlScratch, data: [u8], length: u64, offset: u64) -> Option<u64> {
+/// A caret follows the token on the right. A nonempty selection uses the
+/// token on the inside of each edge, preserving invisible delimiters.
+@derive(Copy)
+pub enum DisplayEdge { Caret, Start, End }
+
+@derive(Copy)
+pub struct DisplayOffset {
+    pub at: u64
+    pub scope: u64 = 0
+    pub outside: Option<u64> = .None
+}
+
+priv fn tag_count(head: u64, tags: Vec<TagNode>) -> u64 {
+    if head==INL_NONE { return 0 }
+    if head>=TAG_INLINE_EM { return 1 }
+    let n: u64 = 0
+    let i = head
+    while i!=INL_NONE { n+=1; i=tags[i].next }
+    n
+}
+
+priv fn visible_offset(mut sc: InlScratch, data: [u8], length: u64, offset: u64, edge: DisplayEdge)
+    -> Option<DisplayOffset> {
     if offset > length { return .None }
     sc.decoded.clear()
     sc.markers.clear()
@@ -48,67 +70,105 @@ priv fn visible_offset(mut sc: InlScratch, data: [u8], length: u64, offset: u64)
     let parsed = inl_parse_into(data,mut sc)
     sc.locate = false
     if !parsed {
-        if length == data.len { return .Some(offset) }
+        if length==data.len { return .Some(DisplayOffset { at:offset }) }
         return .None
     }
     let pos: u64 = 0
     let marker: u64 = 0
-    let result: Option<u64> = .None
+    let result: Option<DisplayOffset> = .None
+    let outside: Option<u64> = if offset==0 { .Some(0u64) }
+        else if offset==length { .Some(data.len) } else { .None }
+    // A serial identifies a particular wrapper, even for adjacent links
+    // with identical text and destinations. Only selections need the stack.
+    let stack: Vec<u64> = []
+    let scope: u64 = 0
+    let serial: u64 = 0
     for tok in sc.toks {
         let origin = INL_NONE
         let n: u64 = 0
+        let opens: u64 = 0
+        let closes: u64 = 0
+        let wrapped = false
         match tok {
             .TextSrc { st,en } | .Html { st,en } | .AutoUri { st,en } |
             .AutoEmail { st,en } | .AutoAddr { st,en } | .AutoWww { st,en } => {
                 origin = st
                 n = en-st
+                wrapped = !(tok is .TextSrc { .. } || tok is .Html { .. }) &&
+                    st>0 && data[st-1]=='<' && en<data.len && data[en]=='>'
             }
             .Code { st,en } => {
                 let (a,b) = code_span_bounds(data[st..en])
                 origin = st+a
                 n = b-a
+                wrapped = true
             }
-            .TextPool { st,en } => {
-                n = en-st
-                if offset>=pos && offset<=pos+n {
-                    result = pooled_offset(sc,st,en,st+(offset-pos))
-                }
-            }
+            .TextPool { st,en } => n = en-st
             .Delim { slot } => {
-                n = sc.delims[slot].literal
-                origin = sc.markers[marker]+closed_prefix(sc.delims[slot],sc.tags)
+                let d = sc.delims[slot]
+                n = d.literal
+                origin = sc.markers[marker]+closed_prefix(d,sc.tags)
                 marker += 1
+                if !(edge is .Caret) {
+                    closes = tag_count(d.closes_head,sc.tags)
+                    opens = tag_count(d.opens_head,sc.tags)
+                }
             }
             .Break { .. } => {
                 n = 1
                 origin = sc.markers[marker]
                 marker += 1
             }
-            .Open { .. } | .Close { .. } => ()
+            .Open { .. } => opens = 1
+            .Close { .. } => closes = 1
         }
-        if n>0 && origin!=INL_NONE && offset>=pos && offset<=pos+n {
-            result = .Some(origin+(offset-pos))
+        if !(edge is .Caret) {
+            for _ in 0..closes { scope = stack.pop() ?? return .None }
+        }
+        let current = scope
+        if wrapped && !(edge is .Caret) { serial+=1; current=serial }
+        if n>0 && offset>=pos && offset<=pos+n {
+            let at = if tok is .TextPool { st,en } { pooled_offset(sc,st,en,st+(offset-pos),edge)? }
+                else { origin+(offset-pos) }
+            if (edge is .Start && offset==pos+n) || (edge is .End && offset==pos) {
+                if current==0 { outside = .Some(at) }
+            } else {
+                result = .Some(DisplayOffset { at,scope:current })
+            }
+        }
+        if !(edge is .Caret) {
+            for _ in 0..opens { stack.push(scope); serial+=1; scope=serial }
         }
         pos += n
     }
-    if pos != length { return .None }
-    result
+    if pos!=length || !stack.is_empty() { return .None }
+    if offset==length && edge is .Start { return .Some(DisplayOffset { at:data.len }) }
+    if offset==0 && edge is .End { return .Some(DisplayOffset { at:0 }) }
+    let found = result?
+    if found.scope!=0 { found.outside = outside }
+    .Some(found)
 }
 
-/// Map a byte boundary of visible Markdown text into the normalized source.
-/// Synthetic or transformed text can have no direct byte correspondence.
-pub fn Inlines.display_offset(mut sc: Inlines, data: [u8], length: u64, offset: u64, cell: bool) -> Option<u64> {
+priv fn pipe_origin(data: [u8], at: u64) -> u64 {
+    let original = at
+    let i: u64 = 0
+    while i <= original && i < data.len {
+        if data[i]=='|' && escaped_at_b(data,i) { original += 1 }
+        i += 1
+    }
+    original
+}
+
+/// Map a visible byte boundary into the normalized Markdown source.
+pub fn Inlines.display_offset(mut sc: Inlines, data: [u8], length: u64, offset: u64, cell: bool,
+                              edge: DisplayEdge) -> Option<DisplayOffset> {
     if cell && std.bytes.find_byte(data,0,data.len,92) != data.len {
         sc.cell_unesc.clear()
         unescape_pipes_into(mut sc.cell_unesc,data,0,data.len)
-        let .Some(at) = visible_offset(mut sc.inl,sc.cell_unesc.view_of(),length,offset) else { return .None }
-        let original = at
-        let i: u64 = 0
-        while i <= original && i < data.len {
-            if data[i]=='|' && escaped_at_b(data,i) { original += 1 }
-            i += 1
-        }
-        return .Some(original)
+        let result = visible_offset(mut sc.inl,sc.cell_unesc.view_of(),length,offset,edge)?
+        result.at = pipe_origin(data,result.at)
+        if result.outside is .Some(at) { result.outside = .Some(pipe_origin(data,at)) }
+        return .Some(result)
     }
-    visible_offset(mut sc.inl,data,length,offset)
+    visible_offset(mut sc.inl,data,length,offset,edge)
 }

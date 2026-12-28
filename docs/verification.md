@@ -32,9 +32,10 @@ blood run tools.main -- benchmark
 | 编辑与保存 | [保存测试](../reader/save_tests.blood)覆盖中文与换行、连续保存、同名替换、文件删除、只读文件、链接和另存时的同名冲突。手动验证时，修改示例后切换文档，选「取消」核对修改仍在。另存为新文件，在窗口里继续改但不保存。用其他程序改写该文件，再回到 Bloodslide 保存，核对磁盘上的外部改动和窗口里的草稿都保留。 |
 | 文件和书库 | [读取测试](../reader/filesystem_tests.blood)和[书库测试](../app/library_tests.blood)使用临时目录与独立库，覆盖旧结构升级、文件与同名目录互换、多窗口索引隔离、链接与异常输入。 |
 | 正文编辑 | [新建与首次保存](../app/inline_new_tests.blood)和[分段](../app/inline_break_tests.blood)通过原生窗口事件验证点选、输入、换行、撤销和保存后继续写。[保存测试](../reader/save_tests.blood)核对原文件身份、内容、外部修改与写入结果。 |
+| 选区与光标 | [拖选替换](../app/inline_markup_tests.blood)会保存并重读链接、粗体、实体和跨段文本。[源码范围](../book/selection_tests.blood)区分同名链接、代码及表格。选区割裂不兼容的标记时保留原文。[窄窗工具栏](../app/inline_toolbar_tests.blood)连续改变窗口宽度，核对按钮、标题与未保存提示。 |
 | 中文输入 | [输入事件](../app/inline_ime_tests.blood)覆盖预编辑、选区和取消。macOS 开启媒体测试后还在[离屏 AppKit 文本视图](../app/ime_native_tests.blood)上按顺序提交中文并保存。候选窗位置、真实输入法和系统剪贴板需要单独交互验收。 |
 | 图像与长文 | 启用 `BLOODSLIDE_MEDIA_TEST=1` 后使用真实渲染后端。[图像测试](../app/media_window_tests.blood)检查图片更新、图表和窄窗。[长文测试](../app/anchor_window_tests.blood)让目标之前的内容增高超过 300 逻辑点，再检查目标标题仍距正文顶部 20 逻辑点，允许 1 点绘制误差。 |
-| 三端归档 | 在含空格和中文的不同路径重新解压，启动归档内程序，检查三幅场景 PNG 有效且内容不同。真实窗口分别验证翻页、篇内查找、文集搜索、收藏和字号。剪贴板用例仅使用 GitHub 托管的临时桌面和示例文本。 |
+| 三端归档 | 在含空格和中文的不同路径重新解压，启动归档内程序，检查三幅场景 PNG 有效且内容不同。真实窗口分别验证翻页、篇内查找、文集搜索、收藏和字号。[系统剪贴板回归](../app/incoming_window_tests.blood)检查正文粘贴中文、保存后读回、新建、剪切和撤销。仅使用 GitHub 托管的临时桌面和示例文本。 |
 | Windows x64 | 检查 PerMonitorV2、居中、滚轮累积和 ZIP 文件清单。向测试窗口发送系统文件拖放消息，验证中文文件、目录和多选处理。[独立进程](../tools/windows_acceptance.blood)打开中文文件，确认标题、大小窗口图标和消息响应，按 End 后正常关闭，重新读取进度和窗口偏好。 |
 | Linux x86-64 | 确认实际加载包内 wgpu。在 Xvfb 下检查 XDND、Zenity、链接与侧栏。用独立 XCB 连接模拟窗口管理器响应，核对全屏和最大化请求。另用未映射的私有窗口树验证客户端列表过时的情况。[独立进程](../tools/linux_acceptance.blood)翻页、收藏后退出，再核对索引、进度和偏好。 |
 | macOS arm64 | macOS 15 构建，核对系统库、最低版本与临时签名。macOS 26 再验同一 ZIP。检查菜单快捷键与紧随其后的文字能否在同一批事件中按序处理。[LaunchServices](../tools/mac_acceptance.blood)打开两篇中文文件，验证复用同一个进程、外部原子保存后更新索引、正常退出后保存偏好。 |

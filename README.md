@@ -21,7 +21,7 @@
 
 ![Bloodslide 正文编辑前后对比，使用示例文档](docs/screenshots/inline-edit.png)
 
-[查看编辑过程 GIF](docs/screenshots/inline-edit.gif) · [示例文档《本地搜索》](examples/技术手记/本地搜索.md)
+[查看编辑过程 GIF](docs/screenshots/inline-edit.gif) · [新建、写标题和分段](docs/screenshots/inline-new.gif) · [示例文档《本地搜索》](examples/技术手记/本地搜索.md)
 
 早期版本的阅读界面　[浅色](docs/screenshots/blood-reading.png) · [深色](docs/screenshots/blood-dark.png) · [迁移前后截图](docs/screenshots/blood-ui.png) · [交互对照 GIF](docs/screenshots/blood-ui.gif)
 
@@ -82,11 +82,13 @@
 点击正文，当前段会显示 Markdown 源码，其他段落保持排版。把光标移到另一段或按 Esc，原段落就会恢复排版。此时修改只保留在当前窗口。
 
 - 正文中按 **Enter** 分段，上一段随即恢复排版。**Shift+Enter** 在段内换行。代码块中的 Enter 保留为普通换行。
+- **Ctrl+Z** 撤销，**Ctrl+Shift+Z** 重做。Mac 上用 ⌘ 代替 Ctrl。保存后依然可以撤销，需再次保存才会改动文件。
+- 拖选链接文字或粗体文字后可以直接替换。选区只覆盖部分格式、无法安全保留标记时，会提示你点进段落编辑源码。
 - **Ctrl+S（Mac 上按 ⌘S）** 保存当前文件。新文稿首次保存和内置示例都需要选择新文件名。
 - **Ctrl+Shift+S（⇧⌘S）** 只创建新文件，不能覆盖同名文件。保存时如果检测到原文件已被修改、替换或删除，请用这个快捷键另存。
 - 切换文档、重新加载或退出时，若有未保存的修改，请选择「保存」「不保存」或「取消」。选「取消」会留在当前文档，保留修改。
 
-**Editing and saving** · Click a paragraph to edit its Markdown, or press Ctrl+N (⌘N on Mac) for a blank document. Press Enter to start a paragraph or Esc to restore formatting and keep your edits in the window. Press Ctrl+S (⌘S on Mac) to save. Ctrl+Shift+S (⇧⌘S) creates a new file only.
+**Editing and saving** · Click a paragraph to edit its Markdown, or press Ctrl+N (⌘N on Mac) for a blank document. Press Enter to start a paragraph or Esc to restore formatting and keep your edits in the window. Press Ctrl+S (⌘S on Mac) to save. Ctrl+Shift+S (⇧⌘S) creates a new file only. Undo and redo remain available after saving. A selection that would split incompatible Markdown markers is left unchanged. Click a paragraph to edit the markers directly.
 
 Save a copy for built-in samples or if Bloodslide detects that another program changed, replaced or deleted the original. Choose Cancel (取消) when switching documents, reloading or quitting to keep editing. Use nonblank UTF-8 `.md` or `.markdown` files up to 1 MiB each.
 
