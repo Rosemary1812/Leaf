@@ -1,7 +1,7 @@
 namespace reader
 
 test "Save document keeps exact UTF-8, whitespace, mode and selection scope across consecutive edits" {
-    provide { std.sys.Host, std.os.Libc, SaveWindows } {
+    provide { std.sys.Host, std.os.Libc, SaveHost } {
         let root = fixture_dir()?
         defer { std.os.remove_all(root) ?? () }
         std.os.mkdir("$root/笔 记",448)?
@@ -29,7 +29,7 @@ test "Save document keeps exact UTF-8, whitespace, mode and selection scope acro
 }
 
 test "Save document refuses changed bytes, same-name replacements and external removals" {
-    provide { std.sys.Host, std.os.Libc, SaveWindows } {
+    provide { std.sys.Host, std.os.Libc, SaveHost } {
         let root = fixture_dir()?
         defer { std.os.remove_all(root) ?? () }
         let file = "$root/a.md"
@@ -54,7 +54,7 @@ test "Save document refuses changed bytes, same-name replacements and external r
 }
 
 test "Save document validates input and exact selection before staging" {
-    provide { std.sys.Host, std.os.Libc, SaveWindows } {
+    provide { std.sys.Host, std.os.Libc, SaveHost } {
         let root = fixture_dir()?
         defer { std.os.remove_all(root) ?? () }
         let file = "$root/a.md"
@@ -82,7 +82,7 @@ test "Save document validates input and exact selection before staging" {
 }
 
 test "Save document never writes through linked files or linked directories" {
-    provide { std.sys.Host, std.os.Libc, SaveWindows } {
+    provide { std.sys.Host, std.os.Libc, SaveHost } {
         let base = fixture_dir()?
         defer { std.os.remove_all(base) ?? () }
         let root = "$base/notes"
@@ -107,7 +107,7 @@ test "Save document never writes through linked files or linked directories" {
 }
 
 test "Save document respects read-only files and an active writer" {
-    provide { std.sys.Host, std.os.Libc, SaveWindows } {
+    provide { std.sys.Host, std.os.Libc, SaveHost } {
         let root = fixture_dir()?
         defer { std.os.remove_all(root) ?? () }
         let file = "$root/a.md"
@@ -125,7 +125,7 @@ test "Save document respects read-only files and an active writer" {
 }
 
 test "Save as publishes a new Markdown file without replacing an existing file or directory" {
-    provide { std.sys.Host, std.os.Libc, SaveWindows } {
+    provide { std.sys.Host, std.os.Libc, SaveHost } {
         let root = fixture_dir()?
         defer { std.os.remove_all(root) ?? () }
         let dir = "$root/文 集"
@@ -146,7 +146,7 @@ test "Save as publishes a new Markdown file without replacing an existing file o
 }
 
 test "Save as refuses malformed paths and never follows an alias or a replaced parent" {
-    provide { std.sys.Host, std.os.Libc, SaveWindows } {
+    provide { std.sys.Host, std.os.Libc, SaveHost } {
         let root = fixture_dir()?
         defer { std.os.remove_all(root) ?? () }
         let outside = "$root/other"
@@ -170,7 +170,7 @@ test "Save as refuses malformed paths and never follows an alias or a replaced p
 }
 
 test "Save commit protects a file replaced or created after the initial check" {
-    provide { std.sys.Host, std.os.Libc, SaveWindows } {
+    provide { std.sys.Host, std.os.Libc, SaveHost } {
         let root = fixture_dir()?
         defer { std.os.remove_all(root) ?? () }
         let file = "$root/a.md"
@@ -179,9 +179,12 @@ test "Save commit protects a file replaced or created after the initial check" {
         defer std.os.DirFd.close_quiet(move dir)
         let original = entry_stat(dir,"a.md")?
         std.os.rename(file,"$root/backup.md")?
+        let current = dir.open_at_bytes("backup.md",std.sys.open_flags(.ReadWriteNoFollow),0)?
+        defer std.os.close_quiet(move current)
+        let previous = SaveOriginal { stat:original, file:current.borrow() }
         fixture_file(file,"other")?
         let stamp: Option<std.sys.Stat> = .Some(original)
-        let replaced = commit_file(dir,"a.md",.Some(original),"draft",mut stamp)?
+        let replaced = commit_file(dir,"a.md",.Some(previous),"draft",mut stamp)?
         assert replaced is .Conflict
         assert stamp==.Some(original)
         // Bypass the initial existence probe to model a collision at publication.

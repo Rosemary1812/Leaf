@@ -17,7 +17,10 @@ struct SaveRename {
     name: [u16; 256] = [0u16; 256]
 }
 
-pub extern service SaveWindows {
+pub extern service SaveHost {
+    @target(os = "macos")
+    fn copy_meta(original: i32, staged: i32, state: u64, flags: u32) -> i32 = "fcopyfile"
+
     @target(os = "windows")
     fn attributes(handle: u64, kind: u32, mut out: SaveAttributes, size: u32) -> i32 = "GetFileInformationByHandleEx"
     @target(os = "windows")
@@ -28,27 +31,27 @@ pub extern service SaveWindows {
     fn close(handle: u64) -> i32 = "CloseHandle"
 }
 
-priv fn visible_handle(fd: std.os.BorrowedFd, allow_hidden: bool) -> bool needs { SaveWindows } {
+priv fn visible_handle(fd: std.os.BorrowedFd, allow_hidden: bool) -> bool needs { SaveHost } {
     if std.os.target() is .Windows {
         return std.os.with_win32_handle<bool>(fd, |h: u64| -> bool {
             let attrs = SaveAttributes {}
-            SaveWindows.attributes(h,9,mut attrs,8)!=0 && (attrs.flags & 0x400)==0 &&
+            SaveHost.attributes(h,9,mut attrs,8)!=0 && (attrs.flags & 0x400)==0 &&
                 (allow_hidden || (attrs.flags & 2)==0)
         }) ?? false
     }
     true
 }
 
-priv fn win_publish(dir: std.os.DirFd, fd: std.os.Fd, name: str, replace: bool) -> SaveResult needs { SaveWindows } {
+priv fn win_publish(dir: std.os.DirFd, fd: std.os.Fd, name: str, replace: bool) -> SaveResult needs { SaveHost } {
     if std.os.target() is .Windows {
         let wide = std.utf16.utf8_to_utf16(name)
         if wide.is_empty() || wide.len()>255 { return .Failed }
         // Ask for DELETE on the file we created, never on a re-resolved path.
         let handle = std.os.with_win32_handle<u64>(fd.borrow(), |h: u64| -> u64 {
-            SaveWindows.reopen(h,0x110000,7,0x00200000)
+            SaveHost.reopen(h,0x110000,7,0x00200000)
         }) ?? std.os.WIN_INVALID_HANDLE
         if handle==std.os.WIN_INVALID_HANDLE { return .Failed }
-        defer { let _ = SaveWindows.close(handle) }
+        defer { let _ = SaveHost.close(handle) }
         return std.os.with_win32_handle<SaveResult>(dir.borrow(), |parent: u64| -> SaveResult {
             // FileRenameInformationEx, REPLACE_IF_EXISTS | POSIX_SEMANTICS.
             // Creating a copy uses FileRenameInformation with ReplaceIfExists=0.
@@ -58,7 +61,7 @@ priv fn win_publish(dir: std.os.DirFd, fd: std.os.Fd, name: str, replace: bool) 
             for i in 0..wide.len() { info.name[i] = wide[i] }
             let io = SaveStatus {}
             let kind: u32 = if replace { 65 } else { 10 }
-            let status = SaveWindows.rename(handle,mut io,mut info,22+bytes,kind)
+            let status = SaveHost.rename(handle,mut io,mut info,22+bytes,kind)
             if status==0 { .Saved } else if status==0xc0000035 || status==0x40000000 { .Conflict } else { .Failed }
         }) ?? .Failed
     }

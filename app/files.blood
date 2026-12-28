@@ -2,7 +2,7 @@ namespace leaf
 
 // All path descent uses DirFd relative opens. Blood's Windows backend uses
 // NtCreateFile with a pinned RootDirectory, rejecting reparse points.
-bundle Files = { FileInfo, reader.SaveWindows }
+bundle Files = { FileInfo, reader.SaveHost }
 
 extern service FileInfo {
     @target(os = "windows") fn attributes(@ptr wide: [u16]) -> u32 = "GetFileAttributesW"
