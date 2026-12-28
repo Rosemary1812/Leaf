@@ -146,14 +146,49 @@ priv struct RunWidth {
     width: f32
 }
 
+priv const EDIT_RUN_LIMIT: u64 = 16_384
+
+@derive(Copy)
+priv struct EditMeasure {
+    start: u32
+    end: u32
+    width: f32
+}
+
+// Only the active source row has a single font and an unchanged byte prefix.
+// Record offsets instead of retaining text. A reflow clears the measurements.
+priv struct EditMeasures {
+    active: bool = false
+    prefix: u64 = 0
+    at: u64 = 0
+    runs: Vec<EditMeasure> = []
+}
+
 // Native hosts cache short measurements, but repeated long text runs still
 // incur one shaping pass per paragraph. Keep a bounded cache for this reflow.
 priv struct Measurements {
+    edit: EditMeasures = EditMeasures {}
     clusters: std.Map<u64,f32> = std.Map.new<u64,f32>()
     runs: std.Map<str,RunWidth> = std.Map.new<str,RunWidth>()
 }
 
-priv fn run_width(win: ui.Window, mut cache: Measurements, text: view str, pt: f32, face: u8) -> f32 needs { ui.WindowHost } {
+priv fn run_width(win: ui.Window, mut cache: Measurements, text: view str, pt: f32, face: u8, start: u64) -> f32 needs { ui.WindowHost } {
+    if !cache.edit.active || cache.edit.at>=EDIT_RUN_LIMIT { return shaped_width(win,mut cache,text,pt,face) }
+    let i = cache.edit.at
+    cache.edit.at += 1
+    let end = start+text.len()
+    if i<cache.edit.runs.len() && end<=cache.edit.prefix {
+        let hit = cache.edit.runs[i]
+        if hit.start.to_u64()==start && hit.end.to_u64()==end { return hit.width }
+    }
+    let width = shaped_width(win,mut cache,text,pt,face)
+    let measured = EditMeasure { start:start.to_u32(), end:end.to_u32(), width }
+    if i<cache.edit.runs.len() { cache.edit.runs[i] = measured }
+    else { cache.edit.runs.push(measured) }
+    width
+}
+
+priv fn shaped_width(win: ui.Window, mut cache: Measurements, text: view str, pt: f32, face: u8) -> f32 needs { ui.WindowHost } {
     if text.len() < 64 || text.len() > 512 { return win.measure_bytes(text,pt,face,b"") }
     if cache.runs.get_cloned(text) is .Some(hit) {
         if hit.pt == pt && hit.face == face { return hit.width }
@@ -228,7 +263,7 @@ priv fn shape_line(mut row: ArticleRow, win: ui.Window, mut cache: Measurements,
         if stop > k+1 {
             let hi = if stop == limit { end } else { row.glyphs[stop].start.to_u64() }
             let pt = script_pt(row.pt,g.flags)
-            let measured = run_width(win,mut cache,text[start..hi],pt,run_face(row,g.flags))
+            let measured = run_width(win,mut cache,text[start..hi],pt,run_face(row,g.flags),start)
             if measured > 0.0 && std.f32.is_finite(measured) && estimate > 0.0 {
                 let scale = measured/estimate
                 for j in k..stop { row.glyphs[j].w *= scale }
@@ -458,6 +493,21 @@ priv fn make_row(mut a: Article, win: ui.Window, blocks: Vec<book.Block>, i: u64
     -> ArticleRow needs { ui.WindowHost } {
     let row = layout_block(win,mut a.measurements,blocks[i],a.style,i,i<a.media_end,a.photos,a.keyword_face,estimate)
     if i+1 == blocks.len() { row.height += 74.0 }
+    row
+}
+
+priv fn make_edit_row(mut a: Article, win: ui.Window, blocks: Vec<book.Block>, i: u64, prefix: u64)
+    -> ArticleRow needs { ui.WindowHost } {
+    if blocks[i].text.len()<32768 {
+        a.measurements.edit = EditMeasures {}
+        return make_row(mut a,win,blocks,i,false)
+    }
+    a.measurements.edit.active = true
+    a.measurements.edit.prefix = prefix
+    a.measurements.edit.at = 0
+    let row = make_row(mut a,win,blocks,i,false)
+    a.measurements.edit.active = false
+    a.measurements.edit.runs.truncate(a.measurements.edit.at)
     row
 }
 
