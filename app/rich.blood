@@ -88,12 +88,12 @@ priv fn highlight_at(row: ArticleRow, line: TextLine, k: u64, i: u64, lo: Positi
 }
 
 priv fn paint_run(mut v: ui.View<Msg>, row: ArticleRow, b: book.Block, style: ArticleStyle,
-                  p: Palette, line: TextLine, first: u64, stop: u64, marked: u8, linked: bool) {
+                  p: Palette, line: TextLine, first: u64, stop: u64, marked: u8, linked: bool, shift: f32) {
     let glyph = row.glyphs[first]
     let flags = glyph.flags
     let end = glyph_end(row,line,stop-1)
-    let x = glyph.x
-    let w = row.glyphs[stop-1].x+row.glyphs[stop-1].w-x
+    let x = glyph.x+shift
+    let w = row.glyphs[stop-1].x+row.glyphs[stop-1].w-glyph.x
     let h = row.step
     let y = line.y
     let pt = script_pt(row.pt,flags)
@@ -147,22 +147,42 @@ priv fn paint_rows(mut v: ui.View<Msg>, a: Article, row: ArticleRow, p: Palette,
 priv fn paint_lines(mut v: ui.View<Msg>, a: Article, row: ArticleRow, p: Palette, b: book.Block, i: u64,
                     hits: Vec<MatchRange>, active: bool, linked: bool, first: u64, stop: u64) {
     let (lo,hi) = ordered_selection(a)
+    let composing = if !a.preedit.is_empty() && i==lo.block { caret_line(row,lo.byte) } else { stop }
     let current: u64 = 0
     for j in first..stop {
         let line = row.lines[j]
         let k = line.first
-        while k < line.limit {
+        let limit = line.limit
+        let gap = 0.0
+        let shift = 0.0
+        if j==composing {
+            gap = preedit_width(mut v,a,row)
+            shift = std.f32.min(0.0,a.style.width-gap-caret_box(row,lo.byte,a.style.width).x)
+            while k<limit && row.glyphs[k].x+shift<0.0 { k += 1 }
+        }
+        while k < limit {
+            if gap>0.0 && row.glyphs[k].start.to_u64()>=lo.byte {
+                shift += gap
+                gap = 0.0
+                while k<limit && (i<hi.block || row.glyphs[k].start.to_u64()<hi.byte) {
+                    shift -= row.glyphs[k].w
+                    k += 1
+                }
+                while limit>k && row.glyphs[limit-1].x+row.glyphs[limit-1].w+shift>a.style.width { limit -= 1 }
+                if k==limit { break }
+            }
             let glyph = row.glyphs[k]
             let marked = highlight_at(row,line,k,i,lo,hi,hits,mut current,active)
             let next = k+1
             if b.text.byte(glyph.start.to_u64()) != 9 {
-                while next < line.limit && row.glyphs[next].flags == glyph.flags &&
+                while next < limit && row.glyphs[next].flags == glyph.flags &&
+                      (gap==0.0 || row.glyphs[next].start.to_u64()<lo.byte) &&
                       b.text.byte(row.glyphs[next].start.to_u64()) != 9 &&
                       highlight_at(row,line,next,i,lo,hi,hits,mut current,active) == marked {
                     next += 1
                 }
             }
-            paint_run(mut v,row,b,a.style,p,line,k,next,marked,linked)
+            paint_run(mut v,row,b,a.style,p,line,k,next,marked,linked,shift)
             k = next
         }
     }

@@ -149,6 +149,10 @@ fn writing_cursor(mut s: App, mut win: ui.Window, field: bool) needs { ui.Window
     }
 }
 
+priv fn preedit_width(mut v: ui.View<Msg>, a: Article, row: ArticleRow) -> f32 {
+    std.f32.min(a.style.width,v.measure_text(a.preedit,ui.Font.sized(row.pt,row.face))+4.0)
+}
+
 fn paint_caret(mut v: ui.View<Msg>, a: Article, i: u64, p: Palette) {
     if a.preedit.is_empty() && (!a.caret || !same_position(a.anchor,a.focus)) { return }
     let pos = input_position(a)
@@ -156,10 +160,10 @@ fn paint_caret(mut v: ui.View<Msg>, a: Article, i: u64, p: Palette) {
     let row = a.rows[i]
     let r = caret_box(row,pos.byte,a.style.width)
     if !a.preedit.is_empty() {
-        let w = std.f32.min(a.style.width,row.pt*(a.preedit.len().to_f32()+1.0))
+        let w = preedit_width(mut v,a,row)
         let x = std.f32.min(r.x,a.style.width-w)
         paint_box(mut v,x,r.y,w,r.h,1.0,p.band)
-        paint_words(mut v,a.preedit,ui.Rect.new(x,r.y,w,r.h),ui.Font.sized(row.pt,row.face),p.ink)
+        paint_words(mut v,a.preedit,ui.Rect.new(x+2.0,r.y,w,r.h),ui.Font.sized(row.pt,row.face),p.ink)
         paint_box(mut v,x,r.y+r.h-1.0,w,1.0,0.0,p.emphasis)
     } else { paint_box(mut v,r.x,r.y,r.w,r.h,0.0,p.emphasis) }
 }

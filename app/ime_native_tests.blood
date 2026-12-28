@@ -58,6 +58,11 @@ test "macOS inline composition commits before Save and cancels on a paragraph ch
         paint(mut w.app,mut w.win,mut w.scene)
         assert w.app.article.preedit=="zhong" && !has_edits(w.app)
         assert std.sys.Fs.read_text(path)?==original
+        let preview = media_frame(w.app,mut w.win,mut w.scene,"$root/preedit.png")?
+        let row = w.app.article.rows[0]
+        let wind = row.glyphs[1]
+        let width = w.win.measure_text("zhong",row.pt,row.face,"")
+        assert ink_near(preview,w.app,0,wind.x+width+wind.w*0.5,row.step*0.5)
 
         // One poll must consume the full commit before the menu command.
         ImeFixture.commit(view,mac_text(c"中的"),none)
