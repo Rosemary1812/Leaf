@@ -41,3 +41,47 @@ test "Selection offsets distinguish identical table cells and preserve escaped p
     assert selected_slice(src,1,0,7) is .None
     assert selected_slice(src,0,0,7) is .None
 }
+
+test "Selection offsets never split a visible run that can close its surrounding markup" {
+    assert selected_slice("甲**乙丙****庚辛**尾",0,3,10) is .None
+    assert selected_slice("甲~~乙丙~~~~庚辛~~尾",0,3,11) is .None
+    assert selected_slice("甲\x60乙丙\x60\x60庚辛\x60尾",0,3,10) is .None
+    assert selected_slice("甲\x60乙**丙\x60尾",0,3,7) is .Some(code) && code=="乙*"
+}
+
+test "Selection replacements never rewrite visible neighbours across nested and adjacent markup" {
+    let tested = 0u64
+    let editable = 0u64
+    let lefts = ["乙丙","**乙丙**","*乙丙*","[乙丙](u.md)","[**乙丙**](u.md)","[乙丙](u.md \"题\")",
+        "[乙丙][a]","~~乙丙~~","\x60乙丙\x60","乙&amp;丙","**乙*丙*丁**","[乙**丙**丁](d.md)"]
+    let rights = ["庚辛","**庚辛**","[庚辛](b.md)","[**庚辛**](c.md)","\x60庚辛\x60","庚&amp;辛","~~庚辛~~"]
+    for gap in ["，",""] {
+        for x in lefts {
+            for y in rights {
+                let source = "甲$x$gap$y。尾\n\n[a]: f.md"
+                let blocks = parse(source)
+                let shown = blocks[0].text
+                for i in 0..shown.len() {
+                    if !boundary(shown,i) { continue }
+                    for j in i+1..shown.len()+1 {
+                        if !boundary(shown,j) { continue }
+                        tested+=1
+                        let .Some(a) = source_selection(source,blocks,0,i,false) else { continue }
+                        let .Some(b) = source_selection(source,blocks,0,j,true) else { continue }
+                        let .Some(pair) = selection_bounds(a,b) else { continue }
+                        let (left,right) = pair
+                        let next = source[0..left].clone()
+                        next.push("戊")
+                        next.push(source[right..source.len()])
+                        let expected = shown[0..i].clone()
+                        expected.push("戊")
+                        expected.push(shown[j..shown.len()])
+                        assert parse(next)[0].text==expected
+                        editable+=1
+                    }
+                }
+            }
+        }
+    }
+    assert tested==6078 && editable>=4251
+}

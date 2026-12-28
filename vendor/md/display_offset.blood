@@ -130,6 +130,14 @@ priv fn visible_offset(mut sc: InlScratch, data: [u8], length: u64, offset: u64,
         if n>0 && offset>=pos && offset<=pos+n {
             let at = if tok is .TextPool { st,en } { pooled_offset(sc,st,en,st+(offset-pos),edge)? }
                 else { origin+(offset-pos) }
+            // Splitting a literal delimiter run inside a wrapper can turn
+            // its surviving bytes into a new closing tag on the next parse.
+            if current!=0 && offset>pos && offset<pos+n && at>0 && at<data.len && data[at-1]==data[at] {
+                let ch = data[at]
+                if tok is .Code { .. } {
+                    if ch=='`' { return .None }
+                } else if ch=='*' || ch=='_' || ch=='~' { return .None }
+            }
             if (edge is .Start && offset==pos+n) || (edge is .End && offset==pos) {
                 if current==0 { outside = .Some(at) }
             } else {
