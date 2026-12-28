@@ -105,7 +105,7 @@ fn shelf_view(mut v: ui.View<Msg>, s: App, p: Palette, g: Geometry) {
             }
         }
         let status = if !s.offscreen && !library_persistent(s.store) { "仅本次会话" }
-            else if s.root.is_empty() { "示例" } else { "自动刷新" }
+            else if untitled(s) { "未保存" } else if s.root.is_empty() { "示例" } else { "自动刷新" }
         v.row("palettes",ui.Box { h: .Fixed(30.0), align: .Center, pad: ui.Insets { left: 8.0 } }) { mut v =>
             v.text_box("status",status,.Fill,.Fixed(17.0),label_style(mut v,p.detail,12.0,false))
             palette_choice(mut v,s,p,false)
@@ -152,7 +152,11 @@ fn outline_view(mut v: ui.View<Msg>, s: App, p: Palette, g: Geometry) {
         }
         rule(mut v,"separator",p.rule)
         v.row("status",ui.Box { h: .Fixed(40.0), align: .Center }) { mut v =>
-            v.text("progress","阅读进度    $pct%",label_style(mut v,p.detail,12.0,false))
+            let chars = s.docs[s.doc].chars
+            let minutes = (chars+349)/350
+            let small = label_style(mut v,p.detail,12.0,false)
+            v.text_box("length","$chars 字  ·  $minutes 分钟",.Fill,.Fixed(18.0),small)
+            v.text("progress","$pct%",small)
         }
     }
 }

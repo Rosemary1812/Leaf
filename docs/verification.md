@@ -31,6 +31,8 @@ blood run tools.main -- benchmark
 | 阅读与交互 | [事件测试](../app/workflow_tests.blood)按真实布局定位按钮，覆盖选择文集、中文搜索、重复标题、历史跳转、收藏、恢复进度、刷新和清空。文件选择与剪贴板在该组离屏测试中使用模拟服务。 |
 | 编辑与保存 | [保存测试](../reader/save_tests.blood)覆盖中文与换行、连续保存、同名替换、文件删除、只读文件、链接和另存时的同名冲突。手动验证时，修改示例后切换文档，选「取消」核对修改仍在。另存为新文件，在窗口里继续改但不保存。用其他程序改写该文件，再回到 Bloodslide 保存，核对磁盘上的外部改动和窗口里的草稿都保留。 |
 | 文件和书库 | [读取测试](../reader/filesystem_tests.blood)和[书库测试](../app/library_tests.blood)使用临时目录与独立库，覆盖旧结构升级、文件与同名目录互换、多窗口索引隔离、链接与异常输入。 |
+| 正文编辑 | [新建与首次保存](../app/inline_new_tests.blood)和[分段](../app/inline_break_tests.blood)通过原生窗口事件验证点选、输入、换行、撤销和保存后继续写。[保存测试](../reader/save_tests.blood)核对原文件身份、内容、外部修改与写入结果。 |
+| 中文输入 | [输入事件](../app/inline_ime_tests.blood)覆盖预编辑、选区和取消。macOS 开启媒体测试后还在[离屏 AppKit 文本视图](../app/ime_native_tests.blood)上按顺序提交中文并保存。候选窗位置、真实输入法和系统剪贴板需要单独交互验收。 |
 | 图像与长文 | 启用 `BLOODSLIDE_MEDIA_TEST=1` 后使用真实渲染后端。[图像测试](../app/media_window_tests.blood)检查图片更新、图表和窄窗。[长文测试](../app/anchor_window_tests.blood)让目标之前的内容增高超过 300 逻辑点，再检查目标标题仍距正文顶部 20 逻辑点，允许 1 点绘制误差。 |
 | 三端归档 | 在含空格和中文的不同路径重新解压，启动归档内程序，检查三幅场景 PNG 有效且内容不同。真实窗口分别验证翻页、篇内查找、文集搜索、收藏和字号。剪贴板用例仅使用 GitHub 托管的临时桌面和示例文本。 |
 | Windows x64 | 检查 PerMonitorV2、居中、滚轮累积和 ZIP 文件清单。向测试窗口发送系统文件拖放消息，验证中文文件、目录和多选处理。[独立进程](../tools/windows_acceptance.blood)打开中文文件，确认标题、大小窗口图标和消息响应，按 End 后正常关闭，重新读取进度和窗口偏好。 |

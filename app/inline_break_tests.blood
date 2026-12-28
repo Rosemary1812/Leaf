@@ -17,6 +17,8 @@ test "Inline saving after Enter keeps the caret on the new line" {
         assert before=="甲乙\n\n"
         article_event(mut w,key_event(115,1))
         assert std.sys.Fs.read_text(path)?==before
+        assert w.app.docs[0].blocks.len()==2
+        assert w.app.article.focus.block==1 && w.app.article.focus.byte==0
         inline_type(mut w,"丙")
         assert draft_text(w.app.writer.draft)=="${before}丙"
     }
@@ -35,6 +37,8 @@ test "Inline press Enter once creates a visible paragraph" {
         defer { release_article(mut w.app.article,mut w.win); w.win.close() }
         place_in_text(mut w,0,3)
         article_event(mut w,key_event(13,0))
+        assert w.app.article.focus.block==1 && w.app.article.focus.byte==0
+        assert w.app.docs[0].blocks[0].text=="甲"
         inline_type(mut w,"新")
         article_event(mut w,key_event(27,0))
         assert w.app.docs[0].blocks.len()==2
@@ -126,5 +130,37 @@ test "Inline single files and collections remember independent panel preferences
         assert w.app.shelf && !w.app.outline
         open_selection(mut w.app,mut w.win,file,"",false)
         assert !w.app.shelf && w.app.outline
+    }
+}
+
+test "Inline Enter before another block keeps the existing text and restores formatting on undo" {
+    provide { std.sys.Host, std.os.Libc, ui.WindowHost, ui.desktop.Host.Memory, Sqlite, Files } {
+        let root = visible_fixture()?
+        defer { std.os.remove_all(root) ?? () }
+        let path = "$root/稿.md"
+        let before = "# 甲\r\n\r\n乙\r\n"
+        std.sys.Fs.write(path,std.bytes.of_str(before))?
+        let store = init_store(":memory:")
+        defer close_library(store)
+        let w = workflow(store,path)
+        defer { release_article(mut w.app.article,mut w.win); w.win.close() }
+        place_in_text(mut w,0,0)
+        article_event(mut w,key_event(63275,0))
+        article_event(mut w,key_event(13,0))
+        assert w.app.docs[0].blocks.len()==3
+        assert w.app.article.focus.block==1 && w.app.article.focus.byte==0
+        assert w.app.docs[0].blocks[0].text=="甲" && w.app.docs[0].blocks[2].text=="乙"
+        inline_type(mut w,"丙")
+        article_event(mut w,key_event(27,0))
+        assert w.app.docs[0].blocks[1].text=="丙"
+        article_event(mut w,key_event(122,1))
+        assert w.app.article.focus.block==1 && w.app.article.focus.byte==0
+        article_event(mut w,key_event(122,1))
+        assert draft_text(w.app.writer.draft)==before && !has_edits(w.app)
+        article_event(mut w,key_event(122,3))
+        assert w.app.article.focus.block==1 && w.app.article.focus.byte==0
+        inline_type(mut w,"丁")
+        article_event(mut w,key_event(115,1))
+        assert std.sys.Fs.read_text(path)?=="# 甲\r\n\r\n丁\r\n\r\n乙\r\n"
     }
 }

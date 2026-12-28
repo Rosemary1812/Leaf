@@ -238,6 +238,30 @@ priv fn display(mut s: App, mut win: ui.Window, index: u64, same: bool, cleared:
     }
 }
 
+fn new_note(mut s: App, mut win: ui.Window)
+    needs { Sqlite, Files, std.sys.Fs, std.os.Libc, ui.WindowHost } {
+    bookmark(s)
+    remember_jump(mut s)
+    s.writer = Writing {}
+    s.loaded = false
+    s.root = ""
+    s.file_only = true
+    s.folder = "新文稿"
+    s.docs = [Document { path:"未命名.md", blocks:[book.Block { kind:"para" }], chars:0, index:"" }]
+    s.index_current = false
+    s.input_bytes = 0
+    s.reload_pending = false
+    s.watch_seed = WatchSeed {}
+    s.within = false
+    s.find_text = ""
+    s.query = ""
+    s.section = .Documents
+    s.outline_y = 0.0
+    adapt_panels(mut s)
+    display(mut s,mut win,0,false,true)
+    resume_writing(mut s,mut win,0)
+}
+
 fn show_doc(mut s: App, mut win: ui.Window, index: u64)
     needs { Sqlite, Files, std.sys.Fs, std.os.Libc, ui.WindowHost } {
     if index >= s.docs.len() { return }
@@ -254,14 +278,15 @@ fn show_doc(mut s: App, mut win: ui.Window, index: u64)
 // A transient read error during an atomic save leaves the previous book intact.
 fn open_selection(mut s: App, mut win: ui.Window, path: str, requested: str, live: bool)
     needs { Sqlite, Files, std.sys.Fs, std.os.Libc, ui.WindowHost } {
-    open_scoped_selection(mut s, mut win, path, requested, live, .None)
+    let _ = open_scoped_selection(mut s, mut win, path, requested, live, .None)
 }
 
 // The picker grants access to one file or to a folder. A previous selection
 // with the same basename must never change that choice.
-fn open_scoped_selection(mut s: App, mut win: ui.Window, path: str, requested: str, live: bool, chosen: Option<bool>)
+fn open_scoped_selection(mut s: App, mut win: ui.Window, path: str, requested: str, live: bool,
+                         chosen: Option<bool>, expected: str = "") -> bool
     needs { Sqlite, Files, std.sys.Fs, std.os.Libc, ui.WindowHost } {
-    if path.is_empty() { return }
+    if path.is_empty() { return false }
     let sample = path == "leaf:samples"
     let root = if sample { "" } else { absolute_path(path) }
     let scope = if live { Option<bool>.Some(s.file_only) }
@@ -273,16 +298,17 @@ fn open_scoped_selection(mut s: App, mut win: ui.Window, path: str, requested: s
     if files.is_empty() {
         s.notice = if live { shortcuts("文件暂时不可读，已保留上次内容。可按 Ctrl+R 重试。") }
             else { "未打开文档。请检查路径、权限、文件大小和 UTF-8 编码。" }
-        return
+        return false
     }
     let i: u64 = 0
     if !requested.is_empty() {
         while i < files.len() && files[i].path != requested { i += 1 }
         if i == files.len() {
-            if !live { s.notice = "此记录对应的文档已移动或不再可读。"; return }
+            if !live { s.notice = "此记录对应的文档已移动或不再可读。"; return false }
             i = 0
         }
     }
+    if !expected.is_empty() && files[i].source!=expected { return false }
     if !live {
         read_page(mut s)
         remember_jump(mut s)
@@ -315,9 +341,10 @@ fn open_scoped_selection(mut s: App, mut win: ui.Window, path: str, requested: s
     let indexed = keep_clear || index_docs(s.store, s.root, s.docs)
     s.index_current = indexed && !keep_clear && !sample
     display(mut s, mut win, i, same, keep_clear)
-    if point is .Some(cursor) { resume_writing(mut s,win,cursor) }
+    if point is .Some(cursor) { resume_writing(mut s,mut win,cursor) }
     if live && !same { s.notice = "原文档已移除，已打开文集中的第一篇。" }
     else if !indexed && !sample { s.notice = "索引未更新，旧索引可能仍保留。本次使用内存搜索。" }
+    true
 }
 
 fn reload(mut s: App, mut win: ui.Window)

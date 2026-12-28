@@ -21,6 +21,7 @@ fn menu_message(code: u32) -> Option<Msg> {
         31 => .Some(.Travel(true))
         32 => .Some(.Travel(false))
         35 => .Some(.Find)
+        38 => .Some(.New)
         36 => .Some(.Save)
         37 => .Some(.SaveAs)
         41 => .Some(.Refresh)
@@ -67,6 +68,7 @@ fn shortcut(key: ui.KeyIn, mods: ui.Mods, editing: bool) -> Option<Msg> {
         102 => if mods.ctrl { .Some(.ToggleFull) } else { .Some(.Find) }
         103 => .Some(.Next(mods.shift))
         107 => .Some(.Search)
+        110 => .Some(.New)
         111 => .Some(.Open(mods.shift))
         113 => .Some(.Quit)
         114 => .Some(.Refresh)
@@ -109,6 +111,9 @@ fn apply_actions(mut s: App, mut win: ui.Window, mut scene: ui.Scene<Msg>)
         // Several edits may arrive in a single native event batch.
         if action is .Input(_,_) { let _ = scene.step_host_with(s, mut win, draw) }
         if s.sheet==.Unsaved { continue }
+        if s.writer.focused && (action is .New || action is .Discard || action is .SaveLeave) {
+            focus = .Some(ui.Id.none())
+        }
         if focus is .Some(id) {
             ui.dispatch_with(mut scene, mut s, .Focus(id), draw, on)
             if id.is_none() { continue }
@@ -203,6 +208,29 @@ fn wheel(mut s: App, mut win: ui.Window, mut scene: ui.Scene<Msg>, ev: ui.engine
     true
 }
 
+priv fn text_pointer(s: App, scene: ui.Scene<Msg>, x: f32, y: f32) -> ui.PointerCursor {
+    if s.sheet!=.Closed || !s.loaded { return .Default }
+    if scene.rect_of(search_id()) is .Some(rect) && rect.contains(x,y) { return .Text }
+    if scene.rect_of(find_id()) is .Some(rect) && rect.contains(x,y) { return .Text }
+    let .Some(page) = scene.rect_of(article_id()) else { return .Default }
+    if !page.contains(x,y) { return .Default }
+    let at = s.page.offset()+ui.engine.units(y-page.y)
+    if at>=s.page.rows.total() { return .Text }
+    let hit = s.page.rows.seek(at)
+    let i = hit.row
+    if i>=s.article.rows.len() { return .Default }
+    let block = s.docs[s.doc].blocks[i]
+    if block.kind=="code" {
+        let copy = article_id().index(i).child("header").child("copy")
+        if scene.rect_of(copy) is .Some(rect) && rect.contains(x,y) { return .Pointer }
+    }
+    if !block.link.is_empty() {
+        let (_,link) = hit_row(s.article.rows[i],s.article.style.width,x-page.x,ui.engine.points(at-hit.top))
+        if link { return .Pointer }
+    }
+    .Text
+}
+
 fn route(mut s: App, mut win: ui.Window, mut scene: ui.Scene<Msg>, ev: ui.engine.HostEvent,
          windows: bool = std.os.windows())
     needs { ui.WindowHost, ui.desktop.Host, Sqlite, Files, std.sys.Fs, std.sys.Process, std.os.Libc } {
@@ -219,6 +247,9 @@ fn route(mut s: App, mut win: ui.Window, mut scene: ui.Scene<Msg>, ev: ui.engine
     if ev.kind == ui.engine.EV_MOVE || ev.kind == ui.engine.EV_DOWN || ev.kind == ui.engine.EV_UP {
         s.mouse_x = ev.a.to_f32()/16.0
         s.mouse_y = ev.b.to_f32()/16.0
+        if !s.offscreen && ev.kind==ui.engine.EV_MOVE {
+            let _ = win.set_cursor(text_pointer(s,scene,s.mouse_x,s.mouse_y))
+        }
     }
     if ev.kind == ui.engine.EV_RESIZE {
         // Keep the current heading on screen when changing monitor DPI or

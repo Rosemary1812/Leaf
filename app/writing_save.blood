@@ -33,7 +33,7 @@ fn save_written(mut s: App, mut win: ui.Window, copy: bool) -> bool
     // Failed and cancelled saves also keep the insertion point available.
     if point is .Some(cursor) && (!result || s.leaving is .None) {
         let notice = s.notice.clone()
-        resume_writing(mut s,win,cursor)
+        resume_writing(mut s,mut win,cursor)
         s.notice = move notice
     }
     result
@@ -65,8 +65,13 @@ priv fn persist_written(mut s: App, mut win: ui.Window, separate: bool) -> bool
         if s.leaving is .Some(_) {
             discard_written(mut s,mut win)
         } else {
-            open_scoped_selection(mut s,mut win,path,"",false,.Some(true))
-            if s.root!=path { s.notice = "副本已保存，当前文档保持打开。"; return false }
+            let writer = move s.writer
+            s.writer = Writing {}
+            let opened = open_scoped_selection(mut s,mut win,path,"",false,.Some(true),text)
+            s.writer = move writer
+            if !opened { s.notice = "副本已保存，当前文档保持打开。"; return false }
+            if s.writer.ready { draft_saved(mut s.writer.draft) }
+            s.writer.dirty = false
         }
         return true
     }
@@ -110,7 +115,7 @@ fn discard_written(mut s: App, mut win: ui.Window)
 // open/drop messages and window close. A cancelled action keeps the draft.
 priv fn leaves_article(s: App, action: Msg) -> bool {
     match action {
-        .Open(_) | .OpenPath(_) | .Refresh | .SavedRow(_) | .Quit => true
+        .New | .Open(_) | .OpenPath(_) | .Refresh | .SavedRow(_) | .Quit => true
         .Neighbour(back) => if back { s.doc>0 } else { s.doc+1<s.docs.len() }
         .Show(i) => i!=s.doc
         .Travel(back) => if back { !s.trail.is_empty() } else { !s.ahead.is_empty() }

@@ -268,10 +268,9 @@ priv fn article_block(mut v: ui.View<Msg>, a: Article, b: book.Block, i: u64, qu
                 paint_box(mut v,0.0,row.top-36.0,width,row.bottom-row.top+50.0,10.0,p.band)
                 let lang = if b.lang == "mermaid" { "Mermaid · 源码" } else if b.lang.is_empty() { "纯文本" } else { b.lang.clone() }
                 paint_words(mut v,lang,ui.Rect.new(18.0,row.top-31.0,width-80.0,26.0),ui.Font.sized(12.0,ui.FACE_MEDIUM),p.detail)
-            } else if b.kind == "heading" && b.level == 1 && i == 0 {
-                let chars = a.style.chars
-                let minutes = (chars+349)/350
-                paint_words(mut v,"$chars 字     ·     约 $minutes 分钟",ui.Rect.new(0.0,row.bottom+9.0,width,21.0),ui.Font.sized(13.5,ui.FACE_REGULAR),p.detail)
+            } else if i==0 && a.rows.len()==1 && b.kind=="para" && b.text.is_empty() && a.preedit.is_empty() {
+                paint_words(mut v,"开始写作…",ui.Rect.new(4.0,row.top,width-4.0,row.step),
+                    ui.Font.sized(row.pt,row.face),p.detail)
             } else if b.unavailable || (!b.image.is_empty() && row.picture.is_none()) {
                 paint_words(mut v,"图片不可用",ui.Rect.new(0.0,row.top-22.0,width,21.0),ui.Font.aligned(13.0,ui.FACE_MEDIUM,.Center),p.detail)
             }

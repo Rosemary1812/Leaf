@@ -64,7 +64,7 @@
 
 ## 启动与打开文档
 
-用工具栏或 Ctrl+O 打开一篇 Markdown，Ctrl+Shift+O 打开整个文件夹。macOS 对应 ⌘O 和 ⇧⌘O。也可从终端指定一个文件或目录。
+点「新建」或按 Ctrl+N（Mac 上按 ⌘N）从空白页开始。用 Ctrl+O 打开一篇 Markdown，Ctrl+Shift+O 打开整个文件夹。macOS 对应 ⌘O 和 ⇧⌘O。也可从终端指定一个文件或目录。
 
 ```sh
 ./Bloodslide "/path/to/notes"
@@ -81,12 +81,12 @@
 
 点击正文，当前段会显示 Markdown 源码，其他段落保持排版。把光标移到另一段或按 Esc，原段落就会恢复排版。此时修改只保留在当前窗口。
 
-- 正文中按 **Enter** 分段，**Shift+Enter** 在段内换行。代码块中的 Enter 保留为普通换行。
-- **Ctrl+S（Mac 上按 ⌘S）** 保存当前文件。编辑内置示例时会提示另存为新文件。
+- 正文中按 **Enter** 分段，上一段随即恢复排版。**Shift+Enter** 在段内换行。代码块中的 Enter 保留为普通换行。
+- **Ctrl+S（Mac 上按 ⌘S）** 保存当前文件。新文稿首次保存和内置示例都需要选择新文件名。
 - **Ctrl+Shift+S（⇧⌘S）** 只创建新文件，不能覆盖同名文件。保存时如果检测到原文件已被修改、替换或删除，请用这个快捷键另存。
 - 切换文档、重新加载或退出时，若有未保存的修改，请选择「保存」「不保存」或「取消」。选「取消」会留在当前文档，保留修改。
 
-**Editing and saving** · Click a paragraph to edit its Markdown. Move the caret to another paragraph or press Esc to restore formatting and keep your edits in the window. Press Ctrl+S (⌘S on Mac) to save. Ctrl+Shift+S (⇧⌘S) creates a new file only.
+**Editing and saving** · Click a paragraph to edit its Markdown, or press Ctrl+N (⌘N on Mac) for a blank document. Press Enter to start a paragraph or Esc to restore formatting and keep your edits in the window. Press Ctrl+S (⌘S on Mac) to save. Ctrl+Shift+S (⇧⌘S) creates a new file only.
 
 Save a copy for built-in samples or if Bloodslide detects that another program changed, replaced or deleted the original. Choose Cancel (取消) when switching documents, reloading or quitting to keep editing. Use nonblank UTF-8 `.md` or `.markdown` files up to 1 MiB each.
 

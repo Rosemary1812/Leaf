@@ -48,12 +48,9 @@ priv fn source_position(s: App, point: Position) -> Option<u64> {
 
 // The library index only ever sees committed text. An unsaved document
 // participates in in-memory search and heading navigation.
-priv fn rebuild_written(mut s: App, mut win: ui.Window)
-    needs { ui.WindowHost, std.sys.Fs, std.os.Libc, Files, Sqlite } {
+priv fn parse_written(mut s: App) {
     let source = draft_text(s.writer.draft).to_owned()
     let path = s.docs[s.doc].path.clone()
-    let page_top = s.page.shown().anchor
-    let y = s.page.offset()-s.page.rows.top(page_top)
     let stamp = s.docs[s.doc].stamp
     let parsed = documents([reader.File { path:path.clone(), source:source.clone(), stamp }])
     if (try parsed.pop()) is .Ok(doc) {
@@ -66,6 +63,13 @@ priv fn rebuild_written(mut s: App, mut win: ui.Window)
             index:"", blocks:[move block] }
     }
     s.writer.row = .None
+}
+
+priv fn layout_written(mut s: App, mut win: ui.Window)
+    needs { ui.WindowHost, std.sys.Fs, std.os.Libc, Files, Sqlite } {
+    let page_top = s.page.shown().anchor
+    let y = s.page.offset()-s.page.rows.top(page_top)
+    let path = s.docs[s.doc].path.clone()
     update_shelf(mut s)
     matches_in_article(mut s,0)
     let style = article_style(s)
@@ -73,6 +77,12 @@ priv fn rebuild_written(mut s: App, mut win: ui.Window)
     arrange(mut s)
     let top = std.num.min(page_top,s.page.len()-1)
     position_page(mut s,win,.Relative(top,y))
+}
+
+priv fn rebuild_written(mut s: App, mut win: ui.Window)
+    needs { ui.WindowHost, std.sys.Fs, std.os.Libc, Files, Sqlite } {
+    parse_written(mut s)
+    layout_written(mut s,mut win)
 }
 
 fn finish_writing(mut s: App, mut win: ui.Window)
@@ -127,8 +137,8 @@ priv fn enter_source(mut s: App, win: ui.Window, index: u64, cursor: u64)
 
 priv fn return_to_text(mut s: App, mut win: ui.Window, cursor: u64)
     needs { ui.WindowHost, std.sys.Fs, std.os.Libc, Files, Sqlite } {
-    rebuild_written(mut s,mut win)
-    resume_writing(mut s,win,cursor)
+    parse_written(mut s)
+    resume_writing(mut s,mut win,cursor,true)
 }
 
 priv fn writing_point(s: App) -> Option<u64> {
@@ -136,11 +146,27 @@ priv fn writing_point(s: App) -> Option<u64> {
     source_position(s,s.article.focus)
 }
 
-priv fn resume_writing(mut s: App, win: ui.Window, cursor: u64) needs { ui.WindowHost } {
+// A Markdown parser omits empty paragraphs. Give a newly typed blank
+// line a temporary body row so a preceding heading can render immediately.
+priv fn empty_line(d: Document, i: u64, cursor: u64) -> bool {
+    if cursor==0 || cursor<=d.blocks[i].source_end || cursor>d.source.len() { return false }
+    let prev = d.source.byte(cursor-1)
+    if prev!=10 && prev!=13 { return false }
+    cursor==d.source.len() || d.source.byte(cursor)==10 || d.source.byte(cursor)==13
+}
+
+priv fn resume_writing(mut s: App, mut win: ui.Window, cursor: u64, reflow: bool = false)
+    needs { ui.WindowHost, std.sys.Fs, std.os.Libc, Files, Sqlite } {
     start_writing(mut s)
     let blocks = s.docs[s.doc].blocks
     let i: u64 = 0
     while i+1<blocks.len() && cursor>=blocks[i+1].source_start { i+=1 }
+    if empty_line(s.docs[s.doc],i,cursor) {
+        let blank = book.Block { kind:"para", source_start:cursor, source_end:cursor }
+        s.docs[s.doc].blocks.insert(i+1,move blank) ?? ()
+        i+=1
+        layout_written(mut s,mut win)
+    } else if reflow { layout_written(mut s,mut win) }
     enter_source(mut s,win,i,cursor)
 }
 
@@ -162,7 +188,7 @@ fn begin_inline(mut s: App, mut win: ui.Window)
     else { enter_source(mut s,win,pos.block,cursor) }
 }
 
-priv fn write_range(mut s: App, mut win: ui.Window, a: u64, b: u64, text: str)
+priv fn write_range(mut s: App, mut win: ui.Window, a: u64, b: u64, text: str, paragraph: bool = false)
     needs { ui.WindowHost, std.sys.Fs, std.os.Libc, Files, Sqlite } {
     let start = std.num.min(a,b)
     let end = std.num.max(a,b)
@@ -176,7 +202,7 @@ priv fn write_range(mut s: App, mut win: ui.Window, a: u64, b: u64, text: str)
     }
     s.writer.dirty = draft_dirty(s.writer.draft)
     s.notice = ""
-    if s.writer.row is .Some(r) && start>=r.start && end<=r.end {
+    if !paragraph && s.writer.row is .Some(r) && start>=r.start && end<=r.end {
         let next = r.end-(end-start)+text.len()
         if cursor>=r.start && cursor<=next && next<=draft_text(s.writer.draft).len() {
             let row = r
@@ -188,7 +214,7 @@ priv fn write_range(mut s: App, mut win: ui.Window, a: u64, b: u64, text: str)
     return_to_text(mut s,mut win,cursor)
 }
 
-fn insert_written(mut s: App, mut win: ui.Window, text: str)
+fn insert_written(mut s: App, mut win: ui.Window, text: str, paragraph: bool = false)
     needs { ui.WindowHost, std.sys.Fs, std.os.Libc, Files, Sqlite } {
     // A rendered selection cannot represent leading and trailing syntax.
     // Explicit Select All includes those markers but retains file framing.
@@ -200,12 +226,12 @@ fn insert_written(mut s: App, mut win: ui.Window, text: str)
             if source.ends_with("\r\n") { end-=2 }
             else if source.ends_with("\r") || source.ends_with("\n") { end-=1 }
         }
-        write_range(mut s,mut win,start,end,text)
+        write_range(mut s,mut win,start,end,text,paragraph)
         return
     }
     let .Some(a) = source_position(s,s.article.anchor) else { return }
     let .Some(b) = source_position(s,s.article.focus) else { return }
-    write_range(mut s,mut win,a,b,text)
+    write_range(mut s,mut win,a,b,text,paragraph)
 }
 
 fn erase_written(mut s: App, mut win: ui.Window, back: bool)

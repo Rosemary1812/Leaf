@@ -59,6 +59,7 @@ priv fn install_reader_menu(host: u64) -> u64 needs { Incoming } {
         if Incoming.associated(bar,key) != 0 { return delegate.word }
         let files = reader_menu(bar,1,c"文件")
         Incoming.associate(bar,key,files.word,1)
+        menu_action(files,delegate,38,c"新建文稿",c"n")
         menu_action(files,delegate,2,c"打开 Markdown…",c"o")
         menu_action(files,delegate,3,c"打开文件夹…",c"O")
         menu_action(files,delegate,36,c"保存",c"s")

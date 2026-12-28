@@ -69,16 +69,17 @@ fn toolbar(mut v: ui.View<Msg>, s: App, p: Palette) {
     let pt = 32.0
     let pad = if compact { 6.0 } else { 14.0 }
     let gap = if compact { 2.0 } else { 4.0 }
-    let sample = s.root.is_empty()
+    let sample = s.root.is_empty() && !untitled(s)
     let dirty = has_edits(s)
     let path = s.docs[s.doc].path
     let starred = s.stars.contains(path)
+    let new_w = if s.width>=820.0 { 70.0 } else { pt }
     let open_w = if labels { 70.0 } else { pt }
     let folder_w = 87.0
     let save_w = if compact { 62.0 } else if sample { 86.0 } else { 74.0 }
     // Keep both wings equal while preserving every button's stable toolbar ID.
     let step = pt+gap
-    let left = step+open_w+gap + if history { 2.0*step } else { 0.0 } + if folder { folder_w+gap } else { 0.0 }
+    let left = step+new_w+gap+open_w+gap + if history { 2.0*step } else { 0.0 } + if folder { folder_w+gap } else { 0.0 }
     let right = step+save_w+gap + if search { step } else { 0.0 } + if settings { step } else { 0.0 }
         + if wide { 2.0*step } else { 0.0 } + if compact { 0.0 } else { step+11.0+gap }
     let room = s.width-2.0*(pad+std.num.max(left,right))
@@ -89,6 +90,7 @@ fn toolbar(mut v: ui.View<Msg>, s: App, p: Palette) {
             tool(mut v,p,"back",.Back,"后退  ·  Alt+←",.Travel(true),"",!s.trail.is_empty(),pt)
             tool(mut v,p,"forward",.Forward,"前进  ·  Alt+→",.Travel(false),"",!s.ahead.is_empty(),pt)
         }
+        tool(mut v,p,"new",.Plus,"新建文稿  ·  Ctrl+N",.New,if s.width>=820.0 { "新建" } else { "" },true,new_w)
         tool(mut v,p,"open",if folder { .File } else { .Folder },"打开文件  ·  Ctrl+O",.Open(false),
             if labels { "打开" } else { "" },true,open_w)
         if folder { tool(mut v,p,"folder",.Folder,"打开文件夹  ·  Ctrl+Shift+O",.Open(true),"文件夹",true,folder_w) }
@@ -105,7 +107,7 @@ fn toolbar(mut v: ui.View<Msg>, s: App, p: Palette) {
         if search { tool(mut v,p,"find",.Search,"在本文中查找  ·  Ctrl+F",.Find,"",true,pt) }
         if !compact {
             tool(mut v,p,"favorite",if starred { .Starred } else { .Star },
-                if starred { "取消收藏  ·  Ctrl+D" } else { "加入收藏  ·  Ctrl+D" },.ToggleStar,"",true,pt)
+                if starred { "取消收藏  ·  Ctrl+D" } else { "加入收藏  ·  Ctrl+D" },.ToggleStar,"",!untitled(s),pt)
         }
         if settings { tool(mut v,p,"type",.Type,"阅读设置  ·  Ctrl+T",.FormatSheet,"",true,pt) }
         if wide {

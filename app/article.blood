@@ -362,7 +362,7 @@ priv fn layout_block(win: ui.Window, mut cache: Measurements, b: book.Block,
         if b.level == 1 {
             row.pt = size+16.0
             row.top = above
-            if i == 0 { after += 39.0 }
+            if i == 0 { after += 8.0 }
         } else if b.level == 2 {
             row.pt = size+7.5
             row.top = above+22.0

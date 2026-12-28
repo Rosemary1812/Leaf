@@ -18,6 +18,7 @@ enum Format {
 
 @derive(Eq)
 enum Msg {
+    New
     Open(bool)
     Refresh
     OpenPath(str)
@@ -139,7 +140,12 @@ fn metrics(s: App) -> Geometry {
     geometry(s.width, s.height, s.column, s.shelf, s.outline, s.within)
 }
 
+// No root + one file is the in-memory document. Embedded samples are a
+// collection. A temporary filename must never enter the library or history.
+fn untitled(s: App) -> bool { s.file_only && s.root.is_empty() }
+
 fn shelf_key(s: App) -> str {
+    if untitled(s) { return "" }
     if s.root.is_empty() { "leaf:samples" } else { s.root.clone() }
 }
 
@@ -181,7 +187,7 @@ fn save_window(s: App, bounds: ReaderBounds) needs { Sqlite } {
 }
 
 fn bookmark(s: App) needs { Sqlite } {
-    if s.loaded && !s.cleared {
+    if s.loaded && !s.cleared && !untitled(s) {
         remember_scoped(s.store, shelf_key(s), s.docs[s.doc].path, s.pct, s.file_only)
     }
 }

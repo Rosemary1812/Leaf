@@ -61,7 +61,7 @@ priv fn body_key(mut s: App, mut win: ui.Window, key: ui.KeyIn, mods: ui.Mods) -
         let prose = if s.writer.row is .Some(row) { row.prose } else { true }
         let text = if !prose { newline.clone() }
             else if mods.shift { "  $newline" } else { "$newline$newline" }
-        insert_written(mut s,mut win,text)
+        insert_written(mut s,mut win,text,prose && !mods.shift)
         return true
     }
     if key is .Tab { insert_written(mut s,mut win,"\t"); return true }
@@ -76,7 +76,14 @@ priv fn body_key(mut s: App, mut win: ui.Window, key: ui.KeyIn, mods: ui.Mods) -
 
 fn editing_event(mut s: App, mut win: ui.Window, ev: ui.engine.HostEvent) -> bool
     needs { ui.WindowHost, std.sys.Fs, std.os.Libc, Files, Sqlite } {
-    if !s.writer.focused || s.sheet!=.Closed { return false }
+    if s.sheet!=.Closed { return false }
+    if !s.writer.focused {
+        if s.writer.ready && ev.kind==ui.engine.EV_KEY && ui.engine.mac_mods(ev.mods).cmd &&
+            (ev.a==122 || ev.a==121 || ev.a==90 || ev.a==89) {
+            return body_key(mut s,mut win,ui.engine.mac_key(ev.a),ui.engine.mac_mods(ev.mods))
+        }
+        return false
+    }
     if ev.kind==ui.engine.EV_KEY {
         return body_key(mut s,mut win,ui.engine.mac_key(ev.a),ui.engine.mac_mods(ev.mods))
     }
