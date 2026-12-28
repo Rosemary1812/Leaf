@@ -182,6 +182,7 @@ fn restore_progress(mut s: App, win: ui.Window, pct: u64) needs { ui.WindowHost 
 
 fn reshape(mut s: App, mut win: ui.Window) needs { ui.WindowHost } {
     if !s.loaded { return }
+    s.writer.preferred_x = .None
     let style = article_style(s)
     let pin = s.pinned
     let point = reading_point(s)

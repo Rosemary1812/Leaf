@@ -168,6 +168,17 @@ priv fn line_start(row: ArticleRow, line: TextLine) -> u64 {
     if line.first<line.limit { row.glyphs[line.first].start.to_u64() } else { line.end }
 }
 
+priv fn vertical_stop(mut s: App, win: ui.Window, i: u64, line: u64, x: f32) -> u64 needs { ui.WindowHost } {
+    let target = s.article.rows[i].lines[line]
+    align_line(mut s.article.rows[i],win,s.docs[s.doc].blocks[i].text,target)
+    let row = s.article.rows[i]
+    let (hit,_) = hit_line(row,target,x)
+    // At a soft wrap the byte after the last glyph belongs to the next line.
+    if hit==target.end && target.first<target.limit && line+1<row.lines.len() &&
+        line_start(row,row.lines[line+1])==hit { return row.glyphs[target.limit-1].start.to_u64() }
+    hit
+}
+
 fn arrow_written(mut s: App, mut win: ui.Window, key: ui.KeyIn, mods: ui.Mods)
     needs { ui.WindowHost, std.sys.Fs, std.os.Libc, Files, Sqlite } {
     let backwards = key is .Left || key is .Up || key is .Home
@@ -189,19 +200,27 @@ fn arrow_written(mut s: App, mut win: ui.Window, key: ui.KeyIn, mods: ui.Mods)
         byte = draft_left(text,byte)
     } else if key is .Right && byte<text.len() {
         byte = draft_right(text,byte)
-    } else if (key is .Up && line>0) || (key is .Down && line+1<row.lines.len()) {
-        let x = caret_box(row,byte,s.article.style.width).x
-        let next = if backwards { line-1 } else { line+1 }
-        let target = row.lines[next]
-        align_line(mut s.article.rows[pos.block],win,text,target)
-        let (hit,_) = hit_line(s.article.rows[pos.block],target,x)
-        byte = hit
     } else {
-        if (backwards && pos.block==0) || (!backwards && pos.block+1>=s.page.len()) { return }
-        let i = if backwards { pos.block-1 } else { pos.block+1 }
-        let at = if backwards { s.docs[s.doc].blocks[i].text.len() } else { 0u64 }
-        move_writer(mut s,win,i,at,mods.shift)
-        if !mods.shift { begin_inline(mut s,mut win) }
+        let vertical = key is .Up || key is .Down
+        let same = vertical && (if backwards { line>0 } else { line+1<row.lines.len() })
+        if !same && ((backwards && pos.block==0) || (!backwards && pos.block+1>=s.page.len())) { return }
+        let i = if same { pos.block } else if backwards { pos.block-1 } else { pos.block+1 }
+        let goal: Option<f32> = .None
+        byte = if backwards { s.docs[s.doc].blocks[i].text.len() } else { 0u64 }
+        if vertical {
+            let x = s.writer.preferred_x ?? caret_box(row,pos.byte,s.article.style.width).x
+            goal = .Some(x)
+            if s.article.rows[i].pending { reveal(mut s,win,i) }
+            let count = s.article.rows[i].lines.len()
+            if count>0 && s.article.rows[i].column_ends.is_empty() {
+                let next = if same { if backwards { line-1 } else { line+1 } }
+                    else if backwards { count-1 } else { 0u64 }
+                byte = vertical_stop(mut s,win,i,next,x)
+            }
+        }
+        move_writer(mut s,win,i,byte,mods.shift)
+        if !same && !mods.shift { begin_inline(mut s,mut win) }
+        s.writer.preferred_x = goal
         return
     }
     move_writer(mut s,win,pos.block,byte,mods.shift)

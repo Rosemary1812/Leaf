@@ -17,6 +17,7 @@ struct Writing {
     row: Option<EditRow> = .None
     draft: Draft = Draft {}
     dirty: bool = false
+    preferred_x: Option<f32> = .None
 }
 
 fn has_edits(s: App) -> bool { s.writer.dirty }
@@ -27,6 +28,7 @@ priv fn start_writing(mut s: App) {
         s.writer.ready = true
     }
     s.writer.focused = true
+    s.writer.preferred_x = .None
     s.notice = ""
 }
 
@@ -126,6 +128,7 @@ fn finish_writing(mut s: App, mut win: ui.Window)
 
 priv fn move_writer(mut s: App, win: ui.Window, i: u64, byte: u64, selecting: bool)
     needs { ui.WindowHost } {
+    s.writer.preferred_x = .None
     s.article.focus = Position { block:i, byte }
     if !selecting { s.article.anchor = s.article.focus }
     s.article.whole = false

@@ -63,3 +63,64 @@ test "Inline clicks and caret follow native offsets before CJK and Latin punctua
         }
     }
 }
+
+test "Inline vertical movement keeps the preferred column through short paragraphs and resets after an edit" {
+    provide { std.sys.Host, std.os.Libc, ui.WindowHost, ui.desktop.Host.Memory, Sqlite, Files } {
+        let root = visible_fixture()?
+        defer { std.os.remove_all(root) ?? () }
+        let path = "$root/山水.md"
+        let source = "山山山山山山\n\n江\n\n水水水水水水"
+        std.sys.Fs.write(path,std.bytes.of_str(source))?
+        let store = init_store(":memory:")
+        defer close_library(store)
+        let w = workflow(store,path)
+        defer { release_article(mut w.app.article,mut w.win); w.win.close() }
+        let col = "山山山山".len()
+        place_in_text(mut w,0,col)
+        article_event(mut w,key_event(63233,0))
+        assert w.app.article.focus.block==1 && w.app.article.focus.byte=="江".len()
+        article_event(mut w,key_event(63233,0))
+        assert w.app.article.focus.block==2 && w.app.article.focus.byte==col
+        article_event(mut w,key_event(63232,0))
+        inline_type(mut w,"河")
+        article_event(mut w,key_event(63232,0))
+        assert w.app.article.focus.block==0 && w.app.article.focus.byte=="山山".len()
+        article_event(mut w,key_event(63235,0))
+        for _ in 0..2 { article_event(mut w,key_event(63233,2)) }
+        assert w.app.article.anchor.block==0 && w.app.article.anchor.byte=="山山山".len()
+        assert w.app.article.focus.block==2 && w.app.article.focus.byte=="水水水".len()
+        inline_type(mut w,"春")
+        assert draft_text(w.app.writer.draft)=="山山山春水水水"
+        assert std.sys.Fs.read_text(path)?==source
+    }
+}
+
+test "Inline vertical arrows follow visual lines and skip no line at a soft wrap" {
+    provide { std.sys.Host, std.os.Libc, ui.WindowHost, ui.desktop.Host.Memory, Sqlite, Files } {
+        let root = visible_fixture()?
+        defer { std.os.remove_all(root) ?? () }
+        let file = "$root/折行.md"
+        let paragraph = std.text.repeat("山",200)
+        let rest = std.text.repeat("\n\n尾声",220)
+        std.sys.Fs.write(file,std.bytes.of_str("$paragraph$rest"))?
+        let store = init_store(":memory:")
+        defer close_library(store)
+        let w = workflow(store,file)
+        defer { release_article(mut w.app.article,mut w.win); w.win.close() }
+        let col = "山山山".len()
+        place_in_text(mut w,0,col)
+        let row = w.app.article.rows[0]
+        assert row.lines.len()>=3
+        let second = row.lines[0].end
+        article_event(mut w,key_event(63233,0))
+        assert w.app.article.focus.byte==second+col
+        article_event(mut w,key_event(63232,0))
+        assert w.app.article.focus.byte==col
+        assert vertical_stop(mut w.app,w.win,0,0,10000.0)==second-"山".len()
+        article_event(mut w,key_event(13,2))
+        inline_type(mut w,"河")
+        article_event(mut w,key_event(63232,0))
+        assert w.app.article.focus.byte=="山".len()
+        assert w.app.article.rows[200].pending
+    }
+}
