@@ -27,13 +27,12 @@ fn save_written(mut s: App, mut win: ui.Window, copy: bool) -> bool
     let separate = copy || s.root.is_empty()
     if !has_edits(s) && !separate { return true }
     if !s.article.preedit.is_empty() { s.notice = "请先完成当前输入。"; return false }
-    let point = writing_point(s)
+    let focus = take_writing_focus(mut s)
     finish_writing(mut s,mut win)
     let result = persist_written(mut s,mut win,separate)
-    // Failed and cancelled saves also keep the insertion point available.
-    if point is .Some(cursor) && (!result || s.leaving is .None) {
+    if !result || s.leaving is .None {
         let notice = s.notice.clone()
-        resume_writing(mut s,mut win,cursor)
+        restore_writing_focus(mut s,mut win,move focus)
         s.notice = move notice
     }
     result

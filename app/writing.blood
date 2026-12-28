@@ -183,6 +183,54 @@ priv fn writing_point(s: App) -> Option<u64> {
     source_position(s,s.article.focus)
 }
 
+priv enum WritingFocus {
+    Inactive
+    Caret(u64)
+    All
+    Selection(Position,Position,Option<EditRow>,str,Vec<book.Block>)
+}
+
+// Editing a heading can change both block indices and the number of visible
+// bytes. Keep the exact coordinate space of a selection across the reparse.
+priv fn take_writing_focus(mut s: App) -> WritingFocus {
+    if !s.writer.focused { return .Inactive }
+    if s.article.whole { return .All }
+    if same_position(s.article.anchor,s.article.focus) {
+        return if writing_point(s) is .Some(at) { .Caret(at) } else { .Inactive }
+    }
+    let source = ""
+    let blocks: Vec<book.Block> = []
+    if s.writer.row is .Some(_) {
+        source = std.mem.replace(mut s.docs[s.doc].source,"")
+        blocks = std.mem.replace(mut s.docs[s.doc].blocks,[])
+    }
+    .Selection(s.article.anchor,s.article.focus,s.writer.row,move source,move blocks)
+}
+
+priv fn restore_writing_focus(mut s: App, mut win: ui.Window, move focus: WritingFocus)
+    needs { ui.WindowHost, std.sys.Fs, std.os.Libc, Files, Sqlite } {
+    match move focus {
+        .Inactive => ()
+        .Caret(at) => resume_writing(mut s,mut win,at)
+        .All => {
+            start_writing(mut s)
+            select_article(mut s.article,s.docs[s.doc].blocks)
+        }
+        .Selection(anchor,end,row,source,blocks) => {
+            start_writing(mut s)
+            if row is .Some(_) {
+                s.docs[s.doc].source = move source
+                s.docs[s.doc].blocks = move blocks
+                s.writer.row = row
+                layout_written(mut s,mut win)
+            }
+            s.article.anchor = anchor
+            s.article.focus = end
+            ensure_caret_visible(mut s,win)
+        }
+    }
+}
+
 priv fn after_break(source: str, at: u64, limit: u64) -> u64 {
     if at>=limit { return at }
     if source.byte(at)==10 { return at+1 }

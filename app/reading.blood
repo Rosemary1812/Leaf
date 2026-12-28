@@ -324,7 +324,7 @@ fn open_scoped_selection(mut s: App, mut win: ui.Window, path: str, requested: s
     // A self-save or another file changing in the folder can trigger a reload.
     // Retain undo history only while the open file is byte-for-byte unchanged.
     let keep_writer = same && s.writer.ready && !has_edits(s) && files[i].source==draft_baseline(s.writer.draft)
-    let point = if keep_writer { writing_point(s) } else { Option<u64>.None }
+    let focus = if keep_writer { take_writing_focus(mut s) } else { WritingFocus.Inactive }
     if !keep_writer { s.writer = Writing {} }
     else {
         s.writer.focused = false
@@ -343,7 +343,7 @@ fn open_scoped_selection(mut s: App, mut win: ui.Window, path: str, requested: s
     let indexed = keep_clear || index_docs(s.store, s.root, s.docs)
     s.index_current = indexed && !keep_clear && !sample
     display(mut s, mut win, i, same, keep_clear)
-    if point is .Some(cursor) { resume_writing(mut s,mut win,cursor) }
+    restore_writing_focus(mut s,mut win,move focus)
     if live && !same { s.notice = "原文档已移除，已打开文集中的第一篇。" }
     else if !indexed && !sample { s.notice = "索引未更新，旧索引可能仍保留。本次使用内存搜索。" }
     true
