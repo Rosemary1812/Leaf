@@ -68,6 +68,7 @@ struct WindowsZoom {
 struct App {
     store: Store
     index_current: bool = false
+    writing_ime: bool = false
     writer: Writing = Writing {}
     leaving: Option<Msg> = .None
     docs: Vec<Document>

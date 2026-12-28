@@ -29,9 +29,15 @@ priv fn caret_box(row: ArticleRow, byte: u64, width: f32) -> ui.Rect {
     ui.Rect.new(std.f32.max(0.0,std.f32.min(x,width-1.6)),y+(row.step-h)*0.5,1.6,h)
 }
 
-priv fn caret_on_page(s: App) -> Option<ui.Rect> {
-    if !s.writer.focused || !s.article.caret || s.sheet!=.Closed { return .None }
-    let pos = s.article.focus
+// Composition replaces the selection at its leading edge. Keep the
+// rectangle for the platform even when a selection hides the caret.
+priv fn input_position(a: Article) -> Position {
+    let (start,_) = ordered_selection(a)
+    start
+}
+
+priv fn projected_caret(s: App, pos: Position) -> Option<ui.Rect> {
+    if !s.writer.focused || s.sheet!=.Closed { return .None }
     let g = metrics(s)
     if pos.block>=s.article.rows.len() || g.page<=0.0 { return .None }
     let row = s.article.rows[pos.block]
@@ -40,26 +46,62 @@ priv fn caret_on_page(s: App) -> Option<ui.Rect> {
     .Some(caret_box(row,pos.byte,g.column).offset(g.left+(g.page-g.column)*0.5,dy))
 }
 
+priv fn caret_on_page(s: App) -> Option<ui.Rect> {
+    let pos = input_position(s.article)
+    if s.writer.focused && s.sheet==.Closed && s.article.whole && s.article.rows[0].pending {
+        // Select All after restoring a long document may start well above
+        // the measured viewport. Enable the IME without laying out the book.
+        let g = metrics(s)
+        if g.page<=0.0 { return .None }
+        return .Some(ui.Rect.new(g.left+(g.page-g.column)*0.5,0.0,1.6,s.size.to_f32()))
+    }
+    let rect = projected_caret(s,pos)?
+    let bottom = std.f32.max(0.0,metrics(s).body-rect.h)
+    rect.y = std.num.clamp(rect.y,0.0,bottom)
+    .Some(rect)
+}
+
 fn ensure_caret_visible(mut s: App, win: ui.Window) needs { ui.WindowHost } {
-    let .Some(rect) = caret_on_page(s) else { return }
+    let pos = if s.article.preedit.is_empty() { s.article.focus } else { input_position(s.article) }
+    if pos.block>=s.article.rows.len() { return }
+    if s.article.rows[pos.block].pending { reveal(mut s,win,pos.block) }
+    let .Some(rect) = projected_caret(s,pos) else { return }
     let delta = if rect.y<5.0 { rect.y-5.0 }
         else { std.f32.max(0.0,rect.y+rect.h+8.0-metrics(s).body) }
     if delta!=0.0 { scroll_by(mut s,win,ui.engine.units(delta)) }
 }
 
-fn writing_cursor(s: App, mut win: ui.Window) needs { ui.WindowHost } {
-    if caret_on_page(s) is .Some(rect) {
+priv fn ime_selection(s: App) -> (u32,u32) {
+    let (lo,hi) = ordered_selection(s.article)
+    let text = s.docs[s.doc].blocks[lo.block].text
+    // The host uses UTF-16 code units. Rendered positions are UTF-8 bytes.
+    let start = ui.edit_utf16(text,0,lo.byte,lo.byte)
+    let end = if lo.block!=hi.block || lo.byte==hi.byte { start }
+        else { ui.edit_utf16(text,0,hi.byte,hi.byte) }
+    (start,end)
+}
+
+fn writing_cursor(mut s: App, mut win: ui.Window, field: bool) needs { ui.WindowHost } {
+    if field {
+        // The scene already supplied the field's own IME cursor.
+        s.writing_ime = false
+    } else if caret_on_page(s) is .Some(rect) {
         let g = metrics(s)
-        let pos = s.article.focus.byte.to_u32()
+        let (start,end) = ime_selection(s)
         let box = rect.offset(0.0,s.height-g.body)
-        let _ = win.set_ime_cursor(ui.ImeCursor.at(box,pos,pos))
+        s.writing_ime = win.set_ime_cursor(ui.ImeCursor.at(box,start,end))
+    } else if s.writing_ime {
+        let _ = win.set_ime_cursor(ui.ImeCursor.inactive())
+        s.writing_ime = false
     }
 }
 
 fn paint_caret(mut v: ui.View<Msg>, a: Article, i: u64, p: Palette) {
-    if !a.caret || i!=a.focus.block || !same_position(a.anchor,a.focus) { return }
+    if a.preedit.is_empty() && (!a.caret || !same_position(a.anchor,a.focus)) { return }
+    let pos = input_position(a)
+    if i!=pos.block { return }
     let row = a.rows[i]
-    let r = caret_box(row,a.focus.byte,a.style.width)
+    let r = caret_box(row,pos.byte,a.style.width)
     if !a.preedit.is_empty() {
         let w = std.f32.min(a.style.width,row.pt*(a.preedit.len().to_f32()+1.0))
         let x = std.f32.min(r.x,a.style.width-w)

@@ -200,3 +200,25 @@ test "Save commit protects a file replaced or created after the initial check" {
         assert std.sys.Fs.list(root)?.len()==2
     }
 }
+
+test "Save does not adopt the stamp of an equally long rewrite immediately after publication" {
+    provide { std.sys.Host, std.os.Libc, SaveHost } {
+        let root = fixture_dir()?
+        defer { std.os.remove_all(root) ?? () }
+        let dir = std.os.DirFd.open_dir_nofollow(root)?
+        defer std.os.DirFd.close_quiet(move dir)
+        let published: Option<std.sys.FileId> = .None
+        assert publish(dir,"a.md",.None,"draft",mut published)? is .Saved
+        let stamp: Option<std.sys.Stat> = .None
+        assert verify_commit(dir,"a.md",published,"draft",mut stamp)? is .Saved
+        let saved = stamp
+        if published.is_some() {
+            let writer = dir.open_at_bytes("a.md",std.sys.open_flags(.ReadWriteNoFollow),0)?
+            defer std.os.close_quiet(move writer)
+            std.os.write_all(writer,"other")?
+        }
+        assert entry_stat(dir,"a.md")?.file_id()==published
+        assert verify_commit(dir,"a.md",published,"draft",mut stamp)? is .Conflict
+        assert stamp==saved && std.sys.Fs.read_text("$root/a.md")?=="other"
+    }
+}

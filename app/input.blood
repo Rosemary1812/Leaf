@@ -256,5 +256,10 @@ fn route(mut s: App, mut win: ui.Window, mut scene: ui.Scene<Msg>, ev: ui.engine
         }
     }
     if !win.route_event_with(ev, mut scene, mut s, draw, on) { send(mut s,mut win,mut scene,.Quit); return }
+    // A field can receive focus on mouse-down without emitting an Input.
+    if s.writer.focused && (scene.focused()==search_id() || scene.focused()==find_id()) {
+        finish_writing(mut s,mut win)
+        scene.invalidate()
+    }
     apply_actions(mut s, mut win, mut scene)
 }

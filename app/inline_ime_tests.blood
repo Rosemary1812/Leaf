@@ -1,0 +1,176 @@
+namespace leaf
+
+test "Inline IME keeps the insertion point when a drag is cancelled" {
+    provide { std.sys.Host, std.os.Libc, ui.WindowHost, ui.desktop.Host.Memory, Sqlite, Files } {
+        let root = visible_fixture()?
+        defer { std.os.remove_all(root) ?? () }
+        let path = "$root/中.md"
+        let original = "甲乙\n\n山水"
+        std.sys.Fs.write(path,std.bytes.of_str(original))?
+        let store = init_store(":memory:")
+        defer close_library(store)
+        let w = workflow(store,path)
+        defer { release_article(mut w.app.article,mut w.win); w.win.close() }
+        place_in_text(mut w,1,"山".len())
+        inline_type(mut w,"川")
+        let box = w.scene.rect_of(page_id().index(1)) ?? ui.Rect.zero()
+        let x = box.x+5.0
+        let y = box.y+w.app.article.rows[1].top+5.0
+        article_event(mut w,article_pointer(ui.engine.EV_DOWN,x,y))
+        article_event(mut w,article_pointer(ui.engine.EV_BLUR,0.0,0.0))
+        inline_type(mut w,"新")
+        let source = draft_text(w.app.writer.draft).to_owned()
+        assert source=="甲乙\n\n山川新水"
+    }
+}
+
+test "Inline IME lets a click move input focus to the search field" {
+    provide { std.sys.Host, std.os.Libc, ui.WindowHost, ui.desktop.Host.Memory, Sqlite, Files } {
+        let root = visible_fixture()?
+        defer { std.os.remove_all(root) ?? () }
+        let path = "$root/中.md"
+        let original = "林野。"
+        std.sys.Fs.write(path,std.bytes.of_str(original))?
+        let store = init_store(":memory:")
+        defer close_library(store)
+        let w = workflow(store,root)
+        defer { release_article(mut w.app.article,mut w.win); w.win.close() }
+        place_in_text(mut w,0,0)
+        inline_type(mut w,"山")
+        let box = w.scene.rect_of(search_id()) ?? ui.Rect.zero()
+        assert box.w>0.0 && box.h>0.0
+        for kind in [ui.engine.EV_MOVE,ui.engine.EV_DOWN,ui.engine.EV_UP] {
+            article_event(mut w,article_pointer(kind,box.x+3.0,box.y+8.0))
+        }
+        assert w.scene.focused()==search_id()
+        assert !w.app.writer.focused && !w.app.article.caret
+        inline_type(mut w,"野")
+        assert w.app.query=="野" && draft_text(w.app.writer.draft)=="山林野。"
+    }
+}
+
+test "Inline IME attaches to a mouse selection" {
+    provide { std.sys.Host, std.os.Libc, ui.WindowHost, ui.desktop.Host.Memory, Sqlite, Files } {
+        let root = visible_fixture()?
+        defer { std.os.remove_all(root) ?? () }
+        let path = "$root/中.md"
+        let original = "林野。"
+        std.sys.Fs.write(path,std.bytes.of_str(original))?
+        let store = init_store(":memory:")
+        defer close_library(store)
+        let w = workflow(store,path)
+        defer { release_article(mut w.app.article,mut w.win); w.win.close() }
+        let box = w.scene.rect_of(page_id().index(0)) ?? ui.Rect.zero()
+        let x = box.x+1.0
+        let y = box.y+w.app.article.rows[0].top+6.0
+        article_event(mut w,article_pointer(ui.engine.EV_DOWN,x,y))
+        article_event(mut w,article_pointer(ui.engine.EV_MOVE,x+20.0,y))
+        article_event(mut w,article_pointer(ui.engine.EV_UP,x+20.0,y))
+        assert w.app.writer.focused
+        assert !same_position(w.app.article.anchor,w.app.article.focus)
+        written_input(mut w.app,mut w.win,.Preedit { text:"山", cursor_start:0, cursor_end:3 })
+        assert caret_on_page(w.app).is_some()
+        assert !has_edits(w.app)
+        written_input(mut w.app,mut w.win,.Commit { text:"山", composed:true })
+        assert draft_text(w.app.writer.draft).starts_with("山")
+    }
+}
+
+test "Inline IME attaches to a full selection" {
+    provide { std.sys.Host, std.os.Libc, ui.WindowHost, ui.desktop.Host.Memory, Sqlite, Files } {
+        let root = visible_fixture()?
+        defer { std.os.remove_all(root) ?? () }
+        let path = "$root/中.md"
+        let original = "林野。"
+        std.sys.Fs.write(path,std.bytes.of_str(original))?
+        let store = init_store(":memory:")
+        defer close_library(store)
+        let w = workflow(store,path)
+        defer { release_article(mut w.app.article,mut w.win); w.win.close() }
+        place_in_text(mut w,0,0)
+        article_event(mut w,key_event(97,1))
+        assert w.app.writer.focused
+        assert !same_position(w.app.article.anchor,w.app.article.focus)
+        written_input(mut w.app,mut w.win,.Preedit { text:"山", cursor_start:0, cursor_end:3 })
+        assert caret_on_page(w.app).is_some()
+        assert !has_edits(w.app)
+        written_input(mut w.app,mut w.win,.Commit { text:"山", composed:true })
+        assert draft_text(w.app.writer.draft).starts_with("山")
+    }
+}
+
+test "Inline IME stays in the viewport when scrolled off screen" {
+    provide { std.sys.Host, std.os.Libc, ui.WindowHost, ui.desktop.Host.Memory, Sqlite, Files } {
+        let root = visible_fixture()?
+        defer { std.os.remove_all(root) ?? () }
+        let path = "$root/中.md"
+        let original = std.text.repeat("林野。\n\n",148)
+        std.sys.Fs.write(path,std.bytes.of_str(original))?
+        let store = init_store(":memory:")
+        defer close_library(store)
+        let w = workflow(store,path)
+        defer { release_article(mut w.app.article,mut w.win); w.win.close() }
+        place_in_text(mut w,0,0)
+        article_event(mut w,article_pointer(ui.engine.EV_SCROLL,0.0,-1580.0))
+        let g = metrics(w.app)
+        let rect = caret_on_page(w.app) ?? ui.Rect.zero()
+        assert rect.h>0.0 && rect.y>=0.0 && rect.y+rect.h<=g.body
+        written_input(mut w.app,mut w.win,.Preedit { text:"xin", cursor_start:0, cursor_end:3 })
+        let visible = projected_caret(w.app,w.app.article.focus) ?? ui.Rect.zero()
+        assert visible.h>0.0 && visible.y>=0.0 && visible.y+visible.h<=g.body
+        written_input(mut w.app,mut w.win,.Preedit { text:"", cursor_start:0, cursor_end:0 })
+        inline_type(mut w,"新")
+        assert draft_text(w.app.writer.draft).starts_with("新林野。")
+    }
+}
+
+test "Inline IME candidate anchors at the displayed glyph" {
+    provide { std.sys.Host, std.os.Libc, ui.WindowHost, ui.desktop.Host.Memory, Sqlite, Files } {
+        let root = visible_fixture()?
+        defer { std.os.remove_all(root) ?? () }
+        let path = "$root/中.md"
+        let original = "# 山谷\n\n林野。"
+        std.sys.Fs.write(path,std.bytes.of_str(original))?
+        let store = init_store(":memory:")
+        defer close_library(store)
+        let w = workflow(store,path)
+        defer { release_article(mut w.app.article,mut w.win); w.win.close() }
+        place_in_text(mut w,1,"林".len())
+        let box = w.scene.rect_of(page_id().index(1)) ?? ui.Rect.zero()
+        let row = w.app.article.rows[1]
+        let g = metrics(w.app)
+        let caret = caret_on_page(w.app) ?? ui.Rect.zero()
+        assert caret.w>0.0
+        let (lo,hi) = ime_selection(w.app)
+        assert lo==1 && hi==1
+        assert (caret.x-(box.x+row.glyphs[1].x)).abs()<1.0
+        assert (caret.y+w.app.height-g.body+caret.h*0.5-(box.y+row.lines[0].y+row.step*0.5)).abs()<1.0
+        article_event(mut w,key_event(63235,2))
+        let (start,end) = ime_selection(w.app)
+        assert start==1 && end==2
+    }
+}
+
+test "Inline IME can replace all from a saved position in an unmeasured document" {
+    provide { std.sys.Host, std.os.Libc, ui.WindowHost, ui.desktop.Host.Memory, Sqlite, Files } {
+        let root = visible_fixture()?
+        defer { std.os.remove_all(root) ?? () }
+        let path = "$root/书.md"
+        std.sys.Fs.write(path,std.bytes.of_str(std.text.repeat("林风。\n\n",240)))?
+        let store = init_store(":memory:")
+        defer close_library(store)
+        remember_scoped(store,root,"书.md",5200,false)
+        let w = workflow(store,root)
+        defer { release_article(mut w.app.article,mut w.win); w.win.close() }
+        let ix = w.app.page.shown().anchor+2
+        assert ix>15 && w.app.article.rows[0].pending
+        place_in_text(mut w,ix,0)
+        article_event(mut w,key_event(97,1))
+        assert w.app.article.whole && caret_on_page(w.app).is_some()
+        assert w.app.article.rows[0].pending
+        written_input(mut w.app,mut w.win,.Preedit { text:"ye",cursor_start:2,cursor_end:2 })
+        assert !w.app.article.rows[0].pending && !has_edits(w.app)
+        written_input(mut w.app,mut w.win,.Commit { text:"叶",composed:true })
+        assert draft_text(w.app.writer.draft)=="叶\n"
+    }
+}

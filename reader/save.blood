@@ -107,8 +107,22 @@ priv fn commit_file(dir: std.os.DirFd, name: str, before: Option<SaveOriginal>, 
     if result!=.Saved { return result }
     // Windows updates last-write time when the final writer closes.
     dir.sync()?
+    verify_commit(dir,name,published,source,mut expected)?
+}
+
+// Another editor can immediately write an equally long revision to the new
+// file. Never adopt its stamp as our own, or the watcher will miss that edit.
+priv fn verify_commit(dir: std.os.DirFd, name: str, published: Option<std.sys.FileId>, source: str,
+                      mut expected: Option<std.sys.Stat>) -> SaveResult
+    needs { std.os.Libc, std.sys.Fs } fails { std.os.Errno, std.sys.IoError } {
     let after = entry_stat(dir,name)?
-    if after.file_id()!=published || after.nlink!=1 || after.len!=source.len() { return .Conflict }
+    if !(after.kind is .File) || after.file_id()!=published || after.nlink!=1 || after.len!=source.len() { return .Conflict }
+    let file = dir.open_at_bytes(name,std.sys.open_flags(.ReadNonBlockNoFollow),0)?
+    defer std.os.close_quiet(move file)
+    if std.sys.Fs.stat_fd(file)?!=after { return .Conflict }
+    let bytes = std.sys.Fs.read_regular_bounded_fd(file,FILE_BYTES)?
+    if (std.text.from_utf8_slice(bytes) ?? "")!=source || std.sys.Fs.stat_fd(file)?!=after ||
+        entry_stat(dir,name)?!=after { return .Conflict }
     expected = .Some(after)
     .Saved
 }

@@ -26,7 +26,9 @@ fn paint(mut s: App, mut win: ui.Window, mut scene: ui.Scene<Msg>) needs { ui.Wi
         let _ = win.present(mut scene, kind, active)
         s.animating = active
     }
-    if s.writer.focused { writing_cursor(s,mut win) }
+    if !(kind is .Idle) || s.writer.focused!=s.writing_ime {
+        writing_cursor(mut s,mut win,scene.focused()==search_id() || scene.focused()==find_id())
+    }
 }
 
 priv const DROP_HINT: str = "请拖入一个本地 Markdown 文件或文件夹。"

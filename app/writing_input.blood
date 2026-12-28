@@ -1,9 +1,20 @@
 namespace leaf
 
+priv fn end_composition(mut s: App, mut win: ui.Window) needs { ui.WindowHost } {
+    if s.writing_ime {
+        let _ = win.set_ime_cursor(ui.ImeCursor.inactive())
+        s.writing_ime = false
+    }
+    s.article.preedit = ""
+}
+
 fn written_input(mut s: App, mut win: ui.Window, move input: ui.Input)
     needs { ui.WindowHost, std.sys.Fs, std.os.Libc, Files, Sqlite } {
     match move input {
-        .Preedit { text, .. } => s.article.preedit = move text
+        .Preedit { text, .. } => {
+            s.article.preedit = move text
+            if !s.article.preedit.is_empty() { ensure_caret_visible(mut s,win) }
+        }
         .Commit { text, .. } => {
             s.article.preedit = ""
             if !text.is_empty() { insert_written(mut s,mut win,text) }
@@ -24,7 +35,7 @@ priv fn copy_written(mut s: App, mut win: ui.Window, cut: bool)
 priv fn body_key(mut s: App, mut win: ui.Window, key: ui.KeyIn, mods: ui.Mods) -> bool
     needs { ui.WindowHost, std.sys.Fs, std.os.Libc, Files, Sqlite } {
     if !s.article.preedit.is_empty() {
-        if key is .Escape { s.article.preedit = "" }
+        if key is .Escape { end_composition(mut s,mut win) }
         return true
     }
     if mods.cmd && key is .Char(ch) {
@@ -81,6 +92,6 @@ fn editing_event(mut s: App, mut win: ui.Window, ev: ui.engine.HostEvent) -> boo
         }
         return true
     }
-    if ev.kind==ui.engine.EV_BLUR { s.article.preedit = "" }
+    if ev.kind==ui.engine.EV_BLUR { end_composition(mut s,mut win) }
     false
 }

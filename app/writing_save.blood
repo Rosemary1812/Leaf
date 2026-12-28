@@ -15,7 +15,7 @@ priv fn save_problem(result: reader.SaveResult, copy: bool) -> str {
     match result {
         .Conflict => if copy { "同名文件已存在，请选择新文件名。" }
             else { shortcuts("原文件已更改或移除。已保留修改，请用 Ctrl+Shift+S 另存。") }
-        .ReadOnly => shortcuts("没有写入权限。请用 Ctrl+Shift+S 另存。")
+        .ReadOnly => shortcuts("无法安全写入，请用 Ctrl+Shift+S 另存。")
         .Invalid => "请使用有效的本地 Markdown 文件。"
         .Failed => "保存失败，修改仍在当前窗口中。"
         .Saved => ""

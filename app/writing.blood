@@ -77,9 +77,9 @@ priv fn rebuild_written(mut s: App, mut win: ui.Window)
 
 fn finish_writing(mut s: App, mut win: ui.Window)
     needs { ui.WindowHost, std.sys.Fs, std.os.Libc, Files, Sqlite } {
+    end_composition(mut s,mut win)
     s.writer.focused = false
     s.article.caret = false
-    s.article.preedit = ""
     if s.writer.row is .Some(_) { rebuild_written(mut s,mut win) }
 }
 

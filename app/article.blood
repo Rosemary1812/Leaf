@@ -59,7 +59,16 @@ priv struct ArticleRow {
     graph: Flow = Flow {}
 }
 
+@derive(Copy)
+priv struct DragOrigin {
+    anchor: Position
+    focus: Position
+    whole: bool
+    caret: bool
+}
+
 struct Article {
+    drag_origin: Option<DragOrigin> = .None
     style: ArticleStyle = ArticleStyle {}
     rows: Vec<ArticleRow> = []
     measurements: Measurements = Measurements {}
@@ -507,6 +516,7 @@ fn article_height(a: Article, i: u64) -> f32 {
 }
 
 fn clear_selection(mut a: Article) {
+    a.drag_origin = .None
     a.whole = false
     a.caret = false
     a.preedit = ""
@@ -605,8 +615,19 @@ priv fn hit_row(row: ArticleRow, width: f32, x: f32, y: f32) -> (u64,bool) {
 
 fn article_drag(mut a: Article, i: u64, ev: ui.DragEvent) -> bool {
     if i >= a.rows.len() || ev.kind is .Cancel {
-        clear_selection(mut a)
+        if a.drag_origin is .Some(old) {
+            a.anchor = old.anchor
+            a.focus = old.focus
+            a.whole = old.whole
+            a.caret = old.caret
+            a.drag_origin = .None
+            a.pressed_link = false
+            a.drag_scrolled = false
+        }
         return false
+    }
+    if ev.kind is .Start {
+        a.drag_origin = .Some(DragOrigin { anchor:a.anchor,focus:a.focus,whole:a.whole,caret:a.caret })
     }
     let at = i
     let x = ev.x-ev.rect.x
@@ -624,6 +645,7 @@ fn article_drag(mut a: Article, i: u64, ev: ui.DragEvent) -> bool {
         a.pressed_link = false
     }
     if ev.kind is .End {
+        a.drag_origin = .None
         let follow = link && a.pressed_link
         a.pressed_link = false
         return follow

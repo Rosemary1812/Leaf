@@ -155,12 +155,12 @@ fn perform(mut s: App, mut win: ui.Window, move msg: Msg)
         .Scroll(delta) => scroll_by(mut s,win,ui.engine.units(delta))
         .Scrollbar(ev) => drag_scrollbar(mut s,win,ev)
         .ArticleDrag(i, ev) => {
+            if ev.kind is .Start && !s.article.preedit.is_empty() { end_composition(mut s,mut win) }
             if article_drag(mut s.article, i, ev) {
                 let target = s.docs[s.doc].blocks[s.article.focus.block].link.clone()
                 perform(mut s,mut win,.Follow(target))
-            } else if ev.kind is .End && !s.article.drag_scrolled &&
-                (!same_position(s.article.focus,s.article.anchor) ||
-                    (std.f32.abs(ev.x-ev.start_x)<=3.0 && std.f32.abs(ev.y-ev.start_y)<=3.0)) {
+            } else if ev.kind is .End && (!same_position(s.article.focus,s.article.anchor) ||
+                (!s.article.drag_scrolled && std.f32.abs(ev.x-ev.start_x)<=3.0 && std.f32.abs(ev.y-ev.start_y)<=3.0)) {
                 begin_inline(mut s,mut win)
             }
         }
