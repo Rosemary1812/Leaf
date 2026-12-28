@@ -164,3 +164,54 @@ test "Inline Enter before another block keeps the existing text and restores for
         assert std.sys.Fs.read_text(path)?=="# 甲\r\n\r\n丁\r\n\r\n乙\r\n"
     }
 }
+
+test "Inline Backspace joins a paragraph split while keeping the file signature" {
+    provide { std.sys.Host, std.os.Libc, ui.WindowHost, ui.desktop.Host.Memory, Sqlite, Files } {
+        let root = visible_fixture()?
+        defer { std.os.remove_all(root) ?? () }
+        let file = "$root/新段.md"
+        let original = "\u{feff}甲乙\r\n"
+        std.sys.Fs.write(file,std.bytes.of_str(original))?
+        let store = init_store(":memory:")
+        defer close_library(store)
+        let w = workflow(store,file)
+        defer { release_article(mut w.app.article,mut w.win); w.win.close() }
+        place_in_text(mut w,0,0)
+        article_event(mut w,key_event(127,0))
+        assert !has_edits(w.app) && draft_text(w.app.writer.draft)==original
+        article_event(mut w,key_event(63235,0))
+        article_event(mut w,key_event(13,0))
+        assert draft_text(w.app.writer.draft)=="\u{feff}甲\r\n\r\n乙\r\n"
+        article_event(mut w,key_event(127,0))
+        assert draft_text(w.app.writer.draft)==original && !has_edits(w.app)
+        inline_type(mut w,"丙")
+        article_event(mut w,key_event(115,1))
+        assert std.sys.Fs.read_text(file)?=="\u{feff}甲丙乙\r\n"
+    }
+}
+
+test "Inline Delete joins adjacent paragraphs and a trailing Enter is reversible" {
+    provide { std.sys.Host, std.os.Libc, ui.WindowHost, ui.desktop.Host.Memory, Sqlite, Files } {
+        let root = visible_fixture()?
+        defer { std.os.remove_all(root) ?? () }
+        let file = "$root/段尾.md"
+        let original = "甲\n\n乙"
+        std.sys.Fs.write(file,std.bytes.of_str(original))?
+        let store = init_store(":memory:")
+        defer close_library(store)
+        let w = workflow(store,file)
+        defer { release_article(mut w.app.article,mut w.win); w.win.close() }
+        place_in_text(mut w,0,0)
+        article_event(mut w,key_event(63275,0))
+        article_event(mut w,key_event(63272,0))
+        assert draft_text(w.app.writer.draft)=="甲乙"
+        article_event(mut w,key_event(122,1))
+        assert draft_text(w.app.writer.draft)==original
+        place_in_text(mut w,1,0)
+        article_event(mut w,key_event(63275,0))
+        article_event(mut w,key_event(13,0))
+        assert draft_text(w.app.writer.draft)=="$original\n\n"
+        article_event(mut w,key_event(127,0))
+        assert draft_text(w.app.writer.draft)==original && !has_edits(w.app)
+    }
+}

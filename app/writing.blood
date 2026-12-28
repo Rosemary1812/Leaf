@@ -237,13 +237,29 @@ fn insert_written(mut s: App, mut win: ui.Window, text: str, paragraph: bool = f
     write_range(mut s,mut win,a,b,text,paragraph)
 }
 
+priv fn deletion_edge(s: App, at: u64, back: bool) -> u64 {
+    let text = draft_text(s.writer.draft)
+    if back && at==3 && text.starts_with("\u{feff}") { return at }
+    let one = if back { draft_left(text,at) } else { draft_right(text,at) }
+    let .Some(r) = s.writer.row else { return one }
+    if !r.prose || at!=(if back { r.start } else { r.end }) { return one }
+    let blocks = s.docs[s.doc].blocks
+    if (back && r.index>0) || (!back && r.index+1<blocks.len()) {
+        let next = if back { r.index-1 } else { r.index+1 }
+        if blocks[next].kind!="para" && blocks[next].kind!="heading" { return one }
+    }
+    // Enter creates one visible break from two Markdown line endings.
+    let both = if back { draft_left(text,one) } else { draft_right(text,one) }
+    let gap = text[std.num.min(at,both)..std.num.max(at,both)]
+    if gap=="\n\n" || gap=="\r\n\r\n" || gap=="\r\r" { both } else { one }
+}
+
 fn erase_written(mut s: App, mut win: ui.Window, back: bool)
     needs { ui.WindowHost, std.sys.Fs, std.os.Libc, Files, Sqlite } {
     if s.article.whole { insert_written(mut s,mut win,""); return }
     let .Some(a) = source_position(s,s.article.anchor) else { return }
     let .Some(b) = source_position(s,s.article.focus) else { return }
-    let other = if a!=b { a } else if back { draft_left(draft_text(s.writer.draft),b) }
-        else { draft_right(draft_text(s.writer.draft),b) }
+    let other = if a!=b { a } else { deletion_edge(s,b,back) }
     write_range(mut s,mut win,other,b,"")
 }
 
