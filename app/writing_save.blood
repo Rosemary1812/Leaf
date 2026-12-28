@@ -1,27 +1,5 @@
 namespace leaf
 
-// Keep the acceptance limits of the next import. A successful save must
-// produce a file that the reader can reopen as part of the same collection.
-priv fn can_reopen(s: App, text: str) -> bool {
-    if text.trim().is_empty() || text.len()>1_048_576 || text.contains("\0") { return false }
-    let active = book.parse(text)
-    if active.is_empty() { return false }
-    let original = if s.writer.ready { draft_baseline(s.writer.draft).len() } else { text.len() }
-    if s.input_bytes>=original && s.input_bytes-original+text.len()>16_777_216 { return false }
-    let bytes: u64 = 0
-    let rows: u64 = 0
-    for i in 0..s.docs.len() {
-        let doc = s.docs[i]
-        bytes += doc.source.len()
-        let blocks = if i==s.doc { active } else { doc.blocks }
-        let n = blocks.len()
-        for block in blocks { n+=block.cells.len() }
-        if n>4096 { return false }
-        rows+=n
-    }
-    bytes<=16_777_216 && rows<=65536
-}
-
 priv fn save_dialog(name: str) -> Option<str> needs { ui.desktop.Host, std.sys.Process } {
     let opts = ui.desktop.SaveFileOptions { title:.Some("另存为 Markdown"), default_name:.Some(name.clone()),
         allowed_extensions:["md","markdown"] }
@@ -65,7 +43,7 @@ priv fn persist_written(mut s: App, mut win: ui.Window, separate: bool) -> bool
     needs { ui.WindowHost, Sqlite, Files, std.sys.Fs, std.os.Libc, ui.desktop.Host, std.sys.Process } {
     let text = s.docs[s.doc].source.clone()
     let name = s.docs[s.doc].path.clone()
-    if !can_reopen(s,text) {
+    if !can_reopen(text) {
         s.notice = "内容为空或超过文档限制，修改仍在当前窗口中。"
         return false
     }
@@ -73,6 +51,13 @@ priv fn persist_written(mut s: App, mut win: ui.Window, separate: bool) -> bool
         let .Some(target) = save_dialog(basename(name)) else { s.notice = "无法打开保存对话框。"; return false }
         if target.is_empty() { return false }
         let path = absolute_path(target)
+        if !s.root.is_empty() && !s.file_only && in_collection(s.root,path) {
+            if monitor_sample(path).is_some() {
+                s.notice = save_problem(.Conflict,true)
+                return false
+            }
+            if projected_bytes(mut s,basename(path),text,.None) is .None { return false }
+        }
         let result = reader.create_document(path,text)
         if result!=.Saved { s.notice = save_problem(result,true); return false }
         // A pending command indexes the original collection. Do not
@@ -87,6 +72,8 @@ priv fn persist_written(mut s: App, mut win: ui.Window, separate: bool) -> bool
     }
     let stamp = s.docs[s.doc].stamp
     let previous = draft_baseline(s.writer.draft).to_owned()
+    let bytes = if s.file_only { text.len() }
+        else { projected_bytes(mut s,name,text,.Some(previous.clone())) ?? return false }
     let result = reader.save_document_checked(s.root,s.file_only,name,previous,text,mut stamp)
     if result!=.Saved {
         s.notice = save_problem(result,false)
@@ -96,7 +83,7 @@ priv fn persist_written(mut s: App, mut win: ui.Window, separate: bool) -> bool
     if s.file_only {
         s.watch_seed = WatchSeed { root:s.root.clone(), snapshot:reader.Snapshot { single:stamp } }
     }
-    if s.input_bytes>=previous.len() { s.input_bytes = s.input_bytes-previous.len()+text.len() }
+    s.input_bytes = bytes
     draft_saved(mut s.writer.draft)
     s.writer.dirty = false
     s.notice = ""

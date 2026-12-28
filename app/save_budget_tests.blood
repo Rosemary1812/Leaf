@@ -1,0 +1,132 @@
+namespace leaf
+
+priv fn nearly_full_folder(root: str, free: u64) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.write("$root/a.md",std.bytes.of_str("山"))?
+    // Skipped binary files consume the import byte budget too.
+    let padding = std.text.repeat("\0",1_048_576)
+    for i in 0..15 { std.sys.Fs.write("$root/$i.md",std.bytes.of_str(padding))? }
+    std.sys.Fs.write("$root/z.md",std.bytes.of_str(padding[0..1_048_573-free]))?
+}
+
+test "Save budget allows exporting a short draft outside a full collection" {
+    provide { std.sys.Host, std.os.Libc, ui.WindowHost, ui.desktop.Host.Memory, Sqlite, Files } {
+        let root = visible_fixture()?
+        defer { std.os.remove_all(root) ?? () }
+        let shelf = "$root/shelf"
+        std.os.mkdir(shelf,448)?
+        std.os.mkdir("$root/shelf-export",448)?
+        nearly_full_folder(shelf,0)?
+        let store = init_store(":memory:")
+        defer close_library(store)
+        let w = workflow(store,shelf)
+        defer { release_article(mut w.app.article,mut w.win); w.win.close() }
+        assert w.app.input_bytes==16_777_216 && w.app.docs.len()==1
+        place_in_text(mut w,0,0)
+        inline_type(mut w,"高")
+        article_event(mut w,key_event(115,1))
+        assert std.sys.Fs.read_text("$shelf/a.md")?=="山" && has_edits(w.app)
+        let file = "$root/shelf-export/副本.md"
+        ui.desktop.MemoryDesktopCtrl.push_save_reply(.Some(file.clone()))
+        article_event(mut w,key_event(115,3))
+        assert w.app.root==file && !has_edits(w.app)
+        assert std.sys.Fs.read_text(file)?=="高山"
+        assert imported(shelf,false,"").len()==1
+    }
+}
+
+test "Save budget protects a full folder including its descendants and reports name conflicts" {
+    provide { std.sys.Host, std.os.Libc, ui.WindowHost, ui.desktop.Host.Memory, Sqlite, Files } {
+        let root = visible_fixture()?
+        defer { std.os.remove_all(root) ?? () }
+        std.os.mkdir("$root/notes",448)?
+        for i in 0..256 { std.sys.Fs.write("$root/$i.md",std.bytes.of_str("山"))? }
+        let store = init_store(":memory:")
+        defer close_library(store)
+        let w = workflow(store,root)
+        defer { release_article(mut w.app.article,mut w.win); w.win.close() }
+        assert w.app.docs.len()==256
+        place_in_text(mut w,0,0)
+        inline_type(mut w,"高")
+        ui.desktop.MemoryDesktopCtrl.push_save_reply(.Some("$root/1.md"))
+        article_event(mut w,key_event(115,3))
+        assert w.app.notice.contains("同名") && has_edits(w.app)
+        let copy = "$root/notes/new.md"
+        ui.desktop.MemoryDesktopCtrl.push_save_reply(.Some(copy.clone()))
+        article_event(mut w,key_event(115,3))
+        assert !std.sys.Fs.exists(copy)? && has_edits(w.app) && w.app.root==root
+        assert w.app.notice.contains("文集")
+        article_event(mut w,key_event(115,1))
+        assert std.sys.Fs.read_text("$root/0.md")?=="高山" && !has_edits(w.app)
+        assert imported(root,false,"").len()==256
+    }
+}
+
+test "Save budget rechecks siblings on disk before committing a draft" {
+    provide { std.sys.Host, std.os.Libc, ui.WindowHost, ui.desktop.Host.Memory, Sqlite, Files } {
+        let root = visible_fixture()?
+        defer { std.os.remove_all(root) ?? () }
+        nearly_full_folder(root,3)?
+        let store = init_store(":memory:")
+        defer close_library(store)
+        let w = workflow(store,root)
+        defer { release_article(mut w.app.article,mut w.win); w.win.close() }
+        assert w.app.input_bytes==16_777_213
+        place_in_text(mut w,0,0)
+        inline_type(mut w,"高")
+        std.sys.Fs.write("$root/z.md",std.bytes.of_str(std.text.repeat("\0",1_048_573)))?
+        reload(mut w.app,mut w.win)
+        assert has_edits(w.app) && imported(root,false,"").len()==1
+        article_event(mut w,key_event(115,1))
+        assert has_edits(w.app) && std.sys.Fs.read_text("$root/a.md")?=="山"
+        assert imported(root,false,"").len()==1
+        std.sys.Fs.write("$root/z.md",std.bytes.of_str("\0"))?
+        article_event(mut w,key_event(115,1))
+        assert !has_edits(w.app) && std.sys.Fs.read_text("$root/a.md")?=="高山"
+        assert w.app.input_bytes==15*1_048_576+7
+    }
+}
+
+test "Save budget counts both the existing article and a copy in its collection" {
+    provide { std.sys.Host, std.os.Libc, ui.WindowHost, ui.desktop.Host.Memory, Sqlite, Files } {
+        let root = visible_fixture()?
+        defer { std.os.remove_all(root) ?? () }
+        nearly_full_folder(root,3)?
+        let store = init_store(":memory:")
+        defer close_library(store)
+        let w = workflow(store,root)
+        defer { release_article(mut w.app.article,mut w.win); w.win.close() }
+        let copy = "$root/副本.md"
+        place_in_text(mut w,0,0)
+        inline_type(mut w,"高")
+        ui.desktop.MemoryDesktopCtrl.push_save_reply(.Some(copy.clone()))
+        article_event(mut w,key_event(115,3))
+        assert has_edits(w.app) && !std.sys.Fs.exists(copy)?
+        article_event(mut w,key_event(122,1))
+        ui.desktop.MemoryDesktopCtrl.push_save_reply(.Some(copy.clone()))
+        article_event(mut w,key_event(115,3))
+        assert w.app.root==copy && std.sys.Fs.read_text(copy)?=="山"
+        assert imported(root,false,"").len()==2
+    }
+}
+
+test "Save budget counts table cells toward the aggregate limit and keeps existing files intact" {
+    provide { std.sys.Host, std.os.Libc, Sqlite, Files } {
+        let root = visible_fixture()?
+        defer { std.os.remove_all(root) ?? () }
+        // 64 rows of 63 cells each plus one widget per row = 4096 widgets.
+        let line = std.text.repeat("|a",63)
+        let rule = std.text.repeat("|---",63)
+        let body = std.text.repeat("$line|\n",63)
+        let page = "$line|\n$rule|\n$body"
+        for i in 0..16 { std.sys.Fs.write("$root/$i.md",std.bytes.of_str(page))? }
+        let store = init_store(":memory:")
+        defer close_library(store)
+        let s = new_app(store)
+        s.root = root.clone()
+        let before = imported(root,false,"")
+        assert before.len()==16 && before[0].blocks.len()==64 && before[0].blocks[0].cells.len()==63
+        assert projected_bytes(mut s,"copy.md","x",.None).is_none()
+        assert projected_bytes(mut s,"0.md",page,.Some(page.clone())).is_some()
+        assert !std.sys.Fs.exists("$root/copy.md")? && std.sys.Fs.read_text("$root/0.md")?==page
+    }
+}

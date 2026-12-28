@@ -102,6 +102,10 @@ test "a real scan accepts each exact budget and rejects the next entry atomicall
                 fixture_file("$root/start.md","# Valid")?
                 for i in 0..4095 { fixture_file("$root/$i.txt","")? }
                 assert collect(root)?.len()==1
+                let bytes: u64 = 0
+                let add: Option<Vec<File>> = try preview_save(root,"copy.md","x",.None,mut bytes)
+                assert add.is_none()
+                assert preview_save(root,"start.md","x",.Some("# Valid"),mut bytes)?.len()==1 && bytes==1
                 fixture_file("$root/extra.txt","")?
             }
             let result: Option<Vec<File>> = try collect(root)

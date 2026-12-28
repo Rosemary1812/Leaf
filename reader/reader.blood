@@ -3,6 +3,7 @@ namespace reader
 priv const FILE_BYTES: u64 = 1_048_576
 priv const INPUT_BYTES: u64 = 16_777_216
 priv const FILE_LIMIT: u64 = 256
+priv const ENTRY_LIMIT: u64 = 4096
 
 pub struct File {
     pub path: str
@@ -136,7 +137,7 @@ priv fn scan(dir: std.os.DirFd, prefix: str, depth: u64, mut docs: Collection)
     let buf = std.bytes.Bytes.new()
     while cursor.next(dir,mut buf,32768)? is .Some(entry) {
         docs.entries+=1
-        if docs.entries>4096 { fail invalid() }
+        if docs.entries>ENTRY_LIMIT { fail invalid() }
         if entry.hidden || (std.os.windows() && entry.dtype!=4 && entry.dtype!=8) { continue }
         let name = std.text.from_utf8_slice(buf.view_range(entry.name_off,entry.name_off+entry.name_len)) ?? ""
         if !name.is_empty() && !name.starts_with(".") && !name.contains("\\") { names.push(move name) }
@@ -228,6 +229,26 @@ pub fn collect_snapshot(arg: str, scope: Option<bool>, required: str, mut snapsh
     if docs.files.is_empty() { fail invalid() }
     if std.os.windows() { docs.files.sort_by(|a,b| std.text.cmp(a.path,b.path)) }
     snapshot = Snapshot { single: docs.single, contents: move docs.stamps, bytes: docs.bytes }
+    docs.files
+}
+
+// Check the next import before writing. Scan the live folder, including the
+// bytes consumed by skipped inputs. A copy needs both a new directory entry
+// and a new document. Replacing an article releases only its old byte budget.
+pub fn preview_save(root: str, path: str, source: str, previous: Option<str>, mut bytes: u64) -> Vec<File>
+    needs { std.sys.Fs, std.os.Libc } fails { std.sys.IoError, std.os.Errno } {
+    let docs = Collection { folder_only:true }
+    collect_selection(root,false,mut docs)?
+    if previous is .Some(original) {
+        let i: u64 = 0
+        while i<docs.files.len() && docs.files[i].path!=path { i+=1 }
+        // No matching original is a conflict, distinct from a size error.
+        if i==docs.files.len() || docs.files[i].source!=original { return [] }
+        docs.bytes-=original.len()
+        let _ = docs.files.swap_remove(i) ?? return []
+    } else if docs.entries>=ENTRY_LIMIT { fail invalid() }
+    append(mut docs,path,source)?
+    bytes = docs.bytes
     docs.files
 }
 
