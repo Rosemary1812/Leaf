@@ -1,5 +1,11 @@
 Package {
     name: "reader"
-    ffi: Ffi { symbols: ["mkfifo"] }
+    ffi: Ffi {
+        symbols: [
+            "CloseHandle", "GetFileInformationByHandleEx", "NtSetInformationFile", "ReOpenFile", "fchown", "fcopyfile", "mkfifo"
+        ]
+        windows: Link { libs: ["kernel32", "ntdll"] }
+    }
     caps: [.Fs]
+    test_caps: [.Process, .Env]
 }

@@ -1,0 +1,44 @@
+namespace leaf
+
+test "Inline long source reuses only an unchanged prefix and clears measurements on reflow" {
+    provide { std.sys.Host, std.os.Libc, ui.WindowHost, ui.desktop.Host.Memory, Sqlite, Files } {
+        let root = visible_fixture()?
+        defer { std.os.remove_all(root) ?? () }
+        let file = "$root/长稿.md"
+        let source = std.text.repeat("前段。\n\n",80)
+        source.push("尾段。")
+        std.sys.Fs.write(file,std.bytes.of_str(source))?
+        let store = init_store(":memory:")
+        defer close_library(store)
+        let w = workflow(store,file)
+        defer { release_article(mut w.app.article,mut w.win); w.win.close() }
+        reveal(mut w.app,w.win,80)
+        w.scene.invalidate()
+        frame(w.app,mut w.win,mut w.scene)
+        place_in_text(mut w,80,3)
+        let lines = std.text.repeat("Wi\n",EDIT_RUN_LIMIT+6)
+        insert_written(mut w.app,mut w.win,lines)
+        assert w.app.article.measurements.edit.runs.len()==EDIT_RUN_LIMIT
+        inline_type(mut w,"晴")
+        assert w.app.article.rows[40].pending
+        assert w.app.article.measurements.edit.prefix==3+lines.len()
+        let p = 3+15000u64
+        move_writer(mut w.app,w.win,80,p,false)
+        inline_type(mut w,"雪")
+        assert w.app.article.measurements.edit.prefix==p
+        let fresh = Article { style:w.app.article.style }
+        let full = make_row(mut fresh,w.win,w.app.docs[w.app.doc].blocks,80,false)
+        let row = w.app.article.rows[80]
+        assert row.height==full.height && row.lines.len()==full.lines.len() && row.glyphs.len()==full.glyphs.len()
+        for j in 0..row.glyphs.len() {
+            assert row.glyphs[j].start==full.glyphs[j].start
+            assert row.glyphs[j].x==full.glyphs[j].x && row.glyphs[j].w==full.glyphs[j].w
+        }
+        resize_window(mut w.app,mut w.win,600.0,480.0)
+        assert w.app.article.measurements.edit.runs.is_empty()
+        article_event(mut w,key_event(97,1))
+        inline_type(mut w,"短文")
+        assert draft_text(w.app.writer.draft)=="短文"
+        assert w.app.article.measurements.edit.runs.is_empty()
+    }
+}

@@ -1,0 +1,231 @@
+namespace leaf
+
+// Project the insertion point through exactly the rows used for hit testing.
+priv fn caret_line(row: ArticleRow, byte: u64) -> u64 {
+    let i: u64 = 0
+    while i+1<row.lines.len() {
+        let next = row.lines[i+1]
+        let first = if next.first<next.limit { row.glyphs[next.first].start.to_u64() } else { next.end }
+        if byte<first { break }
+        i+=1
+    }
+    i
+}
+
+priv fn caret_box(row: ArticleRow, byte: u64, width: f32) -> ui.Rect {
+    let h = std.f32.min(row.step,row.pt*1.28)
+    let x = 0.0
+    let y = row.top
+    if !row.lines.is_empty() {
+        let line = row.lines[caret_line(row,byte)]
+        y = line.y
+        for k in line.first..line.limit {
+            let g = row.glyphs[k]
+            x = g.x
+            if g.start.to_u64()>=byte { break }
+            x += g.w
+        }
+    }
+    ui.Rect.new(std.f32.max(0.0,std.f32.min(x,width-1.6)),y+(row.step-h)*0.5,1.6,h)
+}
+
+// Composition replaces the selection at its leading edge. Keep the
+// rectangle for the platform even when a selection hides the caret.
+priv fn input_position(a: Article) -> Position {
+    let (start,_) = ordered_selection(a)
+    start
+}
+
+priv fn projected_caret(s: App, pos: Position) -> Option<ui.Rect> {
+    if !s.writer.focused || s.sheet!=.Closed { return .None }
+    let g = metrics(s)
+    if pos.block>=s.article.rows.len() || g.page<=0.0 { return .None }
+    let row = s.article.rows[pos.block]
+    if row.pending { return .None }
+    let dy = ui.engine.points(s.page.rows.top(pos.block)-s.page.offset())
+    .Some(caret_box(row,pos.byte,g.column).offset(g.left+(g.page-g.column)*0.5,dy))
+}
+
+priv fn caret_on_page(s: App) -> Option<ui.Rect> {
+    let pos = input_position(s.article)
+    if s.writer.focused && s.sheet==.Closed && s.article.whole && s.article.rows[0].pending {
+        // Select All after restoring a long document may start well above
+        // the measured viewport. Enable the IME without laying out the book.
+        let g = metrics(s)
+        if g.page<=0.0 { return .None }
+        return .Some(ui.Rect.new(g.left+(g.page-g.column)*0.5,0.0,1.6,s.size.to_f32()))
+    }
+    let rect = projected_caret(s,pos)?
+    let bottom = std.f32.max(0.0,metrics(s).body-rect.h)
+    rect.y = std.num.clamp(rect.y,0.0,bottom)
+    .Some(rect)
+}
+
+// A trailing CJK stop may be half width. The line's overall scale cannot
+// tell us which glyph shrank. Shape just the line under the pointer or caret.
+priv fn align_line(mut row: ArticleRow, win: ui.Window, text: str, line: TextLine) needs { ui.WindowHost } {
+    let n = line.limit-line.first
+    if !std.os.macos() || n<2 || n>1024 || win.host_handle()==0 { return }
+    let start = line_start(row,line)
+    if line.end>text.len() || line.end<=start || line.end-start>8192 { return }
+    let stops = Vec.with_capacity<u64>(n+1)
+    for k in line.first..line.limit {
+        let g = row.glyphs[k]
+        if g.flags!=0 || text.byte(g.start.to_u64())==9 { return }
+        stops.push(g.start.to_u64()-start)
+    }
+    stops.push(line.end-start)
+    let xs = Vec.filled<f32>(n+1,0.0)
+    let bytes: [u8] = text
+    if ui.WindowHost.field_offsets(win.host_handle(),bytes[start..line.end],row.pt,row.face.to_u64(),
+        stops.view_of(),mut xs.slice_mut(0,n+1))!=n+1 { return }
+    let left = row.glyphs[line.first].x
+    let last = row.glyphs[line.limit-1]
+    if xs[0]!=0.0 || std.f32.abs(left+xs[n]-last.x-last.w)>0.5 { return }
+    for j in 0..n {
+        if !std.f32.is_finite(xs[j+1]) || xs[j+1]<xs[j] { return }
+    }
+    for j in 0..n {
+        row.glyphs[line.first+j].x = left+xs[j]
+        row.glyphs[line.first+j].w = xs[j+1]-xs[j]
+    }
+}
+
+fn align_pointer_line(mut s: App, win: ui.Window, anchor: u64, offset: f32) needs { ui.WindowHost } {
+    if anchor>=s.article.rows.len() { return }
+    let (i,y) = pointer_row(s.article,anchor,offset)
+    let row = s.article.rows[i]
+    if row.pending || !row.column_ends.is_empty() || y<row.top || y>=row.bottom { return }
+    let at = first_line(row,y,0,row.lines.len())
+    if at<row.lines.len() {
+        let line = row.lines[at]
+        align_line(mut s.article.rows[i],win,s.docs[s.doc].blocks[i].text,line)
+    }
+}
+
+fn align_caret_line(mut s: App, win: ui.Window) needs { ui.WindowHost } {
+    if !s.writer.focused { return }
+    let pos = if s.article.preedit.is_empty() { s.article.focus } else { input_position(s.article) }
+    let i = pos.block
+    if i>=s.article.rows.len() || s.article.rows[i].lines.is_empty() { return }
+    let row = s.article.rows[i]
+    let line = row.lines[caret_line(row,pos.byte)]
+    align_line(mut s.article.rows[i],win,s.docs[s.doc].blocks[i].text,line)
+}
+
+fn ensure_caret_visible(mut s: App, win: ui.Window) needs { ui.WindowHost } {
+    let pos = if s.article.preedit.is_empty() { s.article.focus } else { input_position(s.article) }
+    if pos.block>=s.article.rows.len() { return }
+    if s.article.rows[pos.block].pending { reveal(mut s,win,pos.block) }
+    align_caret_line(mut s,win)
+    let .Some(rect) = projected_caret(s,pos) else { return }
+    let delta = if rect.y<5.0 { rect.y-5.0 }
+        else { std.f32.max(0.0,rect.y+rect.h+8.0-metrics(s).body) }
+    if delta!=0.0 { scroll_by(mut s,win,ui.engine.units(delta)) }
+}
+
+priv fn ime_selection(s: App) -> (u32,u32) {
+    let (lo,hi) = ordered_selection(s.article)
+    let text = s.docs[s.doc].blocks[lo.block].text
+    // The host uses UTF-16 code units. Rendered positions are UTF-8 bytes.
+    let start = ui.edit_utf16(text,0,lo.byte,lo.byte)
+    let end = if lo.block!=hi.block || lo.byte==hi.byte { start }
+        else { ui.edit_utf16(text,0,hi.byte,hi.byte) }
+    (start,end)
+}
+
+fn writing_cursor(mut s: App, mut win: ui.Window, field: bool) needs { ui.WindowHost } {
+    if field {
+        // The scene already supplied the field's own IME cursor.
+        s.writing_ime = false
+    } else if caret_on_page(s) is .Some(rect) {
+        let g = metrics(s)
+        let (start,end) = ime_selection(s)
+        let box = rect.offset(0.0,s.height-g.body)
+        s.writing_ime = win.set_ime_cursor(ui.ImeCursor.at(box,start,end))
+    } else if s.writing_ime {
+        let _ = win.set_ime_cursor(ui.ImeCursor.inactive())
+        s.writing_ime = false
+    }
+}
+
+priv fn preedit_width(mut v: ui.View<Msg>, a: Article, row: ArticleRow) -> f32 {
+    std.f32.min(a.style.width,v.measure_text(a.preedit,ui.Font.sized(row.pt,row.face))+4.0)
+}
+
+fn paint_caret(mut v: ui.View<Msg>, a: Article, i: u64, p: Palette) {
+    if a.preedit.is_empty() && (!a.caret || !same_position(a.anchor,a.focus)) { return }
+    let pos = input_position(a)
+    if i!=pos.block { return }
+    let row = a.rows[i]
+    let r = caret_box(row,pos.byte,a.style.width)
+    if !a.preedit.is_empty() {
+        let w = preedit_width(mut v,a,row)
+        let x = std.f32.min(r.x,a.style.width-w)
+        paint_box(mut v,x,r.y,w,r.h,1.0,p.band)
+        paint_words(mut v,a.preedit,ui.Rect.new(x+2.0,r.y,w,r.h),ui.Font.sized(row.pt,row.face),p.ink)
+        paint_box(mut v,x,r.y+r.h-1.0,w,1.0,0.0,p.emphasis)
+    } else { paint_box(mut v,r.x,r.y,r.w,r.h,0.0,p.emphasis) }
+}
+
+priv fn line_start(row: ArticleRow, line: TextLine) -> u64 {
+    if line.first<line.limit { row.glyphs[line.first].start.to_u64() } else { line.end }
+}
+
+priv fn vertical_stop(mut s: App, win: ui.Window, i: u64, line: u64, x: f32) -> u64 needs { ui.WindowHost } {
+    let target = s.article.rows[i].lines[line]
+    align_line(mut s.article.rows[i],win,s.docs[s.doc].blocks[i].text,target)
+    let row = s.article.rows[i]
+    let (hit,_) = hit_line(row,target,x)
+    // At a soft wrap the byte after the last glyph belongs to the next line.
+    if hit==target.end && target.first<target.limit && line+1<row.lines.len() &&
+        line_start(row,row.lines[line+1])==hit { return row.glyphs[target.limit-1].start.to_u64() }
+    hit
+}
+
+fn arrow_written(mut s: App, mut win: ui.Window, key: ui.KeyIn, mods: ui.Mods)
+    needs { ui.WindowHost, std.sys.Fs, std.os.Libc, Files, Sqlite } {
+    let backwards = key is .Left || key is .Up || key is .Home
+    if !mods.shift && !same_position(s.article.anchor,s.article.focus) {
+        let (lo,hi) = ordered_selection(s.article)
+        s.article.focus = if backwards { lo } else { hi }
+        s.article.anchor = s.article.focus
+        begin_inline(mut s,mut win)
+        return
+    }
+    let pos = s.article.focus
+    let row = s.article.rows[pos.block]
+    let text = s.docs[s.doc].blocks[pos.block].text
+    let byte = pos.byte
+    let line = caret_line(row,byte)
+    if !row.lines.is_empty() && (key is .Home || key is .End || (mods.cmd && (key is .Left || key is .Right))) {
+        byte = if backwards { line_start(row,row.lines[line]) } else { row.lines[line].end }
+    } else if key is .Left && byte>0 {
+        byte = draft_left(text,byte)
+    } else if key is .Right && byte<text.len() {
+        byte = draft_right(text,byte)
+    } else {
+        let vertical = key is .Up || key is .Down
+        let same = vertical && (if backwards { line>0 } else { line+1<row.lines.len() })
+        if !same && ((backwards && pos.block==0) || (!backwards && pos.block+1>=s.page.len())) { return }
+        let i = if same { pos.block } else if backwards { pos.block-1 } else { pos.block+1 }
+        let goal: Option<f32> = .None
+        byte = if backwards { s.docs[s.doc].blocks[i].text.len() } else { 0u64 }
+        if vertical {
+            let x = s.writer.preferred_x ?? caret_box(row,pos.byte,s.article.style.width).x
+            goal = .Some(x)
+            if s.article.rows[i].pending { reveal(mut s,win,i) }
+            let count = s.article.rows[i].lines.len()
+            if count>0 && s.article.rows[i].column_ends.is_empty() {
+                let next = if same { if backwards { line-1 } else { line+1 } }
+                    else if backwards { count-1 } else { 0u64 }
+                byte = vertical_stop(mut s,win,i,next,x)
+            }
+        }
+        move_writer(mut s,win,i,byte,mods.shift)
+        if !same && !mods.shift { begin_inline(mut s,mut win) }
+        s.writer.preferred_x = goal
+        return
+    }
+    move_writer(mut s,win,pos.block,byte,mods.shift)
+}

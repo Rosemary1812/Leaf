@@ -1,0 +1,277 @@
+namespace book
+
+/// Half-open UTF-8 byte range and absolute insertion point in the original file.
+pub struct SourceRange {
+    pub start: u64
+    pub end: u64
+    pub caret: u64
+    pub scope: u64 = 0
+    pub outside: Option<u64> = .None
+    /// The innermost link label or image description, relative to this row.
+    pub label: md.DisplayLabel = md.DisplayLabel {}
+}
+
+priv fn newline(c: u8) -> bool { c == '\n' || c == '\r' }
+
+// In the parser a paragraph may start AFTER its task marker / quote prefix.
+// The source editor replaces complete physical lines, including those prefixes.
+// Table and display-math rows stage their normalized offsets relative to the
+// parser event until this point. Never search for a block by its visible text.
+priv fn locate_block(mut b: Block, src: [u8], batch: md.Batch, i: u64) {
+    let raw = batch.sources[i]
+    if b.source_end > b.source_start {
+        let base = match batch.events[i] {
+            .Table { text, .. } | .Para { text, .. } => text.start
+            _ => 0u64
+        }
+        raw = batch.source_span(md.Span { start:base+b.source_start, end:base+b.source_end })
+    }
+    let start = raw.start
+    let end = raw.end
+    while start > 0 && !newline(src[start-1]) { start -= 1 }
+    if start == 0 && src.len >= 3 && src[0]==0xef && src[1]==0xbb && src[2]==0xbf { start = 3 }
+    while end < src.len && !newline(src[end]) { end += 1 }
+    b.source_start = start
+    b.source_end = end
+}
+
+priv fn boundary(bytes: [u8], at: u64) -> bool {
+    at == bytes.len || (at < bytes.len && bytes[at] & 0xc0 != 0x80)
+}
+
+// A single parser event may have produced several independent editor rows.
+// Restrict the normalized data to the exact physical lines of the clicked row.
+priv fn normalized_bound(batch: md.Batch, span: md.Span, pos: u64) -> u64 {
+    let lo = span.start
+    let hi = span.end
+    while lo < hi {
+        let mid = lo+(hi-lo)/2
+        let p = batch.source_span(md.Span { start:mid, end:mid+1 })
+        if p.start < pos { lo = mid+1 } else { hi = mid }
+    }
+    lo
+}
+
+// Undo the reader's own inline-math substitutions before mapping the
+// underlying Markdown tokens. Track just one caret, never a glyph map.
+@derive(Copy)
+priv struct MathOrigin {
+    priv target: u64 = std.u64.MAX
+    priv selection: bool = false
+    priv partial: bool = false
+    priv caret: u64 = 0
+    priv shown: u64 = 0
+    priv raw: u64 = 0
+}
+
+priv fn track_math(mut pos: MathOrigin, start: u64, shown: u64, raw: u64) {
+    let from = pos.raw+(start-pos.shown)
+    pos.raw = from+raw
+    pos.shown = start+shown
+    if pos.target >= pos.shown { pos.caret = pos.raw+(pos.target-pos.shown) }
+    else if pos.target >= start {
+        pos.caret = if pos.selection { from } else { from+1 }
+        pos.partial = pos.target>start
+    }
+}
+
+priv fn prose_caret(mut inlines: md.Inlines, data: [u8], length: u64, offset: u64, edge: md.DisplayEdge, kind: str)
+    -> Option<md.DisplayOffset> {
+    let raw = length
+    let caret = offset
+    if std.bytes.find_byte(data,0,data.len,36) != data.len {
+        let origin = MathOrigin { target:offset, caret:offset, selection:!(edge is .Caret) }
+        let line = Line { block: Block { kind:kind.clone() }, origin }
+        prose(mut line,mut inlines,data)
+        if line.origin.shown > 0 && line.block.text.len()==length {
+            if line.origin.partial && !(edge is .Caret) { return .None }
+            raw = line.origin.raw+(length-line.origin.shown)
+            caret = line.origin.caret
+        }
+    }
+    inlines.display_offset(data,raw,caret,false,edge,|dest| {
+        image_placeholder(if kind=="para" { image_path(dest) } else { "" }).len()
+    })
+}
+
+priv fn table_caret(mut inlines: md.Inlines, b: Block, data: [u8], offset: u64, edge: md.DisplayEdge)
+    -> Option<md.DisplayOffset> {
+    let nl = std.bytes.find_byte(data,0,data.len,'\n')
+    let cells: Vec<md.Span> = []
+    md.split_table_row(data[0..nl],mut cells)
+    let cursor = offset
+    for i in 0..std.num.min(b.cells.len(),cells.len()) {
+        let n = b.cells[i].len()
+        if cursor <= n {
+            let cell = cells[i]
+            let hit = inlines.display_offset(cell.slice(data),n,cursor,true,edge,|_| { image_placeholder("").len() })
+            let found = if edge is .Caret { hit ?? md.DisplayOffset { at:0 } } else { hit? }
+            found.at += cell.start
+            let r = found.label.span
+            if !r.is_empty() {
+                found.label.span = md.Span { start:cell.start+r.start, end:cell.start+r.end }
+            }
+            if !(edge is .Caret) {
+                found.scope = ((i+1)<<32)|found.scope
+                found.outside = .None
+            }
+            return .Some(found)
+        }
+        cursor -= n+1
+    }
+    if edge is .Caret { .Some(md.DisplayOffset { at:nl }) } else { .None }
+}
+
+priv fn absolute_offset(batch: md.Batch, start: u64, end: u64, at: u64) -> u64 {
+    if at>=end-start { return batch.source_span(md.Span { start:end-1, end }).end }
+    batch.source_span(md.Span { start:start+at, end:start+at+1 }).start
+}
+
+priv fn block_caret(b: Block, batch: md.Batch, i: u64, mut inlines: md.Inlines, offset: u64, edge: md.DisplayEdge)
+    -> Option<md.DisplayOffset> {
+    let span = match batch.events[i] {
+        .Table { text, .. } | .Para { text, .. } | .Heading { text, .. } |
+        .Code { text, .. } | .Raw { text } => text
+        _ => return if edge is .Caret { .Some(md.DisplayOffset { at:b.source_start }) } else { .None }
+    }
+    let start = normalized_bound(batch,span,b.source_start)
+    let end = normalized_bound(batch,span,b.source_end)
+    if start >= end { return if edge is .Caret { .Some(md.DisplayOffset { at:b.source_end }) } else { .None } }
+    let data = batch.text[start..end]
+    let hit = md.DisplayOffset { at:0 }
+    if batch.events[i] is .Raw { .. } | .Code { .. } {
+        hit.at = std.num.min(offset,data.len)
+        if !(edge is .Caret) && batch.events[i] is .Code { .. } { hit.scope = std.u64.MAX }
+    } else if b.kind == "math" {
+        if !(edge is .Caret) { return .None }
+        hit.at = 2
+        while hit.at < data.len && data[hit.at] <= 32 { hit.at += 1 }
+    } else if batch.events[i] is .Table { .. } {
+        hit = table_caret(mut inlines,b,data,offset,edge)?
+    } else {
+        let prefix: u64 = 0
+        if i>0 && b.kind=="item" && batch.events[i-1] is .Item { kind, task, .. } {
+            prefix = marker(kind,task).len()
+            if offset < prefix {
+                return if edge is .Caret { .Some(md.DisplayOffset { at:b.source_start }) } else { .None }
+            }
+        }
+        if prefix <= b.text.len() {
+            let found = prose_caret(mut inlines,data,b.text.len()-prefix,offset-prefix,edge,b.kind)
+            hit = if edge is .Caret { found ?? md.DisplayOffset { at:0 } } else { found? }
+        }
+    }
+    hit.at = absolute_offset(batch,start,end,hit.at)
+    if hit.outside is .Some(at) { hit.outside = .Some(absolute_offset(batch,start,end,at)) }
+    let r = hit.label.span
+    if !r.is_empty() {
+        let src = batch.source_span(md.Span { start:start+r.start, end:start+r.end })
+        if src.start<b.source_start || src.end>b.source_end { return .None }
+        hit.label.span = md.Span { start:src.start-b.source_start, end:src.end-b.source_start }
+    }
+    .Some(hit)
+}
+
+/// A click reveals source at the visible token to the right of that boundary.
+pub fn source_range(source: str, blocks: Vec<Block>, index: u64, offset: u64) -> Option<SourceRange> {
+    source_point(source,blocks,index,offset,.Caret)
+}
+
+/// Resolve an ordered selection endpoint, retaining any wrapper on its inside.
+pub fn source_selection(source: str, blocks: Vec<Block>, index: u64, offset: u64, end: bool) -> Option<SourceRange> {
+    source_point(source,blocks,index,offset,if end { .End } else { .Start })
+}
+
+/// Keep a wrapper shared by both ends. Otherwise include only whole wrappers
+/// when a plain outer boundary is available, never half of a link or tag.
+pub fn selection_bounds(first: SourceRange, last: SourceRange) -> Option<(u64,u64)> {
+    let same = first.start==last.start && first.end==last.end
+    let a = first.caret
+    let b = last.caret
+    let label = first.label.span
+    let other = last.label.span
+    if same && label!=other && label.start<other.end && other.start<label.end { return .None }
+    if same && first.scope!=last.scope && !label.is_empty() && label==other {
+        if !first.label.at_edge || !last.label.at_edge { return .None }
+        if first.end<first.start || label.end>first.end-first.start { return .None }
+        a = first.start+label.start+1
+        b = first.start+label.end-1
+    } else if first.scope!=last.scope || (first.scope!=0 && !same) {
+        if first.scope!=0 { a = first.outside? }
+        if last.scope!=0 { b = last.outside? }
+    }
+    if same && a>=b { return .None }
+    .Some((a,b))
+}
+
+pub struct SelectionEdit {
+    pub start: u64
+    pub end: u64
+    pub text: str
+    pub suffix: u64 = 0
+}
+
+/// Expand [old] and [old][] to [new][old] in one undoable edit. The suffix
+/// after the inserted text keeps subsequent typing inside the same label.
+pub fn selection_edit(source: str, first: SourceRange, last: SourceRange, text: str) -> Option<SelectionEdit> {
+    let (start,end) = selection_bounds(first,last)?
+    if start>=end || end>source.len() { return .None }
+    let edit = SelectionEdit { start,end,text:text.clone() }
+    let label = first.label.span
+    if first.start!=last.start || label.is_empty() || label!=last.label.span { return .Some(move edit) }
+    if first.end>source.len() || first.start>first.end || label.end>first.end-first.start { return .None }
+    let open = first.start+label.start
+    let after = first.start+label.end
+    if source.byte(open)!=91 || source.byte(after-1)!=93 { return .None }
+    if open>=start || end>=after || !source.is_char_boundary(start) || !source.is_char_boundary(end) { return .None }
+    if text.contains("[") || text.contains("]") || text.ends_with("\\") ||
+        text.contains("\r") || text.contains("\n") { return .None }
+    if !first.label.implicit { return .Some(move edit) }
+    edit.text.push(source[end..after])
+    edit.text.push(source[open..after])
+    edit.end = if source[after..first.end].starts_with("[]") { after+2 } else { after }
+    edit.suffix = edit.text.len()-text.len()
+    .Some(move edit)
+}
+
+priv fn source_point(source: str, blocks: Vec<Block>, index: u64, offset: u64, edge: md.DisplayEdge)
+    -> Option<SourceRange> {
+    if index >= blocks.len() { return .None }
+    let b = blocks[index]
+    let start = b.source_start
+    let end = b.source_end
+    // The editor inserts one empty paragraph when the last character is deleted.
+    if source.is_empty() && blocks.len()==1 && start==0 && end==0 &&
+        b.kind=="para" && b.text.is_empty() && offset==0 {
+        return .Some(SourceRange { start:0, end:0, caret:0 })
+    }
+    let bytes: [u8] = source
+    if start >= end || end>bytes.len || !boundary(b.text,offset) ||
+        !boundary(bytes,start) || !boundary(bytes,end) { return .None }
+    if start>0 && !newline(bytes[start-1]) && !(start==3 && source.starts_with("\u{feff}")) { return .None }
+    if end<bytes.len && !newline(bytes[end]) { return .None }
+    if source[start..end] == b.text {
+        return .Some(SourceRange { start,end,caret:start+offset })
+    }
+    let found: Option<SourceRange> = .None
+    md.parse_events(source,.Gfm,|batch, mut inlines| {
+        if found is .None {
+            for i in 0..batch.events.len {
+                let src = batch.sources[i]
+                if src.start >= end || src.end <= start { continue }
+                if batch.events[i] is .Quote { .. } | .Item { .. } | .EndQuote { .. } |
+                    .EndItem | .EndList { .. } { continue }
+                if block_caret(b,batch,i,mut inlines,offset,edge) is .Some(hit) {
+                    let caret = hit.at
+                    if caret >= start && caret <= end && boundary(source,caret) {
+                        let outside = hit.outside
+                        if outside is .Some(at) && (at<start || at>end || !boundary(source,at)) { outside = .None }
+                        found = .Some(SourceRange { start,end,caret,scope:hit.scope,outside,label:hit.label })
+                    }
+                }
+                break
+            }
+        }
+    })
+    found
+}

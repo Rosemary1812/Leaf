@@ -1,0 +1,137 @@
+namespace leaf
+
+test "Inline saved selection survives a cancelled first save and a refused overwrite" {
+    provide { std.sys.Host, std.os.Libc, ui.WindowHost, ui.desktop.Host.Memory, Sqlite, Files } {
+        let root = visible_fixture()?
+        defer { std.os.remove_all(root) ?? () }
+        let path = "$root/原稿.md"
+        std.sys.Fs.write(path,std.bytes.of_str("旧稿"))?
+        let store = init_store(":memory:")
+        defer close_library(store)
+        let w = workflow(store,"")
+        defer { release_article(mut w.app.article,mut w.win); w.win.close() }
+        article_event(mut w,key_event(110,1))
+        inline_type(mut w,"山间风")
+        article_event(mut w,key_event(63234,2))
+        ui.desktop.MemoryDesktopCtrl.push_save_reply(.None)
+        article_event(mut w,key_event(115,1))
+        inline_type(mut w,"月")
+        assert draft_text(w.app.writer.draft)=="山间月"
+        article_event(mut w,key_event(63234,2))
+        ui.desktop.MemoryDesktopCtrl.push_save_reply(.Some(path.clone()))
+        article_event(mut w,key_event(115,1))
+        assert !w.app.notice.is_empty() && has_edits(w.app)
+        inline_type(mut w,"雾")
+        assert draft_text(w.app.writer.draft)=="山间雾"
+        assert std.sys.Fs.read_text(path)?=="旧稿"
+    }
+}
+
+test "Inline saved selection includes all Markdown after saving a new file" {
+    provide { std.sys.Host, std.os.Libc, ui.WindowHost, ui.desktop.Host.Memory, Sqlite, Files } {
+        let root = visible_fixture()?
+        defer { std.os.remove_all(root) ?? () }
+        let file = "$root/新稿.md"
+        let store = init_store(":memory:")
+        defer close_library(store)
+        let w = workflow(store,"")
+        defer { release_article(mut w.app.article,mut w.win); w.win.close() }
+        article_event(mut w,key_event(110,1))
+        inline_type(mut w,"# 山间风")
+        article_event(mut w,key_event(97,1))
+        ui.desktop.MemoryDesktopCtrl.push_save_reply(.Some(file.clone()))
+        article_event(mut w,key_event(115,1))
+        assert w.app.article.whole && !has_edits(w.app)
+        inline_type(mut w,"月")
+        assert draft_text(w.app.writer.draft)=="月"
+        assert std.sys.Fs.read_text(file)?=="# 山间风"
+        article_event(mut w,key_event(122,1))
+        assert !has_edits(w.app) && draft_text(w.app.writer.draft)=="# 山间风"
+    }
+}
+
+test "Inline saved selection in changed Markdown survives reparse and the file watcher" {
+    provide { std.sys.Host, std.os.Libc, ui.WindowHost, ui.desktop.Host.Memory, Sqlite, Files } {
+        let root = visible_fixture()?
+        defer { std.os.remove_all(root) ?? () }
+        let file = "$root/标题.md"
+        std.sys.Fs.write(file,std.bytes.of_str("山间风\r\n\r\n去[江南](road.md)。\r\n"))?
+        let store = init_store(":memory:")
+        defer close_library(store)
+        let w = workflow(store,file)
+        defer { release_article(mut w.app.article,mut w.win); w.win.close() }
+        place_in_text(mut w,0,0)
+        inline_type(mut w,"# ")
+        article_event(mut w,key_event(63275,0))
+        article_event(mut w,key_event(63234,2))
+        article_event(mut w,key_event(115,1))
+        reload(mut w.app,mut w.win)
+        assert article_selection(w.app.article,w.app.docs[0].blocks)=="风"
+        inline_type(mut w,"月")
+        assert draft_text(w.app.writer.draft)=="# 山间月\r\n\r\n去[江南](road.md)。\r\n"
+        article_event(mut w,key_event(115,1))
+        article_event(mut w,key_event(27,0))
+        drag_markup(mut w,1,1,1,3)
+        reload(mut w.app,mut w.win)
+        inline_type(mut w,"水乡")
+        article_event(mut w,key_event(115,1))
+        assert std.sys.Fs.read_text(file)?=="# 山间月\r\n\r\n去[水乡](road.md)。\r\n"
+    }
+}
+
+test "Inline saved selection retains a sibling refresh and a conflict but never moves into another document" {
+    provide { std.sys.Host, std.os.Libc, ui.WindowHost, ui.desktop.Host.Memory, Sqlite, Files } {
+        let root = visible_fixture()?
+        defer { std.os.remove_all(root) ?? () }
+        let path = "$root/a.md"
+        std.sys.Fs.write(path,std.bytes.of_str("山间风"))?
+        std.sys.Fs.write("$root/b.md",std.bytes.of_str("水"))?
+        let store = init_store(":memory:")
+        defer close_library(store)
+        let w = workflow(store,root)
+        defer { release_article(mut w.app.article,mut w.win); w.win.close() }
+        place_in_text(mut w,0,"山间".len())
+        article_event(mut w,key_event(63235,2))
+        std.sys.Fs.write("$root/b.md",std.bytes.of_str("晚霞"))?
+        reload(mut w.app,mut w.win)
+        assert w.app.docs[1].source=="晚霞"
+        inline_type(mut w,"明月")
+        assert draft_text(w.app.writer.draft)=="山间明月"
+        article_event(mut w,key_event(63234,2))
+        std.sys.Fs.write(path,std.bytes.of_str("外部更新"))?
+        article_event(mut w,key_event(115,1))
+        assert !w.app.notice.is_empty() && has_edits(w.app)
+        inline_type(mut w,"灯")
+        assert draft_text(w.app.writer.draft)=="山间明灯"
+        assert std.sys.Fs.read_text(path)?=="外部更新"
+        article_event(mut w,key_event(63234,2))
+        send(mut w.app,mut w.win,mut w.scene,.Show(1))
+        send(mut w.app,mut w.win,mut w.scene,.Discard)
+        assert w.app.doc==1 && !w.app.writer.focused && !has_edits(w.app)
+        assert article_selection(w.app.article,w.app.docs[1].blocks).is_empty()
+    }
+}
+
+test "Inline saved selection preserves raw delimiters across a pasted block split" {
+    provide { std.sys.Host, std.os.Libc, ui.WindowHost, ui.desktop.Host.Memory, Sqlite, Files } {
+        let root = visible_fixture()?
+        defer { std.os.remove_all(root) ?? () }
+        let path = "$root/分行.md"
+        std.sys.Fs.write(path,std.bytes.of_str("序言\n\n尾声"))?
+        let store = init_store(":memory:")
+        defer close_library(store)
+        let w = workflow(store,path)
+        defer { release_article(mut w.app.article,mut w.win); w.win.close() }
+        place_in_text(mut w,0,0)
+        insert_written(mut w.app,mut w.win,"# 春天\n\n**清风**")
+        for _ in 0..6 { article_event(mut w,key_event(63234,2)) }
+        assert article_selection(w.app.article,w.app.docs[0].blocks)=="**清风**"
+        article_event(mut w,key_event(115,1))
+        reload(mut w.app,mut w.win)
+        inline_type(mut w,"夜读")
+        article_event(mut w,key_event(115,1))
+        article_event(mut w,key_event(27,0))
+        assert std.sys.Fs.read_text(path)?=="# 春天\n\n夜读序言\n\n尾声"
+        assert w.app.docs[0].blocks.len()==3 && w.app.docs[0].blocks[2].text=="尾声"
+    }
+}

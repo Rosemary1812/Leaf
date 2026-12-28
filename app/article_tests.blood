@@ -49,7 +49,9 @@ test "headings and long mixed text reflow into bounded visible lines" {
     let blocks = book.parse("# 文章\n\n$words")
     let a = provide { ui.WindowHost } { test_article(blocks,220.0) }
     let wide = provide { ui.WindowHost } { test_article(blocks,690.0) }
-    assert article_height(a,0) > 105.0 && a.rows[1].lines.len() > 300
+    assert a.rows[0].pt>a.rows[1].pt && a.rows[1].lines.len()>300
+    let gap = article_height(a,0)-a.rows[0].bottom+a.rows[1].top
+    assert gap>=23.9 && gap<=24.1
     assert article_height(a,1) > article_height(wide,1)*2.0
     let line = a.rows[1].lines[200]
     let (first,_) = visible_lines(a.rows[1],0,line.y+1.0,line.y+40.0)

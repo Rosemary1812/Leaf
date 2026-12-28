@@ -7,9 +7,9 @@
 *Every page leaves a trace.*<br>
 每一页，都留下痕迹。
 
-一款用 [Blood](https://github.com/anomalyco/blood/tree/v0.0.22) 编写的本地 Markdown 阅读器。
+一款用 [Blood](https://github.com/anomalyco/blood/tree/v0.0.22) 编写的本地 Markdown 阅读与编辑工具。
 
-[平台与下载](#download) · [功能](#features) · [路线图](#roadmap) · [名字的由来](#behind-the-name) · [使用指南](#阅读与书库)
+[平台与下载](#download) · [功能](#features) · [路线图](#roadmap) · [名字的由来](#behind-the-name) · [编辑与保存](#编辑与保存) · [阅读与书库](#阅读与书库)
 
 </div>
 
@@ -17,14 +17,13 @@
 
 打开一篇文章，或者选中存放笔记的整个文件夹。左边是文档，右边是目录，中间留给正文。想安静读完一篇长文时，可以把两边都收起来。
 
-Bloodslide 只读原文。搜索、公式排版和流程图绘制都在本机完成，无需账户或网络服务。
+读到想改的地方，点一下正文就能写。编辑、搜索、公式排版和流程图绘制都在本机完成，无需账户或网络服务。
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/blood-dark.png">
-  <img src="docs/screenshots/blood-reading.png" alt="Bloodslide 阅读《本地搜索》，左侧是文集，中央是正文，右侧是目录">
-</picture>
+![Bloodslide 正文编辑前后对比，使用示例文档](docs/screenshots/inline-edit.png)
 
-示例数据来自[技术手记](examples/技术手记/本地搜索.md)。图片由 macOS 版应用离屏渲染。[浅色](docs/screenshots/blood-reading.png) · [深色](docs/screenshots/blood-dark.png) · [迁移前后截图](docs/screenshots/blood-ui.png) · [交互对照 GIF](docs/screenshots/blood-ui.gif)
+[查看编辑过程 GIF](docs/screenshots/inline-edit.gif) · [新建、写标题和分段](docs/screenshots/inline-new.gif) · [示例文档《本地搜索》](examples/技术手记/本地搜索.md)
+
+早期版本的阅读界面　[浅色](docs/screenshots/blood-reading.png) · [深色](docs/screenshots/blood-dark.png) · [迁移前后截图](docs/screenshots/blood-ui.png) · [交互对照 GIF](docs/screenshots/blood-ui.gif)
 
 ## Download
 
@@ -44,7 +43,7 @@ Bloodslide 只读原文。搜索、公式排版和流程图绘制都在本机完
 - **继续阅读**　从最近记录重新打开文章，回到上次阅读的位置。按 Ctrl+D 收藏。
 - **阅读排版**　按 Ctrl+T 调整字号、行距和栏宽，支持浅色与深色主题。Windows 可按住 Ctrl 滚动鼠标滚轮，Mac 可按住 ⌘ 滚动鼠标或触控板。
 - **技术文档**　支持代码高亮与复制、表格、本地图片、部分 TeX 公式和 Mermaid 流程图。详见 [Markdown 范围](#markdown-范围)。
-- **自动刷新**　在编辑器里保存文件，阅读窗口随之更新。
+- **自动刷新**　其他程序保存文件后，Bloodslide 会重新加载。当前有未保存的修改时，自动刷新会暂停。
 - **阅读导航**　按 Alt+← 或 Alt+→ 回到刚看过的位置，按 F11 切换全屏阅读。
 
 ## Roadmap
@@ -65,7 +64,7 @@ Bloodslide 只读原文。搜索、公式排版和流程图绘制都在本机完
 
 ## 启动与打开文档
 
-用工具栏或 Ctrl+O 打开一篇 Markdown，Ctrl+Shift+O 打开整个文件夹。macOS 对应 ⌘O 和 ⇧⌘O。也可从终端指定一个文件或目录。
+点「新建」或按 Ctrl+N（Mac 上按 ⌘N）从空白页开始。用 Ctrl+O 打开一篇 Markdown，Ctrl+Shift+O 打开整个文件夹。macOS 对应 ⌘O 和 ⇧⌘O。也可从终端指定一个文件或目录。
 
 ```sh
 ./Bloodslide "/path/to/notes"
@@ -77,6 +76,22 @@ Bloodslide 只读原文。搜索、公式排版和流程图绘制都在本机完
 - **Linux**　可在 X11 或 Wayland 会话中运行。需要 Vulkan 驱动、SQLite、Wayland 客户端库、XCB、XCB RandR、xkbcommon、FreeType、HarfBuzz 和 Fontconfig。中文字体建议安装 Noto Sans CJK SC。图形文件选择依次尝试 `/usr/bin/zenity` 和 `/usr/bin/kdialog`。取消选择会保留当前文档。X11 支持文件拖入，Wayland 下请使用文件选择器或命令行。此版本在 Linux 上不保证中文输入法可用，搜索时可以粘贴中文。
 
 窗口缩小时会依次收起目录和文档栏。窄窗里打开列表后，选中条目即可回到正文。退出时保存普通窗口尺寸和侧栏偏好。Wayland 下无法可靠区分普通、最大化和全屏尺寸，全屏请再按 F11 退出。
+
+## 编辑与保存
+
+点击正文，当前段会显示 Markdown 源码，其他段落保持排版。把光标移到另一段或按 Esc，原段落就会恢复排版。此时修改只保留在当前窗口。
+
+- 正文中按 **Enter** 分段，上一段随即恢复排版。**Shift+Enter** 在段内换行。代码块中的 Enter 保留为普通换行。
+- **Ctrl+Z** 撤销，**Ctrl+Shift+Z** 重做。Mac 上用 ⌘ 代替 Ctrl。保存后依然可以撤销，需再次保存才会改动文件。
+- 拖选链接文字或粗体文字后可以直接替换。给简写引用链接改名时，会补上原来的引用名，例如把 `[地图]` 改为 `[路线图][地图]`，跳转目标保持不变。
+- 选区截断格式标记时，可以点进段落直接改源码。若两段之间有隐藏的链接定义等内容，编辑器会保留原文并提示分段修改。
+- **Ctrl+S（Mac 上按 ⌘S）** 保存当前文件。新文稿首次保存和内置示例都需要选择新文件名。
+- **Ctrl+Shift+S（⇧⌘S）** 只创建新文件，不能覆盖同名文件。保存时如果检测到原文件已被修改、替换或删除，请用这个快捷键另存。
+- 切换文档、重新加载或退出时，若有未保存的修改，请选择「保存」「不保存」或「取消」。选「取消」会留在当前文档，保留修改。
+
+**Editing and saving** · Click a paragraph to edit its Markdown, or press Ctrl+N (⌘N on Mac) for a blank document. Press Enter to start a paragraph or Esc to restore formatting and keep your edits in the window. Press Ctrl+S (⌘S on Mac) to save. Ctrl+Shift+S (⇧⌘S) creates a new file only. Undo and redo remain available after saving. Renaming a shortcut link keeps its original reference ID. Edit paragraphs separately when they contain hidden definitions between them. Click a paragraph to edit the Markdown directly if a selection would split formatting markers.
+
+Save a copy for built-in samples or if Bloodslide detects that another program changed, replaced or deleted the original. Choose Cancel (取消) when switching documents, reloading or quitting to keep editing. Use nonblank UTF-8 `.md` or `.markdown` files up to 1 MiB each.
 
 ## 阅读与书库
 
@@ -90,15 +105,15 @@ Bloodslide 只读原文。搜索、公式排版和流程图绘制都在本机完
 | 调整排版 | Aa 或 Ctrl+T 打开面板。字号 14–26 px，行距倍率 1.00–1.50，最大栏宽 500–900 px。Ctrl 加滚轮、Ctrl+- 或 Ctrl+= 缩放正文，Ctrl+0 恢复 17 px、1.20 和 700 px |
 | 阅读视图 | 左下角选黑白灰或紫红色，月亮与太阳切换深浅。Ctrl+B 收起文档栏，右上角切换目录。F11 切换全屏阅读，Esc 可以退出 |
 | 复制 | 拖选正文后按 Ctrl+C，可跨段并滚轮翻页。Ctrl+A 选中全文。代码块右上角的按钮复制原始代码 |
-| 更新与退出 | 保存文档后自动刷新，也可以按 Ctrl+R 重读。Ctrl+Q 正常退出 |
+| 更新与退出 | Ctrl+R 重新加载，Ctrl+Q 正常退出 |
 
-同时打开文集搜索和篇内查找时，回车按当前输入框中的关键词跳转，Shift+回车反向跳转。搜索框内的 Ctrl+方向键、Ctrl+Home 和 Ctrl+End 会移动输入光标。按 Esc 可先关闭本文查找或清空文集筛选，再按 Esc 退出全屏。
+同时打开文集搜索和篇内查找时，回车按当前输入框中的关键词跳转，Shift+回车反向跳转。搜索框内的 Ctrl+方向键、Ctrl+Home 和 Ctrl+End 会移动输入光标。阅读时按 Esc 可先关闭本文查找或清空文集筛选，再按 Esc 退出全屏。
 
 位置按文集路径和相对文件名分别保存。切换文档或正常退出时记录可滚动区域的比例。原文或窗口变化后定位为近似值。单独打开文件和从文集中打开同一篇会有各自的记录。启动时不自动读取历史里的路径。最近列表展示 32 条，收藏展示最多 256 条。
 
 ### 本地数据和隐私
 
-- Windows 书库位于 `%LOCALAPPDATA%\Leaf\library.sqlite3`。macOS 书库默认位于 `~/Library/Application Support/Bloodslide/library.sqlite3`。Linux 书库位于 `$XDG_STATE_HOME/leaf/library.sqlite3`，默认使用 `~/.local/state/leaf/library.sqlite3`。它以**未加密**形式保存路径、收藏、阅读进度、外观设置以及最近一次载入的本地文件或目录的可搜索文字。不会修改 Markdown 或图片。若无法安全打开目录或数据库，会尝试用内存保存，界面显示「仅本次会话」。
+- Windows 书库位于 `%LOCALAPPDATA%\Leaf\library.sqlite3`。macOS 书库默认位于 `~/Library/Application Support/Bloodslide/library.sqlite3`。Linux 书库位于 `$XDG_STATE_HOME/leaf/library.sqlite3`，默认使用 `~/.local/state/leaf/library.sqlite3`。它以**未加密**形式保存路径、收藏、阅读进度、外观设置以及最近一次载入的本地文件或目录的可搜索文字。只有执行保存操作时才写入 Markdown，图片文件保持不变。若无法安全打开目录或数据库，会尝试用内存保存，界面显示「仅本次会话」。
 - 打开旧库时会为历史记录补充单篇与目录的类别字段。旧记录若无法判断范围，优先限制为单篇。可以通过文件夹选择器重新打开同名目录。新文集的索引建立成功后，会替换上一个全文索引。再次载入时从磁盘重新解析。SQLite 支持 FTS5 trigram 时以它筛选三个及以上字符的查询，再核对原文。短查询和不支持 FTS5 的环境使用字面子串匹配，如果旧索引无法移除，阅读器会保留原索引并提示，当前文集改用内存搜索。
 - 在「最近」点「清空阅读记录」，确认后会一并移除历史、进度和检索索引，保留收藏路径和偏好。若数据库被占用或系统 SQLite 无法清理旧索引，操作会回滚并提示未清空。已经打开的内容仍然可读。再次主动打开文集会创建索引。这项操作不保证清除系统备份或磁盘残留。文件选择器还可能记录系统自己的最近文件。
 
@@ -112,13 +127,15 @@ Bloodslide 只读原文。搜索、公式排版和流程图绘制都在本机完
 
 ### 选择范围与刷新
 
-只读取非空 UTF-8 `.md` 和 `.markdown`。跳过隐藏项、符号链接、多重硬链接、非普通文件、含 NUL 或过大的文件。不接受点开头的路径分量、上级目录或文件系统根目录。在 Windows 上，隐藏属性的过滤范围从选中的文件或文件夹开始，上级目录可以带隐藏属性。单篇 1 MiB，扫描合计 16 MiB，最多 256 篇、12 层子目录和 4096 个目录项。Windows 扫描逐项累计，隐藏项与非文档也计入目录项总数。以 UTF-8 计，Windows 文件名和每一级目录名上限均为 255 字节，绝对路径上限为 4096 字节。文本块与表格单元格合计每篇上限 4096 个，文集上限 65536 个。
+仅支持打开和保存 UTF-8 `.md` 和 `.markdown` 文件，内容不能为空或只含空白。跳过隐藏项、符号链接、多重硬链接、非普通文件、含 NUL 或过大的文件。不接受点开头的路径分量、上级目录或文件系统根目录。在 Windows 上，隐藏属性的过滤范围从选中的文件或文件夹开始，上级目录可以带隐藏属性。单篇 1 MiB，扫描合计 16 MiB，最多 256 篇、12 层子目录和 4096 个目录项。Windows 扫描逐项累计，隐藏项与非文档也计入目录项总数。以 UTF-8 计，Windows 文件名和每一级目录名上限均为 255 字节，绝对路径上限为 4096 字节。文本块与表格单元格合计每篇上限 4096 个，文集上限 65536 个。
 
-单篇模式只监测选中的文件，图片单独变化时按 Ctrl+R。目录模式监测文集、子目录和本地位图。遇到连续文件通知时，从首条通知起最多等 500 毫秒就安排比对文档和图片的元数据。系统通知不可用时每 500 毫秒主动检查。文件保存期间暂时读不到有效内容时，阅读器保留上一版。如果当前文章已删除且文集还有其他文档，会切到第一篇并提示。载入和索引在主线程完成，大文集可能短暂停顿。
+保存原文需要文件和所在目录可写。Bloodslide 先在同一目录写入临时文件，核对原文件后再替换。保存后会复核写入的内容。macOS 和 Linux 会保留原文件的属主和属组，macOS 还会复制自定义访问控制列表和扩展属性。系统不允许保留这些信息时，原文件和草稿都会保留，可以另存为新文件。其他平台的扩展属性与自定义访问控制列表可能改变。macOS 和 Linux 上另存为需要目标文件系统支持硬链接。
+
+有未保存的修改时，Bloodslide 暂停自动刷新。单篇模式只监测选中的文件，图片单独变化时按 Ctrl+R。目录模式监测文集、子目录和本地位图。遇到连续文件通知时，从首条通知起最多等 500 毫秒就安排比对文档和图片的元数据。系统通知不可用时每 500 毫秒主动检查。文件保存期间暂时读不到有效内容时，阅读器保留上一版。如果当前文章已删除且文集还有其他文档，会切到第一篇并提示。载入和索引在主线程完成，大文集可能短暂停顿。
 
 ## 实现和平台
 
-应用、构建工具和测试均使用 Blood。`app/` 使用官方 `ui.Window`、`ui.Scene` 和 `ui.VList`，在排版后只绘制可见区附近的内容。`book/` 解析 Markdown 并提供可选取的文本。`reader/` 负责目录遍历和路径限制。`tools/` 编排构建、打包、跨目录验证和基准测试。
+应用、构建工具和测试均使用 Blood。`app/` 使用官方 `ui.Window`、`ui.Scene` 和 `ui.VList`，在排版后只绘制可见区附近的内容。`book/` 解析 Markdown 并提供可选取的文本。`reader/` 负责目录遍历、路径检查和文件保存。`tools/` 编排构建、打包、跨目录验证和基准测试。
 
 Blood 通过系统接口访问 SQLite、窗口和文件服务。上游 SDK 内含平台原生实现。仓库保留 CI 配置、清单、文档、示例与图标。迁移细节与实测结果见 [#4](https://github.com/Rosemary1812/bloodslide/issues/4) 和[验证记录](docs/verification.md)。
 

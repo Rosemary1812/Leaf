@@ -4,7 +4,7 @@ namespace leaf
 enum Section { Documents, Recent, Stars }
 
 @derive(Copy, Eq)
-enum Sheet { Closed, Type, Confirm }
+enum Sheet { Closed, Type, Confirm, Unsaved }
 
 @derive(Copy, Eq)
 enum Format {
@@ -18,10 +18,17 @@ enum Format {
 
 @derive(Eq)
 enum Msg {
+    New
     Open(bool)
     Refresh
+    OpenPath(str)
+    Save
+    SaveAs
+    SaveLeave
+    Discard
+    Follow(str)
     Show(u64)
-    SavedRow(u64)
+    SavedRow(str,str)
     ToggleStar
     Switch(Section)
     AskClear
@@ -61,6 +68,10 @@ struct WindowsZoom {
 
 struct App {
     store: Store
+    index_current: bool = false
+    writing_ime: bool = false
+    writer: Writing = Writing {}
+    leaving: Option<Msg> = .None
     docs: Vec<Document>
     doc: u64 = 0
     loaded: bool = false
@@ -68,6 +79,10 @@ struct App {
     root: str = ""
     folder: str = "示例文集"
     file_only: bool = false
+    input_bytes: u64 = 0
+    single_shelf: bool = false
+    single_outline: bool = false
+    reload_pending: bool = false
     watch_seed: WatchSeed = WatchSeed {}
     outline_y: f32 = 0.0
     section: Section = .Documents
@@ -85,9 +100,9 @@ struct App {
     find_hit: u64 = 0
     full: bool = false
     want_shelf: bool = true
-    want_outline: bool = true
+    want_outline: bool = false
     shelf: bool = true
-    outline: bool = true
+    outline: bool = false
     width: f32 = 1180.0
     height: f32 = 760.0
     size: u64 = 17
@@ -125,7 +140,12 @@ fn metrics(s: App) -> Geometry {
     geometry(s.width, s.height, s.column, s.shelf, s.outline, s.within)
 }
 
+// No root + one file is the in-memory document. Embedded samples are a
+// collection. A temporary filename must never enter the library or history.
+fn untitled(s: App) -> bool { s.file_only && s.root.is_empty() }
+
 fn shelf_key(s: App) -> str {
+    if untitled(s) { return "" }
     if s.root.is_empty() { "leaf:samples" } else { s.root.clone() }
 }
 
@@ -135,15 +155,19 @@ fn article_style(s: App) -> ArticleStyle {
 }
 
 fn adapt_panels(mut s: App) {
-    s.shelf = !s.full && s.want_shelf && s.width >= 760.0
-    s.outline = !s.full && s.want_outline && s.width >= 970.0
+    let left = if s.file_only { s.single_shelf } else { s.want_shelf }
+    let right = if s.file_only { s.single_outline } else { s.want_outline }
+    s.shelf = !s.full && left && s.width >= 880.0
+    s.outline = !s.full && right && s.width >= (if s.shelf { 970.0 } else { 880.0 })
 }
 
 fn load_settings(mut s: App) needs { Sqlite } {
     s.width = std.num.clamp(setting(s.store, "window-width", 1180), 340, 16384).to_f32()
     s.height = std.num.clamp(setting(s.store, "window-height", 760), 352, 16384).to_f32()
     s.want_shelf = setting(s.store, "sidebar", 1) != 0
-    s.want_outline = setting(s.store, "outline", 1) != 0
+    s.want_outline = setting(s.store, "outline", 0) != 0
+    s.single_shelf = setting(s.store,"single-sidebar",0)!=0
+    s.single_outline = setting(s.store,"single-outline",0)!=0
     s.plum = setting(s.store, "plum", 0) == 1
     s.dark = setting(s.store, "dark", 0) == 1
     s.size = std.num.clamp(setting(s.store, "font-size", 17), 14, 26)
@@ -156,12 +180,14 @@ fn save_window(s: App, bounds: ReaderBounds) needs { Sqlite } {
     set_pref(s.store, "window-width", bounds.width.to_u64())
     set_pref(s.store, "window-height", bounds.height.to_u64())
     set_pref(s.store, "maximized", if bounds.maximized { 1 } else { 0 })
+    set_pref(s.store,"single-sidebar",if s.single_shelf { 1 } else { 0 })
+    set_pref(s.store,"single-outline",if s.single_outline { 1 } else { 0 })
     set_pref(s.store, "sidebar", if s.want_shelf { 1 } else { 0 })
     set_pref(s.store, "outline", if s.want_outline { 1 } else { 0 })
 }
 
 fn bookmark(s: App) needs { Sqlite } {
-    if s.loaded && !s.cleared {
+    if s.loaded && !s.cleared && !untitled(s) {
         remember_scoped(s.store, shelf_key(s), s.docs[s.doc].path, s.pct, s.file_only)
     }
 }

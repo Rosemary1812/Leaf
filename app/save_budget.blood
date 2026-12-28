@@ -1,0 +1,34 @@
+namespace leaf
+
+priv const COLLECTION_LIMIT: str = "文集无法完整载入或将超出限制，请另存到文集外。"
+
+priv fn can_reopen(text: str) -> bool {
+    if text.trim().is_empty() || text.len()>DRAFT_BYTES || text.contains("\0") { return false }
+    !documents([reader.File { path:"", source:text.clone() }]).is_empty()
+}
+
+// Paths come from absolute_path. Compare directory identities when the
+// picker and the collection use different case or Unicode normalization.
+priv fn in_collection(root: str, target: str) -> bool needs { Files, std.os.Libc } {
+    let depth = root.split("/").len()
+    let names = target.split("/")
+    if names.len()<=depth || names.len()>depth+13 { return false }
+    while names.len()>depth { let _ = names.pop() ?? "" }
+    let parent = std.text.join(names,"/")
+    root==parent || same_directory(monitor_sample(root),monitor_sample(parent))
+}
+
+priv fn projected_bytes(mut s: App, name: str, text: str, previous: Option<str>) -> Option<u64>
+    needs { std.sys.Fs, std.os.Libc } {
+    let bytes: u64 = 0
+    let preview: Option<Vec<reader.File>> = try reader.preview_save(s.root,name,text,previous,mut bytes)
+    if preview is .Some(files) {
+        if files.is_empty() {
+            s.notice = save_problem(.Conflict,false)
+            return .None
+        }
+        if !documents(files).is_empty() { return .Some(bytes) }
+    }
+    s.notice = COLLECTION_LIMIT
+    .None
+}

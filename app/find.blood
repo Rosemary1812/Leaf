@@ -10,7 +10,8 @@ fn shortcuts(text: str) -> str {
 fn update_shelf(mut s: App) needs { Sqlite } {
     s.stars = starred_paths(s.store, shelf_key(s))
     if s.section == .Documents {
-        s.matches = search_docs(s.store, s.root, s.docs, s.query.trim())
+        s.matches = if has_edits(s) || !s.index_current { find_docs(s.docs, std.text.lower(s.query.trim())) }
+            else { search_docs(s.store, s.root, s.docs, s.query.trim()) }
         s.saved = []
     } else {
         s.saved = library_rows(s.store, s.section == .Stars)

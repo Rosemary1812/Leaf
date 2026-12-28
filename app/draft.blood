@@ -1,0 +1,83 @@
+namespace leaf
+
+// Match the reader's per-file byte budget. History counts removed and inserted
+// bytes together, so a full-file replacement must fit on the undo stack.
+priv const DRAFT_BYTES: u64 = 1_048_576
+
+priv fn draft_document(move source: str) -> ui.doc.Document {
+    ui.doc.Document.new(move source,ui.doc.HistoryLimit { edits: 256, bytes: 4*DRAFT_BYTES })
+}
+
+struct Draft {
+    doc: ui.doc.Document = draft_document("")
+    suffixes: Vec<u64> = []
+    baseline: str = ""
+    newline: str = "\n"
+}
+
+priv fn first_ending(source: str) -> str {
+    for i in 0..source.len() {
+        if source.byte(i)==10 { return "\n" }
+        if source.byte(i)==13 {
+            return if i+1<source.len() && source.byte(i+1)==10 { "\r\n" } else { "\r" }
+        }
+    }
+    "\n"
+}
+
+fn draft_start(move source: str) -> Draft {
+    if source.len()>DRAFT_BYTES || source.contains("\0") { return Draft {} }
+    let newline = first_ending(source)
+    Draft { doc: draft_document(source.clone()), baseline: move source, newline: move newline }
+}
+
+fn draft_text(d: Draft) -> view str from { d } { d.doc.text() }
+fn draft_baseline(d: Draft) -> view str from { d } { d.baseline }
+fn draft_newline(d: Draft) -> str { d.newline.clone() }
+fn draft_dirty(d: Draft) -> bool { d.doc.text()!=d.baseline }
+fn draft_saved(mut d: Draft) { d.baseline = d.doc.to_str() }
+
+fn draft_left(text: str, offset: u64) -> u64 {
+    let p = std.num.min(offset,text.len())
+    if p==0 { 0 } else { ui.doc.boundary(text,p-1,.Before) }
+}
+
+fn draft_right(text: str, offset: u64) -> u64 {
+    if offset>=text.len() { text.len() } else { ui.doc.boundary(text,offset+1,.After) }
+}
+
+priv fn draft_apply(mut d: Draft, edit: ui.doc.Edit, suffix: u64 = 0) -> Option<u64> {
+    let count = d.doc.undo_len()
+    let replace = edit is .Replace { .. }
+    let redo = edit is .Redo
+    let rev = d.doc.rev()
+    let delta = d.doc.apply(rev,edit)?
+    // The SDK replays bytes. Keep each automatic Markdown suffix with its
+    // history entry so Redo puts the caret back inside the visible label.
+    if replace {
+        d.suffixes.truncate(count)
+        d.suffixes.push(suffix)
+        d.suffixes.drop_front(count+1-d.doc.undo_len())
+    }
+    let tail = if redo { d.suffixes[count] } else { suffix }
+    // Inserting a joiner or deleting a separator can fuse adjacent graphemes.
+    .Some(ui.doc.boundary(d.doc.text(),delta.at+delta.inserted_len-tail,.After))
+}
+
+fn draft_replace(mut d: Draft, anchor: u64, caret: u64, text: str, suffix: u64 = 0) -> Option<u64> {
+    let n = d.doc.len()
+    if anchor>n || caret>n || suffix>text.len() || text.len()>DRAFT_BYTES || text.contains("\0") { return .None }
+    if n+text.len()>DRAFT_BYTES {
+        if anchor==caret { return .None }
+        // The document expands a nonempty selection to whole graphemes.
+        let lo = ui.doc.boundary(d.doc.text(),std.num.min(anchor,caret),.Before)
+        let hi = ui.doc.boundary(d.doc.text(),std.num.max(anchor,caret),.After)
+        if n-(hi-lo)+text.len()>DRAFT_BYTES { return .None }
+    }
+    let selection = ui.doc.Selection { anchor, caret }
+    draft_apply(mut d,.Replace { selection, text: text.clone() },suffix)
+}
+
+fn draft_history(mut d: Draft, redo: bool) -> Option<u64> {
+    draft_apply(mut d,if redo { .Redo } else { .Undo })
+}

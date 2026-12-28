@@ -1,0 +1,137 @@
+namespace leaf
+
+// Click the measured glyphs in their rendered form. Comparing the entire file
+// after Cmd/Ctrl+S catches edits to neighboring syntax or hidden separators.
+test "Inline edits a heading then the second identical paragraph and back again" {
+    provide { std.sys.Host, std.os.Libc, ui.WindowHost, ui.desktop.Host.Memory, Sqlite, Files } {
+        let root = visible_fixture()?
+        defer { std.os.remove_all(root) ?? () }
+        let path = "$root/山行.md"
+        let original = "\u{feff}# 山行 ###\r\n\r\n沿路鸟鸣。\r\n \t\r\n沿路鸟鸣。\r\n\r\n尾声。\r\n"
+        std.sys.Fs.write(path,std.bytes.of_str(original))?
+        let store = init_store(":memory:")
+        defer close_library(store)
+        let w = workflow(store,path)
+        defer { release_article(mut w.app.article,mut w.win); w.win.close() }
+        assert w.app.docs[0].blocks[1].text==w.app.docs[0].blocks[2].text
+        place_in_text(mut w,0,"山".len())
+        inline_type(mut w,"间步")
+        place_in_text(mut w,2,"沿路".len())
+        inline_type(mut w,"有")
+        place_in_text(mut w,1,"沿".len())
+        inline_type(mut w,"小")
+        assert std.sys.Fs.read_text(path)?==original
+        article_event(mut w,key_event(115,1))
+        article_event(mut w,key_event(27,0))
+        let expected = "\u{feff}# 山间步行 ###\r\n\r\n沿小路鸟鸣。\r\n \t\r\n沿路有鸟鸣。\r\n\r\n尾声。\r\n"
+        assert std.sys.Fs.read_text(path)?==expected
+        assert !has_edits(w.app) && w.app.docs[0].source==expected
+        assert w.app.docs[0].blocks[0].kind=="heading" && w.app.docs[0].blocks[0].text=="山间步行"
+        assert w.app.docs[0].blocks[2].text=="沿路有鸟鸣。"
+    }
+}
+
+test "Inline edits the middle of bold text without touching an identical link and destination" {
+    provide { std.sys.Host, std.os.Libc, ui.WindowHost, ui.desktop.Host.Memory, Sqlite, Files } {
+        let root = visible_fixture()?
+        defer { std.os.remove_all(root) ?? () }
+        let path = "$root/同名.md"
+        let original = "读 [山风](山风.md) 和 **山风**。\n\n山风"
+        std.sys.Fs.write(path,std.bytes.of_str(original))?
+        let store = init_store(":memory:")
+        defer close_library(store)
+        let w = workflow(store,path)
+        defer { release_article(mut w.app.article,mut w.win); w.win.close() }
+        assert w.app.docs[0].blocks[0].text=="读 山风 和 山风。"
+        place_in_text(mut w,0,"读 山风 和 山".len())
+        inline_type(mut w,"间")
+        article_event(mut w,key_event(115,1))
+        article_event(mut w,key_event(27,0))
+        assert std.sys.Fs.read_text(path)?=="读 [山风](山风.md) 和 **山间风**。\n\n山风"
+        let b = w.app.docs[0].blocks[0]
+        assert b.text=="读 山风 和 山间风。" && b.link=="山风.md"
+        assert b.spans.len()==2 && b.spans[1].flags & book.BOLD != 0
+        assert b.text[b.spans[1].start..b.spans[1].end]=="山间风"
+    }
+}
+
+test "Inline edits a repeated code line without normalizing fences indentation or mixed endings" {
+    provide { std.sys.Host, std.os.Libc, ui.WindowHost, ui.desktop.Host.Memory, Sqlite, Files } {
+        let root = visible_fixture()?
+        defer { std.os.remove_all(root) ?? () }
+        let path = "$root/片段.md"
+        let original = "# 样例\n\n~~~blood\r\n  let n = 1\r\n  let n = 1\r\n~~~\n\n末行"
+        std.sys.Fs.write(path,std.bytes.of_str(original))?
+        let store = init_store(":memory:")
+        defer close_library(store)
+        let w = workflow(store,path)
+        defer { release_article(mut w.app.article,mut w.win); w.win.close() }
+        assert w.app.docs[0].blocks[1].text=="  let n = 1\n  let n = 1"
+        place_in_text(mut w,1,"  let n = 1\n  let n = ".len())
+        inline_type(mut w,"2")
+        article_event(mut w,key_event(115,1))
+        article_event(mut w,key_event(27,0))
+        assert std.sys.Fs.read_text(path)?=="# 样例\n\n~~~blood\r\n  let n = 1\r\n  let n = 21\r\n~~~\n\n末行"
+        let b = w.app.docs[0].blocks[1]
+        assert b.kind=="code" && b.lang=="blood"
+        assert b.text=="  let n = 1\n  let n = 21"
+    }
+}
+
+test "Inline undo and redo travel between blocks before a single save" {
+    provide { std.sys.Host, std.os.Libc, ui.WindowHost, ui.desktop.Host.Memory, Sqlite, Files } {
+        let root = visible_fixture()?
+        defer { std.os.remove_all(root) ?? () }
+        let path = "$root/回退.md"
+        let original = "今早。\n\n**日落**。\n"
+        let one = "今天早。\n\n**日落**。\n"
+        let both = "今天早。\n\n**日西落**。\n"
+        std.sys.Fs.write(path,std.bytes.of_str(original))?
+        let store = init_store(":memory:")
+        defer close_library(store)
+        let w = workflow(store,path)
+        defer { release_article(mut w.app.article,mut w.win); w.win.close() }
+        place_in_text(mut w,0,"今".len())
+        inline_type(mut w,"天")
+        place_in_text(mut w,1,"日".len())
+        inline_type(mut w,"西")
+        assert draft_text(w.app.writer.draft)==both
+        article_event(mut w,key_event(122,1))
+        assert draft_text(w.app.writer.draft)==one && has_edits(w.app)
+        article_event(mut w,key_event(122,1))
+        assert draft_text(w.app.writer.draft)==original && !has_edits(w.app)
+        article_event(mut w,key_event(122,3))
+        assert draft_text(w.app.writer.draft)==one
+        article_event(mut w,key_event(121,1))
+        assert draft_text(w.app.writer.draft)==both && has_edits(w.app)
+        assert std.sys.Fs.read_text(path)?==original
+        article_event(mut w,key_event(115,1))
+        article_event(mut w,key_event(27,0))
+        assert std.sys.Fs.read_text(path)?==both && !has_edits(w.app)
+    }
+}
+
+test "Inline edits a task and one table cell while preserving escaped pipes and alignment" {
+    provide { std.sys.Host, std.os.Libc, ui.WindowHost, ui.desktop.Host.Memory, Sqlite, Files } {
+        let root = visible_fixture()?
+        defer { std.os.remove_all(root) ?? () }
+        let path = "$root/旅途.md"
+        let original = "- [x] 看山\n\n| 地点 | 天气 |\n|:---|---:|\n| 山\\|谷 | 山风 |\n"
+        std.sys.Fs.write(path,std.bytes.of_str(original))?
+        let store = init_store(":memory:")
+        defer close_library(store)
+        let w = workflow(store,path)
+        defer { release_article(mut w.app.article,mut w.win); w.win.close() }
+        assert w.app.docs[0].blocks[0].text=="☑ 看山"
+        assert w.app.docs[0].blocks[2].text=="山|谷\t山风"
+        place_in_text(mut w,0,"☑ 看".len())
+        inline_type(mut w,"远")
+        place_in_text(mut w,2,"山|谷\t山".len())
+        inline_type(mut w,"间")
+        article_event(mut w,key_event(115,1))
+        article_event(mut w,key_event(27,0))
+        assert std.sys.Fs.read_text(path)?=="- [x] 看远山\n\n| 地点 | 天气 |\n|:---|---:|\n| 山\\|谷 | 山间风 |\n"
+        assert w.app.docs[0].blocks[0].text=="☑ 看远山"
+        assert w.app.docs[0].blocks[2].cells[1]=="山间风"
+    }
+}

@@ -26,17 +26,20 @@ fn paint(mut s: App, mut win: ui.Window, mut scene: ui.Scene<Msg>) needs { ui.Wi
         let _ = win.present(mut scene, kind, active)
         s.animating = active
     }
+    if !(kind is .Idle) || s.writer.focused!=s.writing_ime {
+        writing_cursor(mut s,mut win,scene.focused()==search_id() || scene.focused()==find_id())
+    }
 }
 
 priv const DROP_HINT: str = "请拖入一个本地 Markdown 文件或文件夹。"
 
 fn platform_events(mut s: App, mut win: ui.Window, mut scene: ui.Scene<Msg>, drops: u64)
-    needs { Incoming, ui.WindowHost, Sqlite, Files, std.sys.Fs, std.os.Libc } {
+    needs { Incoming, ui.WindowHost } {
     match incoming_take(drops) {
         .Idle => ()
         .Rejected => { s.notice = DROP_HINT; scene.invalidate() }
         .Path(path) => {
-            open_selection(mut s, mut win, path, "", false)
+            s.actions.push(.OpenPath(path.clone()))
             scene.invalidate()
         }
     }
@@ -67,7 +70,10 @@ fn poll_reader(mut s: App, mut win: ui.Window, mut scene: ui.Scene<Msg>, drops: 
         if s.quit { return }
     }
     if s.win_zoom.due_ns!=0 { apply_zoom(mut s,mut win,mut scene,std.sys.Clock.now()) }
-    if !s.offscreen { platform_events(mut s, mut win, mut scene, drops) }
+    if !s.offscreen {
+        platform_events(mut s, mut win, mut scene, drops)
+        apply_actions(mut s,mut win,mut scene)
+    }
 }
 
 fn event_buffer() -> buf<ui.engine.HostEvent> {
@@ -121,7 +127,7 @@ fn desktop(path: str) -> u8
     let events = event_buffer()
     while !s.quit {
         watch_sync(mut monitor, s.root, s.file_only, mut s.watch_seed)
-        if watch_dirty(mut monitor) {
+        if watch_dirty(mut monitor) || (s.reload_pending && !has_edits(s)) {
             reload(mut s, mut win)
             scene.invalidate()
         }

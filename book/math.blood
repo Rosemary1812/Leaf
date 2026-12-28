@@ -178,7 +178,7 @@ priv fn formula(data: [u8], flags: u32) -> Block {
 
 /// Plain inline runs are accumulated across md's delimiter events so TeX
 /// subscripts such as \sum_{i=1} remain intact. Never scan code or raw tags.
-priv fn inline_math(mut b: Block, data: [u8], flags: u32) {
+priv fn inline_math(mut b: Block, data: [u8], flags: u32, mut origin: MathOrigin) {
     let i: u64 = 0
     let start: u64 = 0
     while i + 1 < data.len {
@@ -194,6 +194,9 @@ priv fn inline_math(mut b: Block, data: [u8], flags: u32) {
         if !rendered.text.is_empty() {
             literal(mut b,data[start..i],flags)
             let offset = b.text.len()
+            if origin.target != std.u64.MAX {
+                track_math(mut origin,offset,rendered.text.len(),end+1-i)
+            }
             b.text.push(rendered.text)
             for span in rendered.spans {
                 b.spans.push(Span { start: offset+span.start, end: offset+span.end, flags: span.flags })
@@ -207,7 +210,7 @@ priv fn inline_math(mut b: Block, data: [u8], flags: u32) {
 
 priv fn flush(mut line: Line) {
     if line.pending.is_empty() { return }
-    inline_math(mut line.block,line.pending.view_of(),line.flags)
+    inline_math(mut line.block,line.pending.view_of(),line.flags,mut line.origin)
     line.pending.clear()
 }
 
@@ -224,9 +227,9 @@ priv fn prose(mut line: Line, mut inlines: md.Inlines, data: [u8]) {
     }
 }
 
-priv fn paragraph(mut out: Vec<Block>, mut inlines: md.Inlines, data: [u8]) {
+priv fn paragraph(mut out: Vec<Block>, mut inlines: md.Inlines, data: [u8], start: u64) {
     if data.len == 0 { return }
-    let line = Line { block: Block { kind: "para" } }
+    let line = Line { block: Block { kind: "para", source_start: start, source_end: start+data.len } }
     prose(mut line,mut inlines,data)
     out.push(move line.block)
 }
@@ -252,9 +255,11 @@ priv fn displays(mut out: Vec<Block>, mut inlines: md.Inlines, data: [u8]) -> bo
         if opening < data.len && right >= start+2 && right >= left+2 && data[right-2] == 36 && data[right-1] == 36 {
             let raw = (std.text.from_utf8_slice(data[start..right-2]) ?? "").trim()
             if !raw.is_empty() && !raw.contains("\x24\x24") {
-                if opening > segment { paragraph(mut out,mut inlines,data[segment..opening-1]) }
+                if opening > segment { paragraph(mut out,mut inlines,data[segment..opening-1],segment) }
                 let b = formula(raw,0)
                 if b.text.is_empty() { b = verbatim("math",raw) }
+                b.source_start = opening
+                b.source_end = nl
                 out.push(move b)
                 segment = nl+1
             }
@@ -263,6 +268,6 @@ priv fn displays(mut out: Vec<Block>, mut inlines: md.Inlines, data: [u8]) -> bo
         at = nl+1
     }
     if segment == 0 { return false }
-    if segment < data.len { paragraph(mut out,mut inlines,data[segment..data.len]) }
+    if segment < data.len { paragraph(mut out,mut inlines,data[segment..data.len],segment) }
     true
 }

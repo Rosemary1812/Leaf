@@ -1,0 +1,142 @@
+namespace leaf
+
+priv fn save_dialog(name: str) -> Option<str> needs { ui.desktop.Host, std.sys.Process } {
+    let opts = ui.desktop.SaveFileOptions { title:.Some("另存为 Markdown"), default_name:.Some(name.clone()),
+        allowed_extensions:["md","markdown"] }
+    match try ui.desktop.save_file(opts) {
+        .Ok(.Some(path)) => .Some(path.clone())
+        .Ok(.None) => .Some("")
+        .Err(.Unsupported) => linux_choose(.Save)
+        .Err(_) => .None
+    }
+}
+
+priv fn save_problem(result: reader.SaveResult, copy: bool) -> str {
+    match result {
+        .Conflict => if copy { "同名文件已存在，请选择新文件名。" }
+            else { shortcuts("原文件已更改或移除。已保留修改，请用 Ctrl+Shift+S 另存。") }
+        .ReadOnly => shortcuts("无法安全写入，请用 Ctrl+Shift+S 另存。")
+        .Invalid => "请使用有效的本地 Markdown 文件。"
+        .Failed => "保存失败，修改仍在当前窗口中。"
+        .Saved => ""
+    }
+}
+
+fn save_written(mut s: App, mut win: ui.Window, copy: bool) -> bool
+    needs { ui.WindowHost, Sqlite, Files, std.sys.Fs, std.os.Libc, ui.desktop.Host, std.sys.Process } {
+    let separate = copy || s.root.is_empty()
+    if !has_edits(s) && !separate { return true }
+    if !s.article.preedit.is_empty() { s.notice = "请先完成当前输入。"; return false }
+    let focus = take_writing_focus(mut s)
+    finish_writing(mut s,mut win)
+    let result = persist_written(mut s,mut win,separate)
+    if !result || s.leaving is .None {
+        let notice = s.notice.clone()
+        restore_writing_focus(mut s,mut win,move focus)
+        s.notice = move notice
+    }
+    result
+}
+
+priv fn persist_written(mut s: App, mut win: ui.Window, separate: bool) -> bool
+    needs { ui.WindowHost, Sqlite, Files, std.sys.Fs, std.os.Libc, ui.desktop.Host, std.sys.Process } {
+    let text = s.docs[s.doc].source.clone()
+    let name = s.docs[s.doc].path.clone()
+    if !can_reopen(text) {
+        s.notice = "内容为空或超过文档限制，修改仍在当前窗口中。"
+        return false
+    }
+    if separate {
+        let .Some(target) = save_dialog(basename(name)) else { s.notice = "无法打开保存对话框。"; return false }
+        if target.is_empty() { return false }
+        let path = absolute_path(target)
+        if !s.root.is_empty() && !s.file_only && in_collection(s.root,path) {
+            if monitor_sample(path).is_some() {
+                s.notice = save_problem(.Conflict,true)
+                return false
+            }
+            if projected_bytes(mut s,basename(path),text,.None) is .None { return false }
+        }
+        let result = reader.create_document(path,text)
+        if result!=.Saved { s.notice = save_problem(result,true); return false }
+        // These commands still refer to the original collection. Other
+        // commands can continue from the new file, even if Open is cancelled.
+        if s.leaving is .Some(action) && (action is .Show(_) || action is .Neighbour(_) ||
+            action is .Follow(_) || (action is .Travel(_) && !untitled(s))) {
+            discard_written(mut s,mut win)
+        } else {
+            let writer = move s.writer
+            s.writer = Writing {}
+            let opened = open_scoped_selection(mut s,mut win,path,"",false,.Some(true),text)
+            s.writer = move writer
+            if !opened { s.notice = "副本已保存，当前文档保持打开。"; return false }
+            if s.writer.ready { draft_saved(mut s.writer.draft) }
+            s.writer.dirty = false
+        }
+        return true
+    }
+    let stamp = s.docs[s.doc].stamp
+    let previous = draft_baseline(s.writer.draft).to_owned()
+    let bytes = if s.file_only { text.len() }
+        else { projected_bytes(mut s,name,text,.Some(previous.clone())) ?? return false }
+    let result = reader.save_document_checked(s.root,s.file_only,name,previous,text,mut stamp)
+    if result!=.Saved {
+        s.notice = save_problem(result,false)
+        return false
+    }
+    s.docs[s.doc].stamp = stamp
+    if s.file_only {
+        s.watch_seed = WatchSeed { root:s.root.clone(), snapshot:reader.Snapshot { single:stamp } }
+    }
+    s.input_bytes = bytes
+    draft_saved(mut s.writer.draft)
+    s.writer.dirty = false
+    s.notice = ""
+    s.index_current = !s.cleared && index_docs(s.store,s.root,s.docs)
+    if !s.cleared && !s.index_current {
+        s.notice = "已保存文件。索引更新失败，本次使用内存搜索。"
+    }
+    update_shelf(mut s)
+    true
+}
+
+fn discard_written(mut s: App, mut win: ui.Window)
+    needs { ui.WindowHost, Sqlite, Files, std.sys.Fs, std.os.Libc } {
+    if s.writer.ready {
+        let source = s.writer.draft.baseline.clone()
+        s.writer.draft = draft_start(move source)
+        s.writer.dirty = false
+        rebuild_written(mut s,mut win)
+        s.writer = Writing {}
+    }
+}
+
+// The same gate covers menu actions, keyboard shortcuts, links, native
+// open/drop messages and window close. A cancelled action keeps the draft.
+priv fn leaves_article(s: App, action: Msg) -> bool {
+    match action {
+        .New | .Open(_) | .OpenPath(_) | .SavedRow(_,_) | .Quit => true
+        .Refresh => !s.root.is_empty()
+        .Neighbour(back) => if back { s.doc>0 } else { s.doc+1<s.docs.len() }
+        .Show(i) => i!=s.doc
+        .Travel(back) => if back { !s.trail.is_empty() } else { !s.ahead.is_empty() }
+        .Follow(link) => {
+            let dest = linked_document(s.docs,s.doc,link)
+            dest<s.docs.len() && dest!=s.doc
+        }
+        _ => false
+    }
+}
+
+fn pause_for_edits(mut s: App, mut win: ui.Window, action: Msg) -> bool needs { ui.WindowHost } {
+    if s.sheet==.Unsaved {
+        return !(action is .Escape || action is .Dismiss || action is .SaveLeave || action is .Discard)
+    }
+    if has_edits(s) && leaves_article(s,action) {
+        end_composition(mut s,mut win)
+        s.leaving = .Some(action.clone())
+        s.sheet = .Unsaved
+        return true
+    }
+    false
+}

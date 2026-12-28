@@ -1,0 +1,113 @@
+namespace reader
+
+priv fn metadata_command(program: str, args: Vec<str>) -> std.sys.Output
+    needs { std.sys.Process } fails { std.sys.IoError } {
+    let cmd = std.sys.command(program)
+    for arg in args { std.sys.arg(mut cmd,arg) }
+    std.sys.Process.run_status(cmd)?
+}
+
+test "Save metadata retains macOS extended attributes without replacing the new text" {
+    if !std.os.macos() { return }
+    provide { std.sys.Host, std.os.Libc, SaveHost } {
+        let root = fixture_dir()?
+        defer { std.os.remove_all(root) ?? () }
+        let file = "$root/笔记.md"
+        fixture_file(file,"before")?
+        let key = "com.example.BloodslideTest"
+        assert metadata_command("/usr/bin/xattr",["-wx",key.clone(),"0041ff",file.clone()])?.status is .Code(0)
+        let before = metadata_command("/usr/bin/xattr",["-px",key.clone(),file.clone()])?
+        assert before.status is .Code(0) && !before.stdout.is_empty()
+        assert save_document(file,true,"笔记.md","before","新内容") is .Saved
+        assert std.sys.Fs.read_text(file)?=="新内容"
+        let after = metadata_command("/usr/bin/xattr",["-px",key.clone(),file.clone()])?
+        assert after.status is .Code(0) && after.stdout==before.stdout
+    }
+}
+
+test "Save metadata keeps the macOS access list and POSIX permissions across two replacements" {
+    if !std.os.macos() { return }
+    provide { std.sys.Host, std.os.Libc, SaveHost } {
+        let root = fixture_dir()?
+        defer { std.os.remove_all(root) ?? () }
+        let file = "$root/notes.md"
+        fixture_file(file,"one")?
+        assert metadata_command("/bin/chmod",["0640",file.clone()])?.status is .Code(0)
+        assert metadata_command("/bin/chmod",["+a","everyone deny execute",file.clone()])?.status is .Code(0)
+        let before = metadata_command("/bin/ls",["-le",file.clone()])?
+        assert before.status is .Code(0) && before.stdout.contains("deny execute")
+        assert save_document(root,false,"notes.md","one","two") is .Saved
+        assert save_document(root,false,"notes.md","two","three") is .Saved
+        assert std.sys.Fs.read_text(file)?=="three"
+        let after = metadata_command("/bin/ls",["-le",file.clone()])?
+        assert after.status is .Code(0) && after.stdout.contains("deny execute")
+        assert after.stdout.starts_with("-rw-r-----")
+    }
+}
+
+test "Save metadata leaves the original in place when macOS denies access to its attributes" {
+    if !std.os.macos() { return }
+    provide { std.sys.Host, std.os.Libc, SaveHost } {
+        let root = fixture_dir()?
+        defer { std.os.remove_all(root) ?? () }
+        let file = "$root/private.md"
+        fixture_file(file,"original")?
+        let key = "com.example.BloodslideTest"
+        assert metadata_command("/usr/bin/xattr",["-w",key.clone(),"keep",file.clone()])?.status is .Code(0)
+        assert metadata_command("/bin/chmod",["+a","everyone deny readextattr",file.clone()])?.status is .Code(0)
+        // Some privileged runners can still read the attributes.
+        if metadata_command("/usr/bin/xattr",["-p",key.clone(),file.clone()])?.status is .Code(0) { return }
+        assert save_document(file,true,"private.md","original","changed") is .ReadOnly
+        assert std.sys.Fs.read_text(file)?=="original" && std.sys.Fs.list(root)?.len()==1
+        assert metadata_command("/bin/chmod",["-N",file.clone()])?.status is .Code(0)
+        assert metadata_command("/usr/bin/xattr",["-p",key.clone(),file.clone()])?.stdout.trim()=="keep"
+    }
+}
+
+test "Save metadata preserves POSIX owner, group and permissions across replacements" {
+    if std.os.windows() { return }
+    provide { std.sys.Host, std.os.Libc, SaveHost } {
+        let root = fixture_dir()?
+        defer { std.os.remove_all(root) ?? () }
+        let file = "$root/notes.md"
+        fixture_file(file,"one")?
+        let original = std.sys.stat_gid(std.os.lstat(file)?)
+        let groups = metadata_command("/usr/bin/id",["-G"])?
+        for group in groups.stdout.trim().split(" ") {
+            if group!="$original" && metadata_command("/usr/bin/chgrp",[group.clone(),file.clone()])?.status is .Code(0) { break }
+        }
+        assert metadata_command("/bin/chmod",["0640",file.clone()])?.status is .Code(0)
+        let before = std.os.lstat(file)?
+        assert save_document(file,true,"notes.md","one","two") is .Saved
+        assert save_document(root,false,"notes.md","two","three") is .Saved
+        let after = std.os.lstat(file)?
+        assert std.sys.stat_uid(after)==std.sys.stat_uid(before)
+        assert std.sys.stat_gid(after)==std.sys.stat_gid(before)
+        assert std.sys.stat_mode(after)==std.sys.stat_mode(before)
+        assert std.sys.Fs.read_text(file)?=="three"
+    }
+}
+
+test "Save metadata refuses an inaccessible inherited group and still allows Save As" {
+    if !std.os.macos() { return }
+    provide { std.sys.Host, std.os.Libc, SaveHost } {
+        let root = fixture_dir()?
+        defer { std.os.remove_all(root) ?? () }
+        let file = "$root/notes.md"
+        fixture_file(file,"one")?
+        let before = std.os.lstat(file)?
+        let inherited = std.sys.stat_gid(before)
+        let group = std.os.current_egid() ?? return
+        if inherited==group { return }
+        // /private/tmp may pass down a group the current user cannot assign.
+        assert metadata_command("/usr/bin/chgrp",["$group",root.clone()])?.status is .Code(0)
+        let probe = "$root/probe"
+        fixture_file(probe,"probe")?
+        if metadata_command("/usr/bin/chgrp",["$inherited",probe.clone()])?.status is .Code(0) { return }
+        assert save_document(file,true,"notes.md","one","two") is .ReadOnly
+        assert std.sys.Fs.read_text(file)?=="one" && std.sys.Fs.list(root)?.len()==2
+        assert std.sys.stat_meta(std.os.lstat(file)?)==std.sys.stat_meta(before)
+        assert create_document("$root/copy.md","two") is .Saved
+        assert std.sys.Fs.read_text("$root/copy.md")?=="two"
+    }
+}

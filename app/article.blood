@@ -59,7 +59,16 @@ priv struct ArticleRow {
     graph: Flow = Flow {}
 }
 
+@derive(Copy)
+priv struct DragOrigin {
+    anchor: Position
+    focus: Position
+    whole: bool
+    caret: bool
+}
+
 struct Article {
+    drag_origin: Option<DragOrigin> = .None
     style: ArticleStyle = ArticleStyle {}
     rows: Vec<ArticleRow> = []
     measurements: Measurements = Measurements {}
@@ -68,6 +77,10 @@ struct Article {
     anchor: Position = Position {}
     focus: Position = Position {}
     pressed_link: bool = false
+    drag_scrolled: bool = false
+    whole: bool = false
+    caret: bool = false
+    preedit: str = ""
     fonts_ready: bool = false
     keyword_face: u8 = ui.FACE_MONO
 }
@@ -133,14 +146,49 @@ priv struct RunWidth {
     width: f32
 }
 
+priv const EDIT_RUN_LIMIT: u64 = 16_384
+
+@derive(Copy)
+priv struct EditMeasure {
+    start: u32
+    end: u32
+    width: f32
+}
+
+// Only the active source row has a single font and an unchanged byte prefix.
+// Record offsets instead of retaining text. A reflow clears the measurements.
+priv struct EditMeasures {
+    active: bool = false
+    prefix: u64 = 0
+    at: u64 = 0
+    runs: Vec<EditMeasure> = []
+}
+
 // Native hosts cache short measurements, but repeated long text runs still
 // incur one shaping pass per paragraph. Keep a bounded cache for this reflow.
 priv struct Measurements {
+    edit: EditMeasures = EditMeasures {}
     clusters: std.Map<u64,f32> = std.Map.new<u64,f32>()
     runs: std.Map<str,RunWidth> = std.Map.new<str,RunWidth>()
 }
 
-priv fn run_width(win: ui.Window, mut cache: Measurements, text: view str, pt: f32, face: u8) -> f32 needs { ui.WindowHost } {
+priv fn run_width(win: ui.Window, mut cache: Measurements, text: view str, pt: f32, face: u8, start: u64) -> f32 needs { ui.WindowHost } {
+    if !cache.edit.active || cache.edit.at>=EDIT_RUN_LIMIT { return shaped_width(win,mut cache,text,pt,face) }
+    let i = cache.edit.at
+    cache.edit.at += 1
+    let end = start+text.len()
+    if i<cache.edit.runs.len() && end<=cache.edit.prefix {
+        let hit = cache.edit.runs[i]
+        if hit.start.to_u64()==start && hit.end.to_u64()==end { return hit.width }
+    }
+    let width = shaped_width(win,mut cache,text,pt,face)
+    let measured = EditMeasure { start:start.to_u32(), end:end.to_u32(), width }
+    if i<cache.edit.runs.len() { cache.edit.runs[i] = measured }
+    else { cache.edit.runs.push(measured) }
+    width
+}
+
+priv fn shaped_width(win: ui.Window, mut cache: Measurements, text: view str, pt: f32, face: u8) -> f32 needs { ui.WindowHost } {
     if text.len() < 64 || text.len() > 512 { return win.measure_bytes(text,pt,face,b"") }
     if cache.runs.get_cloned(text) is .Some(hit) {
         if hit.pt == pt && hit.face == face { return hit.width }
@@ -215,7 +263,7 @@ priv fn shape_line(mut row: ArticleRow, win: ui.Window, mut cache: Measurements,
         if stop > k+1 {
             let hi = if stop == limit { end } else { row.glyphs[stop].start.to_u64() }
             let pt = script_pt(row.pt,g.flags)
-            let measured = run_width(win,mut cache,text[start..hi],pt,run_face(row,g.flags))
+            let measured = run_width(win,mut cache,text[start..hi],pt,run_face(row,g.flags),start)
             if measured > 0.0 && std.f32.is_finite(measured) && estimate > 0.0 {
                 let scale = measured/estimate
                 for j in k..stop { row.glyphs[j].w *= scale }
@@ -283,7 +331,8 @@ priv fn layout_text(mut row: ArticleRow, win: ui.Window, mut cache: Measurements
     while at < end {
         let next = ui.next_utf8_cluster(bytes,at,end)
         let (cp,_) = ui.utf8_scalar(bytes,at,end)
-        if cp == 10 {
+        if cp == 10 || cp == 13 {
+            if cp == 13 && next < end && bytes[next] == 10 { next += 1 }
             y = wrap_lines(mut row,win,mut cache,b.text,first,at,left,y,width,center)
             first = row.glyphs.len()
             at = next
@@ -348,7 +397,7 @@ priv fn layout_block(win: ui.Window, mut cache: Measurements, b: book.Block,
         if b.level == 1 {
             row.pt = size+16.0
             row.top = above
-            if i == 0 { after += 39.0 }
+            if i == 0 { after += 8.0 }
         } else if b.level == 2 {
             row.pt = size+7.5
             row.top = above+22.0
@@ -447,6 +496,21 @@ priv fn make_row(mut a: Article, win: ui.Window, blocks: Vec<book.Block>, i: u64
     row
 }
 
+priv fn make_edit_row(mut a: Article, win: ui.Window, blocks: Vec<book.Block>, i: u64, prefix: u64)
+    -> ArticleRow needs { ui.WindowHost } {
+    if blocks[i].text.len()<32768 {
+        a.measurements.edit = EditMeasures {}
+        return make_row(mut a,win,blocks,i,false)
+    }
+    a.measurements.edit.active = true
+    a.measurements.edit.prefix = prefix
+    a.measurements.edit.at = 0
+    let row = make_row(mut a,win,blocks,i,false)
+    a.measurements.edit.active = false
+    a.measurements.edit.runs.truncate(a.measurements.edit.at)
+    row
+}
+
 fn reflow_article(mut a: Article, mut win: ui.Window, blocks: Vec<book.Block>, style: ArticleStyle) needs { ui.WindowHost } {
     a.style = style
     a.rows.clear()
@@ -502,6 +566,10 @@ fn article_height(a: Article, i: u64) -> f32 {
 }
 
 fn clear_selection(mut a: Article) {
+    a.drag_origin = .None
+    a.whole = false
+    a.caret = false
+    a.preedit = ""
     a.anchor = Position {}
     a.focus = Position {}
     a.pressed_link = false
@@ -509,6 +577,7 @@ fn clear_selection(mut a: Article) {
 
 fn select_article(mut a: Article, blocks: Vec<book.Block>) {
     clear_selection(mut a)
+    a.whole = true
     if !blocks.is_empty() {
         let last = blocks.len()-1
         a.focus = Position { block:last, byte:blocks[last].text.len() }
@@ -594,25 +663,44 @@ priv fn hit_row(row: ArticleRow, width: f32, x: f32, y: f32) -> (u64,bool) {
     hit_line(row,row.lines[n],x)
 }
 
-fn article_drag(mut a: Article, i: u64, ev: ui.DragEvent) -> bool {
-    if i >= a.rows.len() || ev.kind is .Cancel {
-        clear_selection(mut a)
-        return false
-    }
-    let at = i
-    let x = ev.x-ev.rect.x
-    let y = ev.y-ev.rect.y
+priv fn pointer_row(a: Article, anchor: u64, offset: f32) -> (u64,f32) {
+    let at = anchor
+    let y = offset
     while y < 0.0 && at > 0 { at -= 1; y += a.rows[at].height }
     while at+1 < a.rows.len() && y >= a.rows[at].height { y -= a.rows[at].height; at += 1 }
+    (at,y)
+}
+
+fn article_drag(mut a: Article, i: u64, ev: ui.DragEvent) -> bool {
+    if i >= a.rows.len() || ev.kind is .Cancel {
+        if a.drag_origin is .Some(old) {
+            a.anchor = old.anchor
+            a.focus = old.focus
+            a.whole = old.whole
+            a.caret = old.caret
+            a.drag_origin = .None
+            a.pressed_link = false
+            a.drag_scrolled = false
+        }
+        return false
+    }
+    if ev.kind is .Start {
+        a.drag_origin = .Some(DragOrigin { anchor:a.anchor,focus:a.focus,whole:a.whole,caret:a.caret })
+    }
+    let x = ev.x-ev.rect.x
+    let (at,y) = pointer_row(a,i,ev.y-ev.rect.y)
     let (byte,link) = hit_row(a.rows[at],a.style.width,x,y)
     a.focus = Position { block:at, byte }
     if ev.kind is .Start {
         a.anchor = a.focus
+        a.whole = false
+        a.drag_scrolled = false
         a.pressed_link = link
     } else if at != a.anchor.block || std.f32.abs(ev.x-ev.start_x) > 3.0 || std.f32.abs(ev.y-ev.start_y) > 3.0 {
         a.pressed_link = false
     }
     if ev.kind is .End {
+        a.drag_origin = .None
         let follow = link && a.pressed_link
         a.pressed_link = false
         return follow

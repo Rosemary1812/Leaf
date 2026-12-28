@@ -130,6 +130,8 @@ test "Offscreen reader media" {
         s.offscreen = true
         s.width = 1092.0
         s.height = 960.0
+        s.single_shelf = true
+        s.single_outline = true
         adapt_panels(mut s)
         let win = ui.Window.open(s.width,s.height,"Bloodslide",.Light,.Headless { scale:.Scale1x })
         assert win.is_open()

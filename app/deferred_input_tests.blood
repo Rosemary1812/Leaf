@@ -31,6 +31,7 @@ test "Drag selection and find skip unvisited paragraphs in a long article" {
         let expected = "第 2 行"
         for i in 3..257 { expected.push("\n第 $i 行") }
         assert article_selection(w.app.article,w.app.docs[0].blocks)==expected
+        assert w.app.writer.focused
         assert w.app.article.rows[128].lines.is_empty() && w.app.article.rows[512].lines.is_empty()
 
         article_event(mut w,key_event(102,1))
@@ -109,6 +110,7 @@ test "A tall viewport keeps a scrollbar when text outgrows its estimate" {
         defer close_library(store)
         set_pref(store,"window-width",992)
         set_pref(store,"window-height",1800)
+        set_pref(store,"column-width",500)
         let w = workflow(store,path)
         defer { release_article(mut w.app.article,mut w.win); w.win.close() }
         let rail = w.scene.rect_of(panes_id().child("center").child("body").child("rail")) ?? ui.Rect.zero()

@@ -2,7 +2,9 @@ namespace leaf
 
 // All path descent uses DirFd relative opens. Blood's Windows backend uses
 // NtCreateFile with a pinned RootDirectory, rejecting reparse points.
-extern service Files {
+bundle Files = { FileInfo, reader.SaveHost }
+
+extern service FileInfo {
     @target(os = "windows") fn attributes(@ptr wide: [u16]) -> u32 = "GetFileAttributesW"
     @target(os = "linux", os = "macos") fn euid() -> u32 = "geteuid"
 }
@@ -115,7 +117,7 @@ priv fn checked_database_path(directory: str) -> str needs { Files, std.os.Libc 
         parts.push(name.clone())
     }
     if parts.is_empty() || parts.len()>128 { return "" }
-    let uid = if std.os.target() is .Windows { 0u32 } else { Files.euid() }
+    let uid = if std.os.target() is .Windows { 0u32 } else { FileInfo.euid() }
     let root = directory[0..at].clone()
     let ok = try {
         let dir = std.os.DirFd.open_dir_nofollow(root)?
@@ -139,7 +141,7 @@ priv fn normal_entry(path: str, include_hidden: bool) -> bool needs { Files } {
         let native = path.replace("/","\\")
         let wide = std.utf16.utf8_to_utf16(if reader.drive_rooted(path) { "\\\\?\\$native" } else { native.clone() })
         wide.push(0)
-        let flags = Files.attributes(wide.view_of())
+        let flags = FileInfo.attributes(wide.view_of())
         return (flags & 0x400)==0 && (include_hidden || (flags & 2)==0)
     }
     true

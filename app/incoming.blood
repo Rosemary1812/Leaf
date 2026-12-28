@@ -51,16 +51,22 @@ priv fn local_uri(text: str) -> str {
 
 // ui.desktop on Linux links desktop_stub.c. Neither utility receives a shell
 // string. A cancelled dialog must never cause the second picker to appear.
-fn linux_choose(folder: bool) -> Option<str> needs { std.sys.Process } {
+@derive(Copy)
+enum Picker { File, Folder, Save }
+
+fn linux_choose(mode: Picker) -> Option<str> needs { std.sys.Process } {
+    let folder = mode is .Folder
+    let save = mode is .Save
     if !std.os.linux() { return .None }
     for binary in ["/usr/bin/zenity", "/usr/bin/kdialog"] {
         let command = std.sys.command(binary)
         if binary.ends_with("/zenity") {
             std.sys.arg(mut command,"--file-selection")
+            if save { std.sys.arg(mut command,"--save") }
             if folder { std.sys.arg(mut command,"--directory") }
             else { std.sys.arg(mut command,"--file-filter=Markdown | *.md *.markdown *.MD *.MARKDOWN") }
         } else {
-            std.sys.arg(mut command, if folder { "--getexistingdirectory" } else { "--getopenfilename" })
+            std.sys.arg(mut command, if save { "--getsavefilename" } else if folder { "--getexistingdirectory" } else { "--getopenfilename" })
         }
         match try std.sys.Process.run_status(command) {
             .Ok(out) => {

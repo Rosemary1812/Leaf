@@ -1,0 +1,226 @@
+namespace leaf
+
+test "Inline select all replaces hidden Markdown markers but preserves BOM and final CRLF" {
+    provide { std.sys.Host, std.os.Libc, ui.WindowHost, ui.desktop.Host.Memory, Sqlite, Files } {
+        let root = visible_fixture()?
+        defer { std.os.remove_all(root) ?? () }
+        let path = "$root/全选.md"
+        let original = "\u{feff}# 山\r\n\r\n中间。\r\n\r\n**尾**\r\n"
+        std.sys.Fs.write(path,std.bytes.of_str(original))?
+        let store = init_store(":memory:")
+        defer close_library(store)
+        let w = workflow(store,path)
+        defer { release_article(mut w.app.article,mut w.win); w.win.close() }
+        place_in_text(mut w,1,"中".len())
+        article_event(mut w,key_event(97,1))
+        inline_type(mut w,"新文章")
+        assert draft_text(w.app.writer.draft)=="\u{feff}新文章\r\n"
+        assert std.sys.Fs.read_text(path)?==original
+        article_event(mut w,key_event(115,1))
+        assert std.sys.Fs.read_text(path)?=="\u{feff}新文章\r\n"
+        assert w.app.docs[0].blocks.len()==1 && w.app.docs[0].blocks[0].text=="新文章"
+    }
+}
+
+test "Inline select all and Backspace leave an empty draft ready for more typing" {
+    provide { std.sys.Host, std.os.Libc, ui.WindowHost, ui.desktop.Host.Memory, Sqlite, Files } {
+        let root = visible_fixture()?
+        defer { std.os.remove_all(root) ?? () }
+        let path = "$root/空白.md"
+        let original = "空页"
+        std.sys.Fs.write(path,std.bytes.of_str(original))?
+        let store = init_store(":memory:")
+        defer close_library(store)
+        let w = workflow(store,path)
+        defer { release_article(mut w.app.article,mut w.win); w.win.close() }
+        place_in_text(mut w,0,"空".len())
+        article_event(mut w,key_event(97,1))
+        article_event(mut w,key_event(127,0))
+        assert draft_text(w.app.writer.draft).is_empty() && has_edits(w.app)
+        assert std.sys.Fs.read_text(path)?==original
+        inline_type(mut w,"重新开始")
+        article_event(mut w,key_event(115,1))
+        assert std.sys.Fs.read_text(path)?=="重新开始" && !has_edits(w.app)
+    }
+}
+
+test "Inline Shift Right selects across paragraphs and undo restores both CRLF separators" {
+    provide { std.sys.Host, std.os.Libc, ui.WindowHost, ui.desktop.Host.Memory, Sqlite, Files } {
+        let root = visible_fixture()?
+        defer { std.os.remove_all(root) ?? () }
+        let path = "$root/跨段.md"
+        let original = "山间\r\n\r\n湖水\r\n"
+        std.sys.Fs.write(path,std.bytes.of_str(original))?
+        let store = init_store(":memory:")
+        defer close_library(store)
+        let w = workflow(store,path)
+        defer { release_article(mut w.app.article,mut w.win); w.win.close() }
+        place_in_text(mut w,0,"山".len())
+        // Move over 间, the paragraph boundary, then 湖.
+        for _ in 0..3 { article_event(mut w,key_event(63235,2)) }
+        article_event(mut w,key_event(127,0))
+        assert draft_text(w.app.writer.draft)=="山水\r\n"
+        article_event(mut w,key_event(122,1))
+        assert draft_text(w.app.writer.draft)==original && !has_edits(w.app)
+        assert std.sys.Fs.read_text(path)?==original
+    }
+}
+
+test "Inline backward selection across a hard line break deletes a complete CRLF and undoes once" {
+    provide { std.sys.Host, std.os.Libc, ui.WindowHost, ui.desktop.Host.Memory, Sqlite, Files } {
+        let root = visible_fixture()?
+        defer { std.os.remove_all(root) ?? () }
+        let path = "$root/跨行.md"
+        let original = "花落  \r\n风吹\r\n\r\n叶舞"
+        std.sys.Fs.write(path,std.bytes.of_str(original))?
+        let store = init_store(":memory:")
+        defer close_library(store)
+        let w = workflow(store,path)
+        defer { release_article(mut w.app.article,mut w.win); w.win.close() }
+        place_in_text(mut w,0,"花落\n风".len())
+        article_event(mut w,key_event(63234,2))
+        article_event(mut w,key_event(63234,2))
+        article_event(mut w,key_event(63272,0))
+        assert draft_text(w.app.writer.draft)=="花落  吹\r\n\r\n叶舞"
+        article_event(mut w,key_event(122,1))
+        assert draft_text(w.app.writer.draft)==original && !has_edits(w.app)
+        assert std.sys.Fs.read_text(path)?==original
+    }
+}
+
+test "Inline Shift arrows select complete graphemes and repeated Space keys each insert once" {
+    provide { std.sys.Host, std.os.Libc, ui.WindowHost, ui.desktop.Host.Memory, Sqlite, Files } {
+        let root = visible_fixture()?
+        defer { std.os.remove_all(root) ?? () }
+        let path = "$root/字形.md"
+        let original = "风e\u{301}山谷"
+        std.sys.Fs.write(path,std.bytes.of_str(original))?
+        let store = init_store(":memory:")
+        defer close_library(store)
+        let w = workflow(store,path)
+        defer { release_article(mut w.app.article,mut w.win); w.win.close() }
+        place_in_text(mut w,0,"风e\u{301}".len())
+        article_event(mut w,key_event(63234,2))
+        inline_type(mut w,"过")
+        assert draft_text(w.app.writer.draft)=="风过山谷"
+        article_event(mut w,key_event(32,0))
+        article_event(mut w,key_event(32,0))
+        assert draft_text(w.app.writer.draft)=="风过  山谷"
+        article_event(mut w,key_event(63235,2))
+        inline_type(mut w,"河")
+        article_event(mut w,key_event(115,1))
+        assert std.sys.Fs.read_text(path)?=="风过  河谷"
+    }
+}
+
+test "Inline typing replaces a drag selection extended with the scroll wheel" {
+    provide { std.sys.Host, std.os.Libc, ui.WindowHost, ui.desktop.Host.Memory, Sqlite, Files } {
+        let root = visible_fixture()?
+        defer { std.os.remove_all(root) ?? () }
+        let path = "$root/中.md"
+        let original = std.text.repeat("林风。\n\n",150)
+        std.sys.Fs.write(path,std.bytes.of_str(original))?
+        let store = init_store(":memory:")
+        defer close_library(store)
+        let w = workflow(store,path)
+        defer { release_article(mut w.app.article,mut w.win); w.win.close() }
+        let box = w.scene.rect_of(page_id().index(2)) ?? ui.Rect.zero()
+        let row = w.app.article.rows[2]
+        let from = box.x+2.0
+        let to = box.x+220.0
+        let y = box.y+row.top+6.0
+        article_event(mut w,article_pointer(ui.engine.EV_DOWN,from,y))
+        article_event(mut w,article_pointer(ui.engine.EV_MOVE,to,y))
+        let delta = ui.engine.points(w.app.page.rows.top(6)-w.app.page.rows.top(2))
+        article_event(mut w,article_pointer(ui.engine.EV_SCROLL,0.0,-delta))
+        article_event(mut w,article_pointer(ui.engine.EV_UP,to,y))
+        let text = article_selection(w.app.article,w.app.docs[0].blocks)
+        assert text=="林风。\n林风。\n林风。\n林风。\n林风。"
+        assert w.app.article.anchor.block==2 && w.app.article.focus.block==6
+        inline_type(mut w,"新")
+        let source = draft_text(w.app.writer.draft)
+
+        assert has_edits(w.app)
+        let tail = std.text.repeat("林风。\n\n",143)
+        assert source=="林风。\n\n林风。\n\n新\n\n$tail"
+    }
+}
+
+test "Inline markup selection follows a longer unsaved paragraph and Undo restores its target" {
+    provide { std.sys.Host, std.os.Libc, ui.WindowHost, ui.desktop.Host.Memory, Sqlite, Files } {
+        let root = visible_fixture()?
+        defer { std.os.remove_all(root) ?? () }
+        let path = "$root/选区.md"
+        let original = "甲\n\n乙[正文](notes.md)丙"
+        std.sys.Fs.write(path,std.bytes.of_str(original))?
+        let store = init_store(":memory:")
+        defer close_library(store)
+        let w = workflow(store,path)
+        defer { release_article(mut w.app.article,mut w.win); w.win.close() }
+        place_in_text(mut w,0,0)
+        inline_type(mut w,"段首先增加文字")
+        drag_markup(mut w,1,3,1,1)
+        inline_type(mut w,"链接")
+        article_event(mut w,key_event(115,1))
+        assert std.sys.Fs.read_text(path)?=="段首先增加文字甲\n\n乙[链接](notes.md)丙"
+        article_event(mut w,key_event(122,1))
+        article_event(mut w,key_event(122,1))
+        assert draft_text(w.app.writer.draft)=="段首先增加文字$original"
+    }
+}
+
+test "Inline retyping a selection with the same first letter appends the next keystroke" {
+    provide { std.sys.Host, std.os.Libc, ui.WindowHost, ui.desktop.Host.Memory, Sqlite, Files } {
+        let original = "abc"
+        let root = visible_fixture()?
+        defer { std.os.remove_all(root) ?? () }
+        let path = "$root/改写.md"
+        std.sys.Fs.write(path,std.bytes.of_str(original))?
+        let store = init_store(":memory:")
+        defer close_library(store)
+        let w = workflow(store,path)
+        defer { release_article(mut w.app.article,mut w.win); w.win.close() }
+        drag_markup(mut w,0,1,0,2)
+        assert article_selection(w.app.article,w.app.docs[0].blocks)=="b"
+        inline_type(mut w,"b")
+        assert !has_edits(w.app) && writing_point(w.app)==.Some(2)
+        inline_type(mut w,"x")
+        assert draft_text(w.app.writer.draft)=="abxc"
+        article_event(mut w,key_event(122,1))
+        assert !has_edits(w.app)
+        article_event(mut w,key_event(97,1))
+        insert_written(mut w.app,mut w.win,"abc")
+        assert !w.app.article.whole && !has_edits(w.app)
+        inline_type(mut w,"x")
+        article_event(mut w,key_event(115,1))
+        assert std.sys.Fs.read_text(path)?=="abcx"
+    }
+}
+
+test "Inline retyping a shortcut keeps the reference and the insertion point after redo" {
+    provide { std.sys.Host, std.os.Libc, ui.WindowHost, ui.desktop.Host.Memory, Sqlite, Files } {
+        let original = "甲[乙]丙\n\n[乙]: a.md"
+        let root = visible_fixture()?
+        defer { std.os.remove_all(root) ?? () }
+        let path = "$root/改写.md"
+        std.sys.Fs.write(path,std.bytes.of_str(original))?
+        let store = init_store(":memory:")
+        defer close_library(store)
+        let w = workflow(store,path)
+        defer { release_article(mut w.app.article,mut w.win); w.win.close() }
+        drag_markup(mut w,0,1,0,2)
+        inline_type(mut w,"乙一")
+        assert draft_text(w.app.writer.draft)=="甲[乙一][乙]丙\n\n[乙]: a.md"
+        article_event(mut w,key_event(122,1))
+        article_event(mut w,key_event(122,1))
+        assert draft_text(w.app.writer.draft)==original
+        article_event(mut w,key_event(27,0))
+        drag_markup(mut w,0,1,0,2)
+        inline_type(mut w,"新")
+        article_event(mut w,key_event(122,1))
+        article_event(mut w,key_event(122,3))
+        inline_type(mut w,"一")
+        article_event(mut w,key_event(115,1))
+        assert std.sys.Fs.read_text(path)?=="甲[新一][乙]丙\n\n[乙]: a.md"
+    }
+}

@@ -1,0 +1,196 @@
+namespace book
+
+priv fn expect_origin(text: str, row: u64, before: str, raw: str, preceding: str, visible: str) {
+    let blocks = parse(text)
+    assert row < blocks.len()
+    assert blocks[row].text.starts_with(visible)
+    let loc = source_range(text,blocks,row,visible.len())
+    assert loc is .Some(_)
+    if loc is .Some(pos) {
+        assert pos.start == before.len()
+        assert pos.end == pos.start+raw.len()
+        assert pos.start == blocks[row].source_start && pos.end == blocks[row].source_end
+        assert text[pos.start..pos.end] == raw
+        assert pos.caret == pos.start+preceding.len()
+        assert text[pos.start..pos.caret] == preceding
+    }
+}
+
+test "source positions keep the BOM, duplicate paragraphs and all separators" {
+    let bom = "\u{feff}"
+    let prefix = "${bom}# 山路  \r\n \t\r\n重复\r\n\r\n"
+    let text = "${prefix}重复\r\n\r\n  一段  \r\n  后续 \r\n\r\n尾声"
+    expect_origin(text,0,bom,"# 山路  ","# 山","山")
+    expect_origin(text,2,prefix,"重复","重","重")
+    expect_origin(text,3,"${prefix}重复\r\n\r\n","  一段  \r\n  后续 ","  一段  \r\n  后","一段\n后")
+    let last = parse(text)
+    assert last[4].source_end==text.len()
+    assert source_range(text,last,0,1) is .None
+    assert source_range(text,last,99,0) is .None
+    assert source_range(text,last,2,99) is .None
+    assert source_range("",last,0,0) is .None
+    assert source_range(text,[Block { kind: "para" }],0,0) is .None
+}
+
+test "source positions use actual label tokens instead of matching repeated text" {
+    let title = "## [**上山**](上山.md) 和 **上山**"
+    let text = "${title}\n\n[上山](上山.md)上山\n\n上山\n==="
+    expect_origin(text,0,"",title,"## [**上","上")
+    expect_origin(text,0,"",title,"## [**上山**](上山.md) 和 **上","上山 和 上")
+    expect_origin(text,1,"${title}\n\n","[上山](上山.md)上山","[上山](上山.md)上","上山上")
+    expect_origin(text,2,"${title}\n\n[上山](上山.md)上山\n\n","上山\n===","上山","上山")
+}
+
+test "source positions cover nested list markers, quotes and code fences" {
+    let first = "- [x] 出发"
+    let second = "  - **出发**"
+    let quote = "> 出发\r\n> 回来"
+    let code = "~~~blood\r\n  甲\r\n  乙\r\n~~~"
+    let text = "${first}\r\n${second}\r\n\r\n${quote}\r\n\r\n${code}\r\n\r\n    甲\r\n    乙\r\n"
+    expect_origin(text,0,"",first,"- [x] 出","☑ 出")
+    expect_origin(text,1,"${first}\r\n",second,"  - **出","• 出")
+    let prefix = "${first}\r\n${second}\r\n\r\n"
+    expect_origin(text,2,prefix,quote,"> 出发\r\n> 回","出发 回")
+    expect_origin(text,3,"${prefix}${quote}\r\n\r\n",code,"~~~blood\r\n  甲\r\n  ","  甲\n  ")
+    expect_origin(text,4,"${prefix}${quote}\r\n\r\n${code}\r\n\r\n","    甲\r\n    乙","    甲\r\n    ","甲\n")
+}
+
+test "source positions separate table rows and display math from surrounding prose" {
+    let h = "| 字 | 词 |\r\n|---|---|"
+    let d = "| 甲 | [乙丙](甲.md) |"
+    let prefix = "${h}\r\n${d}\r\n${d}\r\n\r\n"
+    let text = "${prefix}前文\r\n\x24\x24\r\nx^2\r\n\x24\x24\r\n后文\r\n"
+    expect_origin(text,0,"",h,"| 字 | ","字\t")
+    expect_origin(text,2,"${h}\r\n${d}\r\n",d,"| 甲 | [乙","甲\t乙")
+    expect_origin(text,3,prefix,"前文","前","前")
+    expect_origin(text,4,"${prefix}前文\r\n","\x24\x24\r\nx^2\r\n\x24\x24","\x24\x24\r\n","")
+    expect_origin(text,5,"${prefix}前文\r\n\x24\x24\r\nx^2\r\n\x24\x24\r\n","后文","后","后")
+}
+
+test "source positions honor decoded entities escapes and folded inline code" {
+    let s = "**山**前 &amp; 多 \\* 字 [名&amp;称](名.md) 末"
+    expect_origin(s,0,"",s,"**山**前 &amp; 多 \\*","山前 & 多 *")
+    expect_origin(s,0,"",s,"**山**前 &amp; 多 \\* 字 [名&amp;","山前 & 多 * 字 名&")
+    let code = "例 \x60 甲\r\n乙 \x60 完成"
+    expect_origin(code,0,"",code,"例 \x60 甲\r\n","例 甲 ")
+    let header = "| 甲 | 乙 |\n|---|---|\n"
+    let row = "| x\\|y | \x60a\\|b\x60 |"
+    expect_origin("$header$row",1,header,row,"| x\\|","x|")
+    expect_origin("$header$row",1,header,row,"| x\\|y | \x60a\\|","x|y\ta|")
+}
+
+test "source positions preserve reference definitions blank lines and prefix-only headings" {
+    let prefix = "[说明]: 路径.md\r"
+    let line = "  [说明] **说明**  "
+    let text = "$prefix$line\r\r##\r\r---\r\r> - [] 注意\r"
+    expect_origin(text,0,prefix,line,"  [说明] **说","说明 说")
+    expect_origin(text,1,"$prefix$line\r\r","##","##","")
+    expect_origin(text,2,"$prefix$line\r\r##\r\r","---","","")
+    expect_origin(text,3,"$prefix$line\r\r##\r\r---\r\r","> - [] 注意","> - [] 注","• [] 注")
+}
+
+test "source positions preserve prose on either side of inline math" {
+    let line = "看看 \x24x^2\x24 还有 \x24a_1\x24 尾声"
+    expect_origin(line,0,"",line,"看看 \x24x^2\x24 还","看看 x2 还")
+    expect_origin(line,0,"",line,"看看 \x24x^2\x24 还有 \x24a_1\x24 尾","看看 x2 还有 a1 尾")
+}
+
+test "source positions always stay inside non-overlapping physical rows" {
+    for input in [
+        "  # 题头 ###\r\n\r\n####\r\n\r\n内容  \n结尾\r\n> 一\r> 二\r"
+        "A\n---\n\n > - [x] 已完成  \n>   含 **链接**\n>   - 再来\n> \n> 引用"
+        "~~~\n~~~\n\n~~~rust\nfn main() {\n}\n~~~\n\n\t第一行\n\t\t末行"
+        "- [ ] \n- [x] 完成\n- [ ]\n- 后续\n\n* * *"
+        "1. 文\n2. 文\n   > 引用\n3. 文\n\n图片 ![](a.jpg)\n\n![](b.png)"
+        "散文\n|a|b|\n|---|---|\n|甲|\n|乙|丙|\n\n<footer>x\n</footer>\n\n---"
+        "\u{feff}###\n\n「链接」 [重复][a] 欢迎\n\n[a]: q.md\n"
+        "左 \x24X^2\x24 右 **粗体**\n\x24\x24 A_1 \x24\x24\n后\n\x24\x24\nB^2\n\x24\x24"
+    ] {
+        let bytes: [u8] = input
+        let rows = parse(input)
+        let last: u64 = 0
+        for i in 0..rows.len() {
+            let b = rows[i]
+            let start = b.source_start
+            let end = b.source_end
+            assert start>=last && start<end && end<=bytes.len
+            assert start==0 || newline(bytes[start-1]) || (start==3 && input.starts_with("\u{feff}"))
+            assert end==bytes.len || newline(bytes[end])
+            for at in [0u64,b.text.len()] {
+                let r = source_range(input,rows,i,at)
+                assert r is .Some(_)
+                if r is .Some(v) {
+                    assert v.start==start && v.end==end && start<=v.caret && v.caret<=end
+                    assert boundary(input,v.caret)
+                }
+            }
+            last = end
+        }
+    }
+}
+
+test "source positions admit a genuinely empty draft and reject stale line boundaries" {
+    let zero: Vec<Block> = [Block { kind:"para" }]
+    assert source_range("",zero,0,0) is .Some(_)
+    assert source_range("",zero,0,1) is .None
+    assert source_range("x",zero,0,0) is .None
+    let before = parse("# A\n\nxyz")
+    assert source_range("# AB\n\nxyz",before,0,0) is .None
+    assert source_range("prefix  xyz",before,1,0) is .None
+}
+
+test "source positions retain literal delimiters and consecutive hard breaks" {
+    let broken = "*foo**bar*"
+    expect_origin(broken,0,"",broken,"*foo*","foo*")
+    let label = "*[foo*](/uri)"
+    expect_origin(label,0,"",label,"*[foo*","*foo*")
+    let breaks = "- a\\\n  \\\n  b"
+    expect_origin(breaks,0,"",breaks,"- a\\\n  \\","• a\n")
+}
+
+test "source positions never go backwards at partially resolved emphasis and repeated line breaks" {
+    for input in ["*a _b* c_","*foo**bar*","*foo***bar**baz*","x ~~y ~~~a~~ b~~",
+                  "*[foo*](/uri)","[a]:\n\x0c\n/u\n\n[a]","- a\\\n  \\\n  b"] {
+        let blocks = parse(input)
+        for i in 0..blocks.len() {
+            let b = blocks[i]
+            let previous = b.source_start
+            for offset in 0..b.text.len()+1 {
+                if !boundary(b.text,offset) { continue }
+                let loc = source_range(input,blocks,i,offset)
+                assert loc is .Some(_)
+                if loc is .Some(pos) {
+                    assert pos.caret>=previous && pos.caret<=b.source_end
+                    previous = pos.caret
+                }
+            }
+        }
+    }
+}
+
+test "source positions keep clicks beside empty image labels in the matching text" {
+    let line = "甲![](pic.png)乙丙丁"
+    expect_origin(line,0,"",line,"甲![](pic.png)乙","甲图片乙")
+    expect_origin(line,0,"",line,"甲![](pic.png)","甲图片")
+    let prefix = "![](path/photo.png)甲![](pic.png)乙丙"
+    expect_origin(prefix,0,"",prefix,"![](path/photo.png)甲![](pic.png)乙","photo.png甲图片乙")
+    let before = "### "
+    let heading = "${before}![](pic.png)甲乙"
+    expect_origin(heading,0,"",heading,"${before}![](pic.png)甲","图片甲")
+    let table = "| 列 | 列 |\n| --- | --- |\n"
+    let row = "| 甲 | ![](pic.png)乙丙 |"
+    expect_origin("$table$row",1,table,row,"| 甲 | ![](pic.png)乙","甲\t图片乙")
+}
+
+test "source positions place a click inside generated image text in the empty alt" {
+    let line = "甲![](pic.png)"
+    expect_origin(line,0,"",line,"甲","甲")
+    expect_origin(line,0,"",line,"甲![","甲图")
+    expect_origin(line,0,"",line,line,"甲图片")
+    let empty = "![](path/photo.png)"
+    expect_origin(empty,0,"",empty,"![","pho")
+    let nested = "![![](inner.png)](outer.png)甲乙"
+    expect_origin(nested,0,"",nested,"![![](inner.png)](outer.png)甲","outer.png甲")
+    let expr = "甲![](pic.png)\x24x^2\x24乙丙"
+    expect_origin(expr,0,"",expr,"甲![](pic.png)\x24x^2\x24乙","甲图片x2乙")
+}

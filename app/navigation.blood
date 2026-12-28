@@ -5,7 +5,7 @@ fn here(s: App) -> Place {
 }
 
 fn remember_jump(mut s: App) {
-    if !s.loaded || s.moving { return }
+    if !s.loaded || s.moving || untitled(s) { return }
     let loc = here(s)
     push_place(mut s.trail, move loc)
     s.ahead = []
@@ -29,16 +29,16 @@ fn travel(mut s: App, mut win: ui.Window, back: bool)
     }
     s.moving = false
     if shelf_key(s) == dest.root && s.docs[s.doc].path == dest.path {
-        if back { push_place(mut s.ahead, move previous) }
-        else { push_place(mut s.trail, move previous) }
+        if !previous.root.is_empty() {
+            if back { push_place(mut s.ahead, move previous) }
+            else { push_place(mut s.trail, move previous) }
+        }
         restore_progress(mut s,win,dest.pct)
     }
 }
 
-fn follow(mut s: App, mut win: ui.Window, row: u64)
+fn follow(mut s: App, mut win: ui.Window, link: str)
     needs { Sqlite, Files, std.sys.Fs, std.os.Libc, ui.WindowHost } {
-    if row >= s.docs[s.doc].blocks.len() { return }
-    let link = s.docs[s.doc].blocks[row].link.clone()
     let i = linked_document(s.docs, s.doc, link)
     if i >= s.docs.len() { return }
     let dest = anchor(s.docs[i], link)

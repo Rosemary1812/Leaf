@@ -1,0 +1,215 @@
+namespace reader
+
+@derive(Copy, Eq)
+pub enum SaveResult { Saved, Conflict, ReadOnly, Invalid, Failed }
+
+priv fn save_error(code: i32) -> SaveResult {
+    if code==std.os.EACCES || code==std.os.EPERM || code==std.os.EROFS { return .ReadOnly }
+    if code==std.os.ENOENT || code==std.os.ENOTDIR || code==std.os.EISDIR ||
+       code==std.os.ELOOP || code==std.os.EAGAIN { return .Conflict }
+    .Failed
+}
+
+priv fn saveable(text: str) -> bool {
+    text.len()<=FILE_BYTES && std.bytes.find_byte(text,0,text.len(),0)==text.len() && !text.trim().is_empty()
+}
+
+priv fn entry_stat(dir: std.os.DirFd, name: str) -> std.sys.Stat needs { std.os.Libc } fails { std.os.Errno } {
+    std.sys.stat_meta(dir.fstatat(name,std.os.AT_SYMLINK_NOFOLLOW)?)
+}
+
+// Only unlink the temporary entry created by this operation, never a replacement.
+priv fn discard_temp(dir: std.os.DirFd, name: str, temp: std.os.Fd) needs { std.os.Libc } {
+    let original = temp.fstat() ?? return
+    let mine = std.sys.stat_meta(original).file_id()
+    let found = entry_stat(dir,name) ?? return
+    if mine.is_some() && found.file_id()==mine { dir.unlink_at_bytes(name,0) ?? () }
+}
+
+// A replacement keeps the original descriptor locked and open through rename.
+// Save As has no source metadata and keeps its own private permissions.
+priv struct SaveOriginal {
+    stat: std.sys.Stat
+    file: std.os.BorrowedFd
+}
+
+priv fn publish(dir: std.os.DirFd, name: str, before: Option<SaveOriginal>, source: str,
+                mut published: Option<std.sys.FileId>) -> SaveResult
+    needs { std.os.Libc, std.sys.Fs, SaveHost } fails { std.os.Errno, std.sys.IoError } {
+    let (pid,seed) = std.sys.Fs.temp_seed(name)
+    let tmp = ".bloodslide-$pid-$seed.tmp"
+    let fd = dir.open_at_bytes(tmp,std.sys.open_flags(.CreateNew),384)?
+    defer std.os.close_quiet(move fd)
+    defer { if published.is_none() { discard_temp(dir,tmp,fd) } }
+    std.os.write_all(fd,source)?
+    if std.os.target() is .Linux | .MacOs && before is .Some(old) {
+        let original = old.file.fstat()?
+        if std.sys.stat_meta(original)!=old.stat { return .Conflict }
+        let uid = std.sys.stat_uid(original)
+        let gid = std.sys.stat_gid(original)
+        let created = fd.fstat()?
+        if std.sys.stat_uid(created)!=uid || std.sys.stat_gid(created)!=gid {
+            if SaveHost.set_owner(fd.borrow().raw_fd(),uid,gid)!=0 { return .ReadOnly }
+        }
+        if std.os.target() is .MacOs {
+            // COPYFILE_ACL | COPYFILE_XATTR only. Keep the edited data and its new mtime.
+            if SaveHost.copy_meta(old.file.raw_fd(),fd.borrow().raw_fd(),0,5)!=0 { return .ReadOnly }
+        }
+        std.os.fchmod(fd.borrow().raw_fd(), (old.stat.mode & 511).to_u32())?
+        let applied = fd.fstat()?
+        if std.sys.stat_uid(applied)!=uid || std.sys.stat_gid(applied)!=gid { return .ReadOnly }
+    }
+    std.os.sync(fd)?
+    let staged = std.sys.Fs.stat_fd(fd)?
+    if staged.len!=source.len() || staged.nlink!=1 || staged.file_id().is_none() { return .Failed }
+    // Check both names again after flushing. Other editors may replace the
+    // original without taking our advisory lock, even during a short save.
+    if entry_stat(dir,tmp)?!=staged { return .Failed }
+    if before is .Some(old) && entry_stat(dir,name)?!=old.stat { return .Conflict }
+    if std.os.windows() {
+        let result = win_publish(dir,fd,name,before.is_some())
+        if result!=.Saved { return result }
+    } else if before.is_some() {
+        dir.rename_at_bytes(tmp,dir,name)?
+    } else {
+        // linkat creates a new name atomically and fails if it already exists.
+        // Never use an overwriting rename after a separate existence check.
+        dir.link_at_bytes(tmp,dir,name,0)?
+        discard_temp(dir,tmp,fd)
+    }
+    published = staged.file_id()
+    .Saved
+}
+
+priv fn save_at(dir: std.os.DirFd, name: str, baseline: str, source: str, mut expected: Option<std.sys.Stat>) -> SaveResult
+    needs { std.os.Libc, std.sys.Fs, SaveHost } fails { std.os.Errno, std.sys.IoError } {
+    let before = entry_stat(dir,name)?
+    if !(before.kind is .File) || before.nlink!=1 || before.file_id().is_none() { return .Conflict }
+    if (before.mode & 146)==0 { return .ReadOnly }
+    if before.len!=baseline.len() { return .Conflict }
+    if expected is .Some(last) && before.file_id()!=last.file_id() { return .Conflict }
+
+    // Require actual write permission without ever truncating or creating the
+    // target. Use this same handle for the comparison and the nonblocking lock.
+    let flags = std.sys.open_flags(.ReadWriteNoFollow) | std.os.O_NONBLOCK
+    let current = dir.open_at_bytes(name,flags,0)?
+    defer std.os.close_quiet(move current)
+    if !visible_handle(current.borrow(),false) { return .Conflict }
+    std.os.flock(current,.ExclusiveNonBlocking)?
+    if std.sys.Fs.stat_fd(current)?!=before { return .Conflict }
+    let content = std.sys.Fs.read_regular_bounded_fd(current,FILE_BYTES)?
+    if (std.text.from_utf8_slice(content) ?? "")!=baseline || std.sys.Fs.stat_fd(current)?!=before {
+        return .Conflict
+    }
+    if source==baseline {
+        if entry_stat(dir,name)?!=before { return .Conflict }
+        expected = .Some(before)
+        return .Saved
+    }
+    commit_file(dir,name,.Some(SaveOriginal { stat:before, file:current.borrow() }),source,mut expected)?
+}
+
+priv fn commit_file(dir: std.os.DirFd, name: str, before: Option<SaveOriginal>, source: str,
+                    mut expected: Option<std.sys.Stat>) -> SaveResult
+    needs { std.os.Libc, std.sys.Fs, SaveHost } fails { std.os.Errno, std.sys.IoError } {
+    let published: Option<std.sys.FileId> = .None
+    let result = publish(dir,name,before,source,mut published)?
+    if result!=.Saved { return result }
+    // Windows updates last-write time when the final writer closes.
+    dir.sync()?
+    verify_commit(dir,name,published,source,mut expected)?
+}
+
+// Another editor can immediately write an equally long revision to the new
+// file. Never adopt its stamp as our own, or the watcher will miss that edit.
+priv fn verify_commit(dir: std.os.DirFd, name: str, published: Option<std.sys.FileId>, source: str,
+                      mut expected: Option<std.sys.Stat>) -> SaveResult
+    needs { std.os.Libc, std.sys.Fs } fails { std.os.Errno, std.sys.IoError } {
+    let after = entry_stat(dir,name)?
+    if !(after.kind is .File) || after.file_id()!=published || after.nlink!=1 || after.len!=source.len() { return .Conflict }
+    let file = dir.open_at_bytes(name,std.sys.open_flags(.ReadNonBlockNoFollow),0)?
+    defer std.os.close_quiet(move file)
+    if std.sys.Fs.stat_fd(file)?!=after { return .Conflict }
+    let bytes = std.sys.Fs.read_regular_bounded_fd(file,FILE_BYTES)?
+    if (std.text.from_utf8_slice(bytes) ?? "")!=source || std.sys.Fs.stat_fd(file)?!=after ||
+        entry_stat(dir,name)?!=after { return .Conflict }
+    expected = .Some(after)
+    .Saved
+}
+
+priv fn save_inside(dir: std.os.DirFd, parts: Vec<str>, i: u64, selected: u64,
+                    baseline: Option<str>, source: str, mut expected: Option<std.sys.Stat>) -> SaveResult
+    needs { std.os.Libc, std.sys.Fs, SaveHost } fails { std.os.Errno, std.sys.IoError } {
+    let name = parts[i]
+    if i+1==parts.len() {
+        if baseline is .Some(text) { return save_at(dir,name,text,source,mut expected)? }
+        // Report an existing name as a conflict even in a read-only directory.
+        let exists = try {
+            let _ = entry_stat(dir,name)?
+            true
+        } catch {
+            std.os.Errno { code } => if code==std.os.ENOENT { false } else { return save_error(code) },
+        }
+        if exists { return .Conflict }
+        return commit_file(dir,name,.None,source,mut expected)?
+    }
+    let next = dir.open_dir_at_nofollow(name)?
+    defer std.os.DirFd.close_quiet(move next)
+    if !visible_handle(next.borrow(),i+1<selected) { return if baseline.is_none() { .Invalid } else { .Conflict } }
+    save_inside(next,parts,i+1,selected,baseline,source,mut expected)?
+}
+
+/// Save only the selected Markdown file, preserving the last successful
+/// identity for subsequent edits. Never build a path from a Markdown link.
+pub fn save_document_checked(root: str, single: bool, path: str, baseline: str, source: str,
+                             mut expected: Option<std.sys.Stat>) -> SaveResult needs { std.sys.Fs, std.os.Libc, SaveHost } {
+    if !accepts(path) || !saveable(source) || !saveable(baseline) { return .Invalid }
+    let parts = components(root) ?? return .Invalid
+    let selected = parts.len()
+    if single {
+        if parts.is_empty() || parts[selected-1]!=path { return .Invalid }
+    } else {
+        for name in path.split("/") {
+            if std.os.windows() && !windows_component(name) { return .Invalid }
+            parts.push(name.clone())
+        }
+    }
+    write_selection(root,parts,selected,.Some(baseline.clone()),source,mut expected)
+}
+
+priv fn write_selection(root: str, parts: Vec<str>, selected: u64, baseline: Option<str>, source: str,
+                        mut expected: Option<std.sys.Stat>) -> SaveResult needs { std.sys.Fs, std.os.Libc, SaveHost } {
+    let start = if std.os.windows() && drive_rooted(root) { root[0..3].clone() } else if root.starts_with("/") { "/" } else { "." }
+    try {
+        let base = std.os.DirFd.open_dir_nofollow(start)?
+        defer std.os.DirFd.close_quiet(move base)
+        save_inside(base,parts,0,selected,baseline,source,mut expected)?
+    } catch {
+        std.os.Errno { code } => {
+            if baseline.is_some() { return save_error(code) }
+            if code==std.os.EEXIST { return .Conflict }
+            if save_error(code)==.Conflict { return .Invalid }
+            save_error(code)
+        },
+        std.sys.IoError { .. } => .Failed,
+    }
+}
+
+pub fn save_document(root: str, single: bool, path: str, baseline: str, source: str,
+                     expected: Option<std.sys.Stat> = .None) -> SaveResult needs { std.sys.Fs, std.os.Libc, SaveHost } {
+    let stamp = expected
+    save_document_checked(root,single,path,baseline,source,mut stamp)
+}
+
+/// Save a copy only at a new, absolute filename explicitly chosen by the user.
+pub fn create_document(path: str, source: str) -> SaveResult needs { std.sys.Fs, std.os.Libc, SaveHost } {
+    if !saveable(source) { return .Invalid }
+    let absolute = if std.os.windows() { drive_rooted(path) } else { path.starts_with("/") }
+    if !absolute { return .Invalid }
+    let parts = components(path) ?? return .Invalid
+    if parts.is_empty() || !accepts(parts[parts.len()-1]) { return .Invalid }
+    let start: u64 = if std.os.windows() { 3 } else { 1 }
+    if path[start..path.len()]!=std.text.join(parts,"/") { return .Invalid }
+    let stamp: Option<std.sys.Stat> = .None
+    write_selection(path,parts,parts.len(),.None,source,mut stamp)
+}

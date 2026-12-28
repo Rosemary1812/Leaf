@@ -1,0 +1,212 @@
+namespace leaf
+
+test "Inline New accepts typing immediately and leaves no draft path in Recent" {
+    provide { std.sys.Host, std.os.Libc, ui.WindowHost, ui.desktop.Host.Memory, Sqlite, Files } {
+        let root = visible_fixture()?
+        defer { std.os.remove_all(root) ?? () }
+        let file = "$root/第一篇.md"
+        let store = init_store(":memory:")
+        defer close_library(store)
+        let w = workflow(store,"")
+        defer { release_article(mut w.app.article,mut w.win); w.win.close() }
+        article_event(mut w,key_event(102,1))
+        inline_type(mut w,"目录")
+        article_event(mut w,key_event(110,1))
+        assert !w.app.within && w.app.writer.focused
+        assert w.app.root.is_empty() && w.app.docs.len()==1 && w.app.docs[0].source.is_empty()
+        let body = w.scene.rect_of(article_id()) ?? ui.Rect.zero()
+        assert text_pointer(w.app,w.scene,body.x+5.0,body.y+50.0) is .Text
+        assert text_pointer(w.app,w.scene,body.x+5.0,12.0) is .Default
+        inline_type(mut w,"# 春日")
+        article_event(mut w,key_event(13,0))
+        assert w.app.docs[0].blocks.len()==2
+        assert w.app.docs[0].blocks[0].text=="春日"
+        assert w.app.docs[0].blocks[0].kind=="heading"
+        assert w.app.article.focus.block==1 && w.app.article.focus.byte==0
+        assert w.app.article.rows[0].pt>w.app.article.rows[1].pt
+        inline_type(mut w,"风吹花开。")
+        assert draft_text(w.app.writer.draft)=="# 春日\n\n风吹花开。"
+        bookmark(w.app)
+        assert library_rows(store,false).is_empty()
+        ui.desktop.MemoryDesktopCtrl.push_save_reply(.None)
+        article_event(mut w,key_event(115,1))
+        assert has_edits(w.app) && w.app.writer.focused
+        ui.desktop.MemoryDesktopCtrl.push_save_reply(.Some(file.clone()))
+        article_event(mut w,key_event(115,1))
+        assert !has_edits(w.app) && w.app.root==file && w.app.writer.focused
+        assert w.app.docs[0].blocks[0].kind=="heading"
+        assert std.sys.Fs.read_text(file)?=="# 春日\n\n风吹花开。"
+        inline_type(mut w,"雨落。")
+        article_event(mut w,key_event(115,1))
+        assert std.sys.Fs.read_text(file)?=="# 春日\n\n风吹花开。雨落。"
+        let recents = library_rows(store,false)
+        assert recents.len()==1 && recents[0].path=="第一篇.md"
+    }
+}
+
+test "Inline toolbar New confirms before replacing edited text and supports returning to the original" {
+    provide { std.sys.Host, std.os.Libc, ui.WindowHost, ui.desktop.Host.Memory, Sqlite, Files } {
+        let root = visible_fixture()?
+        defer { std.os.remove_all(root) ?? () }
+        let path = "$root/原文.md"
+        std.sys.Fs.write(path,std.bytes.of_str("山水"))?
+        let store = init_store(":memory:")
+        defer close_library(store)
+        let w = workflow(store,path)
+        defer { release_article(mut w.app.article,mut w.win); w.win.close() }
+        place_in_text(mut w,0,0)
+        inline_type(mut w,"青")
+        press_inline_button(mut w,toolbar_id().child("new"))
+        assert w.app.sheet==.Unsaved && w.app.root==path && has_edits(w.app)
+        assert text_pointer(w.app,w.scene,400.0,120.0) is .Default
+        article_event(mut w,key_event(27,0))
+        assert w.app.writer.focused && draft_text(w.app.writer.draft)=="青山水"
+        article_event(mut w,key_event(110,1))
+        article_event(mut w,key_event(13,0))
+        assert std.sys.Fs.read_text(path)?=="青山水"
+        assert w.app.root.is_empty() && w.app.writer.focused && !has_edits(w.app)
+        article_event(mut w,key_event(91,1))
+        assert w.app.root==path && w.app.docs[0].source=="青山水"
+        assert w.app.ahead.is_empty()
+    }
+}
+
+test "Inline New takes focus from sidebar search after confirming a pending save with Enter" {
+    provide { std.sys.Host, std.os.Libc, ui.WindowHost, ui.desktop.Host.Memory, Sqlite, Files } {
+        let root = visible_fixture()?
+        defer { std.os.remove_all(root) ?? () }
+        let path = "$root/原稿.md"
+        std.sys.Fs.write(path,std.bytes.of_str("山水"))?
+        let store = init_store(":memory:")
+        defer close_library(store)
+        let w = workflow(store,path)
+        defer { release_article(mut w.app.article,mut w.win); w.win.close() }
+        article_event(mut w,key_event(98,1))
+        assert w.app.shelf && w.app.single_shelf
+        place_in_text(mut w,0,0)
+        inline_type(mut w,"青")
+        article_event(mut w,key_event(107,1))
+        inline_type(mut w,"搜索词")
+        assert w.app.query=="搜索词"
+        article_event(mut w,key_event(110,1))
+        assert w.app.sheet==.Unsaved
+        article_event(mut w,key_event(13,0))
+        assert untitled(w.app) && w.app.writer.focused
+        inline_type(mut w,"正文")
+        assert std.sys.Fs.read_text(path)?=="青山水"
+        assert draft_text(w.app.writer.draft)=="正文" && w.app.query.is_empty()
+    }
+}
+
+test "Inline New retains undo after first save without modifying the saved file" {
+    provide { std.sys.Host, std.os.Libc, ui.WindowHost, ui.desktop.Host.Memory, Sqlite, Files } {
+        let root = visible_fixture()?
+        defer { std.os.remove_all(root) ?? () }
+        let file = "$root/新文.md"
+        let store = init_store(":memory:")
+        defer close_library(store)
+        let w = workflow(store,"")
+        defer { release_article(mut w.app.article,mut w.win); w.win.close() }
+        article_event(mut w,key_event(110,1))
+        inline_type(mut w,"风雨")
+        ui.desktop.MemoryDesktopCtrl.push_save_reply(.Some(file.clone()))
+        article_event(mut w,key_event(115,1))
+        assert w.app.writer.focused && !has_edits(w.app)
+        article_event(mut w,key_event(122,1))
+        assert draft_text(w.app.writer.draft)=="风" && has_edits(w.app)
+        assert std.sys.Fs.read_text(file)?=="风雨"
+        article_event(mut w,key_event(122,3))
+        assert draft_text(w.app.writer.draft)=="风雨" && !has_edits(w.app)
+    }
+}
+
+test "Inline opening a changed Save As target cannot take the current draft" {
+    provide { std.sys.Host, std.os.Libc, ui.WindowHost, ui.desktop.Host.Memory, Sqlite, Files } {
+        let root = visible_fixture()?
+        defer { std.os.remove_all(root) ?? () }
+        let file = "$root/副本.md"
+        std.sys.Fs.write(file,std.bytes.of_str("外部"))?
+        let store = init_store(":memory:")
+        defer close_library(store)
+        let w = workflow(store,"")
+        defer { release_article(mut w.app.article,mut w.win); w.win.close() }
+        article_event(mut w,key_event(110,1))
+        inline_type(mut w,"原稿")
+        article_event(mut w,key_event(27,0))
+        assert !open_scoped_selection(mut w.app,mut w.win,file,"",false,.Some(true),"原稿")
+        assert untitled(w.app) && has_edits(w.app)
+        assert draft_text(w.app.writer.draft)=="原稿"
+        assert std.sys.Fs.read_text(file)?=="外部"
+    }
+}
+
+test "Inline New records the real path when a first save is confirmed before another New" {
+    provide { std.sys.Host, std.os.Libc, ui.WindowHost, ui.desktop.Host.Memory, Sqlite, Files } {
+        let root = visible_fixture()?
+        defer { std.os.remove_all(root) ?? () }
+        let file = "$root/第一稿.md"
+        let store = init_store(":memory:")
+        defer close_library(store)
+        let w = workflow(store,"")
+        defer { release_article(mut w.app.article,mut w.win); w.win.close() }
+        article_event(mut w,key_event(110,1))
+        inline_type(mut w,"风雨")
+        article_event(mut w,key_event(110,1))
+        assert w.app.sheet==.Unsaved
+        ui.desktop.MemoryDesktopCtrl.push_save_reply(.Some(file.clone()))
+        article_event(mut w,key_event(13,0))
+        assert std.sys.Fs.read_text(file)?=="风雨"
+        assert untitled(w.app) && w.app.writer.focused && !has_edits(w.app)
+        let recent = library_rows(store,false)
+        assert recent.len()==1 && recent[0].root==file && recent[0].path=="第一稿.md"
+        article_event(mut w,key_event(91,1))
+        assert w.app.root==file && w.app.docs[0].source=="风雨"
+    }
+}
+
+test "Inline New stays on the saved copy when the subsequent Open dialog is cancelled" {
+    provide { std.sys.Host, std.os.Libc, ui.WindowHost, ui.desktop.Host.Memory, Sqlite, Files } {
+        let root = visible_fixture()?
+        defer { std.os.remove_all(root) ?? () }
+        let path = "$root/初稿.md"
+        let store = init_store(":memory:")
+        defer close_library(store)
+        let w = workflow(store,"")
+        defer { release_article(mut w.app.article,mut w.win); w.win.close() }
+        article_event(mut w,key_event(110,1))
+        inline_type(mut w,"晚风")
+        article_event(mut w,key_event(111,1))
+        assert w.app.sheet==.Unsaved
+        ui.desktop.MemoryDesktopCtrl.push_save_reply(.Some(path.clone()))
+        ui.desktop.MemoryDesktopCtrl.push_open_reply(.None)
+        article_event(mut w,key_event(13,0))
+        assert w.app.root==path && w.app.docs[0].source=="晚风"
+        assert !has_edits(w.app) && std.sys.Fs.read_text(path)?=="晚风"
+    }
+}
+
+test "Inline New honours the selected Recent entry even when the first save reorders Recent" {
+    provide { std.sys.Host, std.os.Libc, ui.WindowHost, ui.desktop.Host.Memory, Sqlite, Files } {
+        let root = visible_fixture()?
+        defer { std.os.remove_all(root) ?? () }
+        let first = "$root/一.md"
+        let second = "$root/二.md"
+        std.sys.Fs.write(first,std.bytes.of_str("故纸"))?
+        let store = init_store(":memory:")
+        defer close_library(store)
+        let w = workflow(store,first)
+        defer { release_article(mut w.app.article,mut w.win); w.win.close() }
+        article_event(mut w,key_event(110,1))
+        inline_type(mut w,"新文")
+        article_event(mut w,key_event(50,1))
+        assert w.app.saved.len()==1 && w.app.saved[0].root==first
+        let row = shelf_id().child("files").child("recent").index(0)
+        press_inline_button(mut w,row)
+        assert w.app.sheet==.Unsaved
+        ui.desktop.MemoryDesktopCtrl.push_save_reply(.Some(second.clone()))
+        article_event(mut w,key_event(13,0))
+        assert std.sys.Fs.read_text(second)?=="新文"
+        assert w.app.root==first && w.app.docs[0].source=="故纸"
+        assert library_rows(store,false).len()==2
+    }
+}

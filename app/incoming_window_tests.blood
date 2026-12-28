@@ -116,5 +116,30 @@ test "Native reader window" {
         }
         bookmark(s)
         assert position(store,path,"中文 阅读.md") == s.pct
+        if (std.sys.Env.var("BLOODSLIDE_CLIPBOARD_TEST") ?? "")=="1" {
+            assert (std.sys.Env.var("GITHUB_ACTIONS") ?? "")=="true"
+            assert (std.sys.Env.var("RUNNER_ENVIRONMENT") ?? "")=="github-hosted"
+            let rect = scene.rect_of(article_id()) ?? ui.Rect.zero()
+            assert rect.w>0.0 && rect.h>0.0
+            for kind in [ui.engine.EV_MOVE,ui.engine.EV_DOWN,ui.engine.EV_UP] {
+                route(mut s,mut win,mut scene,article_pointer(kind,rect.x+12.0,rect.y+50.0))
+            }
+            assert s.writer.focused
+            assert exercise_window(mut s,mut win,mut scene,drops,"a",true)
+            assert win.clipboard_write("中文正文")
+            assert exercise_window(mut s,mut win,mut scene,drops,"v",true)
+            assert draft_text(s.writer.draft)=="中文正文\n"
+            assert exercise_window(mut s,mut win,mut scene,drops,"s",true)
+            assert !has_edits(s) && std.sys.Fs.read_text(path)?=="中文正文\n"
+            assert exercise_window(mut s,mut win,mut scene,drops,"n",true)
+            assert untitled(s) && s.writer.focused
+            assert exercise_window(mut s,mut win,mut scene,drops,"b",false)
+            assert exercise_window(mut s,mut win,mut scene,drops,"a",true)
+            assert exercise_window(mut s,mut win,mut scene,drops,"x",true)
+            assert draft_text(s.writer.draft).is_empty() && (win.clipboard_read() ?? "")=="b"
+            assert exercise_window(mut s,mut win,mut scene,drops,"z",true)
+            assert draft_text(s.writer.draft)=="b"
+            std.sys.Stdio.eprintln("Native editor: Chinese paste, save, New, cut and undo passed")
+        }
     }
 }

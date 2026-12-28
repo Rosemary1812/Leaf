@@ -26,41 +26,101 @@ fn tool(mut v: ui.View<Msg>, p: Palette, key: str, glyph: Icon, hint: str, move 
     v.describe(if enabled { 0u8 } else { ui.DISABLED }, shortcuts(hint))
 }
 
+// Measure the filename at its actual weight. Never cut a UTF-8 cluster or
+// lose the modification marker when the toolbar gets narrow.
+fn fit_label(mut v: ui.View<Msg>, text: str, width: f32, font: ui.Font) -> str {
+    if v.measure_text(text,font)<=width { return text.clone() }
+    let room = width-v.measure_text("…",font)-1.0
+    let lo: u64 = 0
+    let hi = text.len()
+    while lo<hi {
+        let end = ui.doc.boundary(text,lo+(hi-lo+1)/2,.After)
+        if v.measure_text(text[0..end],font)<=room { lo=end }
+        else { hi=std.text.prev_grapheme(text,end) }
+    }
+    let short = text[0..lo].clone()
+    short.push("…")
+    short
+}
+
+priv fn save_tool(mut v: ui.View<Msg>, p: Palette, width: f32, dirty: bool, sample: bool) {
+    let hover = v.is_hovered(v.scope_id().child("save"))
+    let ink = if dirty { p.paper } else { p.detail }
+    let style = v.style(ui.Style { radius: 6.0, bg: if dirty { .Some(p.emphasis) } else { .None },
+        hover_bg: if dirty { .None } else { .Some(p.hover) }, pressed_opacity: .Some(0.75) })
+    let label = if hover { shortcuts("Ctrl+S") } else if sample && width>=80.0 { "另存为" } else { "保存" }
+    v.row("save",ui.Box { w: .Fixed(width), h: .Fixed(32.0), gap: 5.0, align: .Center,
+            justify: .Center, style }) { mut v =>
+        if !hover || width>=72.0 { icon(mut v,.Save,ink) }
+        v.text("label",label,label_style(mut v,ink,if hover { 12.0 } else { 13.0 },dirty))
+    }
+    v.on_click(.Save)
+    v.describe(0,shortcuts(if sample { "示例另存为  ·  Ctrl+S" } else { "保存  ·  Ctrl+S" }))
+}
+
 fn toolbar(mut v: ui.View<Msg>, s: App, p: Palette) {
-    let compact = s.width < 550.0
-    let pt = if compact { 32.0 } else { 36.0 }
+    let compact = s.width<620.0
+    let wide = s.width>=1100.0
+    let labels = s.width>=540.0
+    let folder = s.width>=740.0
+    let history = wide || (s.width>=900.0 && (!s.trail.is_empty() || !s.ahead.is_empty()))
+    let search = s.width>=820.0
+    let settings = s.width>=470.0
+    let pt = 32.0
     let pad = if compact { 6.0 } else { 14.0 }
-    let labels = s.width >= 768.0
-    let starred = s.stars.contains(s.docs[s.doc].path)
-    v.row("toolbar", ui.Box { h: .Fixed(BAR-1.0), align: .Center, gap: if compact { 1.0 } else { 4.0 },
-        pad: ui.Insets { left: pad, right: pad }, style: surface(mut v, p.toolbar) }) { mut v =>
-        if s.width >= 860.0 {
-            v.text("brand", "Bloodslide", label_style(mut v, p.ink, 21.0, true))
-            v.spacer("after-brand", .Fixed(5.0), .Fixed(1.0))
-        }
+    let gap = if compact { 2.0 } else { 4.0 }
+    let sample = s.root.is_empty() && !untitled(s)
+    let dirty = has_edits(s)
+    let path = s.docs[s.doc].path
+    let starred = s.stars.contains(path)
+    let new_w = if s.width>=820.0 { 70.0 } else { pt }
+    let open_w = if labels { 70.0 } else { pt }
+    let folder_w = 87.0
+    let save_w = if compact { 62.0 } else if sample { 86.0 } else { 74.0 }
+    // Keep both wings equal while preserving every button's stable toolbar ID.
+    let step = pt+gap
+    let left = step+new_w+gap+open_w+gap + if history { 2.0*step } else { 0.0 } + if folder { folder_w+gap } else { 0.0 }
+    let right = step+save_w+gap + if search { step } else { 0.0 } + if settings { step } else { 0.0 }
+        + if wide { 2.0*step } else { 0.0 } + if compact { 0.0 } else { step+11.0+gap }
+    let room = s.width-2.0*(pad+std.num.max(left,right))
+    v.row("toolbar",ui.Box { h: .Fixed(BAR-1.0), align: .Center, gap,
+        pad: ui.Insets { left: pad, right: pad }, style: surface(mut v,p.toolbar) }) { mut v =>
         tool(mut v,p,"sidebar",.Sidebar,"文集  ·  Ctrl+B",.ToggleShelf,"",true,pt)
-        if s.width >= 545.0 {
+        if history {
             tool(mut v,p,"back",.Back,"后退  ·  Alt+←",.Travel(true),"",!s.trail.is_empty(),pt)
             tool(mut v,p,"forward",.Forward,"前进  ·  Alt+→",.Travel(false),"",!s.ahead.is_empty(),pt)
         }
-        tool(mut v,p,"open",.Folder,"打开文件  ·  Ctrl+O",.Open(false),
-             if labels { "打开" } else { "" },true,if labels { 66.0 } else { pt })
-        if s.width >= 610.0 {
-            tool(mut v,p,"folder",.Folder,"打开文件夹  ·  Ctrl+Shift+O",.Open(true),
-                 if labels { "文件夹" } else { "" },true,if labels { 82.0 } else { pt })
+        tool(mut v,p,"new",.Plus,"新建文稿  ·  Ctrl+N",.New,if s.width>=820.0 { "新建" } else { "" },true,new_w)
+        tool(mut v,p,"open",if folder { .File } else { .Folder },"打开文件  ·  Ctrl+O",.Open(false),
+            if labels { "打开" } else { "" },true,open_w)
+        if folder { tool(mut v,p,"folder",.Folder,"打开文件夹  ·  Ctrl+Shift+O",.Open(true),"文件夹",true,folder_w) }
+        if right>left+gap { v.spacer("left-space",.Fixed(right-left-gap),.Fixed(1.0)) }
+        let font = ui.Font.sized(if compact { 13.0 } else { 14.0 },ui.FACE_SEMIBOLD)
+        let title = v.style(ui.Style { color: .Some(p.ink), font, text_align: .Some(.Center), clip_children: true })
+        let status = if dirty { if room<154.0 { "  •" } else { "  ·  已修改" } }
+            else if sample { "  ·  示例" } else { "" }
+        let name_room = room-v.measure_text(status,font)-4.0
+        let name = fit_label(mut v,basename(path),name_room,font)
+        v.text_box("filename","$name$status",.Fill,.Fixed(20.0),title)
+        v.describe(0,path)
+        if left>right+gap { v.spacer("right-space",.Fixed(left-right-gap),.Fixed(1.0)) }
+        if search { tool(mut v,p,"find",.Search,"在本文中查找  ·  Ctrl+F",.Find,"",true,pt) }
+        if !compact {
+            tool(mut v,p,"favorite",if starred { .Starred } else { .Star },
+                if starred { "取消收藏  ·  Ctrl+D" } else { "加入收藏  ·  Ctrl+D" },.ToggleStar,"",!untitled(s),pt)
         }
-        if s.width >= 685.0 {
-            let title = v.style(ui.Style { color: .Some(p.ink), font: ui.Font.sized(14.0,ui.FACE_SEMIBOLD),
-                                          text_align: .Some(.Center), clip_children: true })
-            v.text_box("filename",basename(s.docs[s.doc].path),.Fill,.Fixed(17.0),title)
-        } else { v.space() }
-        if s.width >= 385.0 { tool(mut v,p,"find",.Search,"在本文中查找  ·  Ctrl+F",.Find,"",true,pt) }
-        tool(mut v,p,"favorite",if starred { .Starred } else { .Star },
-            if starred { "取消收藏  ·  Ctrl+D" } else { "加入收藏  ·  Ctrl+D" },.ToggleStar,"",true,pt)
-        tool(mut v,p,"type",.Type,"阅读设置  ·  Ctrl+T",.FormatSheet,"",true,pt)
-        tool(mut v,p,"night",if s.dark { .Sun } else { .Moon },if s.dark { "浅色" } else { "深色" },.Format(.Night),"",true,pt)
-        tool(mut v,p,"full",if s.full { .Restore } else { .Full },"专注阅读  ·  F11",.ToggleFull,"",true,pt)
+        if settings { tool(mut v,p,"type",.Type,"阅读设置  ·  Ctrl+T",.FormatSheet,"",true,pt) }
+        if wide {
+            tool(mut v,p,"night",if s.dark { .Sun } else { .Moon },if s.dark { "浅色" } else { "深色" },.Format(.Night),"",true,pt)
+            tool(mut v,p,"full",if s.full { .Restore } else { .Full },"专注阅读  ·  F11",.ToggleFull,"",true,pt)
+        }
         tool(mut v,p,"outline",.Outline,"本文目录",.ToggleOutline,"",true,pt)
+        if !compact {
+            v.col("divider",ui.Box { w: .Fixed(11.0), h: .Fixed(16.0), align: .Center }) { mut v =>
+                v.rect("line",ui.Box { w: .Fixed(1.0), h: .Fill, style: surface(mut v,p.rule) })
+            }
+        }
+        save_tool(mut v,p,save_w,dirty,sample)
     }
     rule(mut v,"edge",p.rule)
 }
@@ -69,9 +129,9 @@ fn search_box(mut v: ui.View<Msg>, p: Palette, local: bool, value: str) {
     let outer = v.style(ui.Style { bg: .Some(p.paper), border: .Some(p.rule), border_w: 1.0, radius: 7.0 })
     let field = v.style(ui.Style { bg: .Some(p.paper), color: .Some(p.ink), caret_ink: .Some(p.emphasis),
         pad: ui.Insets.zero(), font: ui.Font.sized(14.0,ui.FACE_REGULAR) })
-    let hint = if local { "查找本文" } else { shortcuts("搜索文集   ·   Ctrl+K") }
+    let hint = if local { "查找本文" } else { "搜索文集" }
     v.row("query", ui.Box { h: .Fixed(34.0), style: outer, align: .Center,
-           pad: ui.Insets { left: 9.0, right: 6.0 }, gap: 5.0 }) { mut v =>
+           pad: ui.Insets { left: 9.0, right: 9.0 }, gap: 6.0 }) { mut v =>
         icon(mut v,.Search,p.detail)
         v.stack("edit", ui.Box { h: .Fixed(30.0), align: .Center }) { mut v =>
             if value.is_empty() {
@@ -81,6 +141,7 @@ fn search_box(mut v: ui.View<Msg>, p: Palette, local: bool, value: str) {
                 .Input(local,move text)
             }
         }
+        if !local && value.is_empty() { v.text("shortcut",shortcuts("Ctrl+K"),label_style(mut v,p.detail,12.0,false)) }
         if !value.is_empty() { tool(mut v,p,"clear",.Close,"清除",.Input(local,""),"",true,22.0) }
     }
 }
@@ -93,7 +154,7 @@ fn results_bar(mut v: ui.View<Msg>, s: App, p: Palette) {
     let tight = metrics(s).page < 385.0
     let pt = if tight { 24.0 } else { 32.0 }
     v.row("find", ui.Box { h: .Fixed(if s.within { FIND_BAR - 1.0 } else { 35.0 }),
-        align: .Center, gap: if tight { 2.0 } else { 6.0 }, style: surface(mut v, p.toolbar),
+        align: .Center, gap: if tight { 2.0 } else { 6.0 }, style: surface(mut v,if s.within { p.toolbar } else { p.side }),
         pad: ui.Insets { left: 12.0, right: 10.0 } }) { mut v =>
         if s.within { search_box(mut v,p,true,s.find_text) }
         if !count.is_empty() { v.text("count",count,label_style(mut v,p.detail,12.0,false)) }
@@ -124,4 +185,19 @@ fn text_button(mut v: ui.View<Msg>, p: Palette, key: str, text: str, primary: bo
         bg: .Some(if primary { p.emphasis } else { p.band }), hover_opacity: .Some(0.82),
         pressed_opacity: .Some(0.68), text_align: .Some(.Center) })
     v.button_box(key,text,.Fill,.Fixed(33.0),style,move msg)
+}
+
+fn palette_choice(mut v: ui.View<Msg>, s: App, p: Palette, plum: bool) {
+    let key = if plum { "plum" } else { "mono" }
+    let name = if plum { "紫红" } else { "黑白" }
+    let active = s.plum==plum
+    let ink = if active { p.emphasis } else { p.detail }
+    let st = v.style(ui.Style { radius: 5.0, hover_bg: .Some(p.hover), pressed_bg: .Some(p.selected) })
+    v.row(key,ui.Box { w: .Fixed(53.0), h: .Fixed(30.0), align: .Center, justify: .Center,
+            gap: 2.0, style: st }) { mut v =>
+        if active { icon(mut v,.Check,ink) }
+        v.text("name",name,label_style(mut v,ink,12.0,active))
+    }
+    v.on_click(.Format(.Plum(plum)))
+    v.describe(0,if active { "当前配色  ·  $name" } else { "切换配色  ·  $name" })
 }

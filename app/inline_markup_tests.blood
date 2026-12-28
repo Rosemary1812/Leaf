@@ -1,0 +1,163 @@
+namespace leaf
+
+priv fn drag_markup(mut w: Workflow, i: u64, j: u64, k: u64, l: u64)
+    needs { ui.WindowHost, ui.desktop.Host, Sqlite, Files, std.sys.Fs, std.sys.Process, std.os.Libc } {
+    let a = w.scene.rect_of(page_id().index(i)) ?? ui.Rect.zero()
+    let b = w.scene.rect_of(page_id().index(k)) ?? ui.Rect.zero()
+    let ra = w.app.article.rows[i]
+    let rb = w.app.article.rows[k]
+    let ax = if j==ra.glyphs.len() { a.x+ra.glyphs[j-1].x+ra.glyphs[j-1].w-1.0 }
+        else { a.x+ra.glyphs[j].x+1.0 }
+    let bx = if l==rb.glyphs.len() { b.x+rb.glyphs[l-1].x+rb.glyphs[l-1].w-1.0 }
+        else { b.x+rb.glyphs[l].x+1.0 }
+    let ay = a.y+ra.lines[0].y+ra.step*0.5
+    let by = b.y+rb.lines[0].y+rb.step*0.5
+    article_event(mut w,article_pointer(ui.engine.EV_DOWN,ax,ay))
+    article_event(mut w,article_pointer(ui.engine.EV_MOVE,bx,by))
+    article_event(mut w,article_pointer(ui.engine.EV_UP,bx,by))
+}
+
+priv fn check_markup(source: str, lo: u64, hi: u64, selected: str, expected: str)
+    needs { ui.WindowHost, ui.desktop.Host, Sqlite, Files, std.sys.Fs, std.sys.Process, std.os.Libc, std.sys.Env }
+    fails { std.sys.IoError, std.os.Errno, std.Malformed } {
+    let root = visible_fixture()?
+    defer { std.os.remove_all(root) ?? () }
+    let path = "$root/替换.md"
+    std.sys.Fs.write(path,std.bytes.of_str(source))?
+    let store = init_store(":memory:")
+    defer close_library(store)
+    let w = workflow(store,path)
+    defer { release_article(mut w.app.article,mut w.win); w.win.close() }
+    drag_markup(mut w,0,lo,0,hi)
+    assert article_selection(w.app.article,w.app.docs[0].blocks)==selected
+    inline_type(mut w,"戊")
+    article_event(mut w,key_event(115,1))
+    assert std.sys.Fs.read_text(path)?==expected
+    article_event(mut w,key_event(122,1))
+    assert draft_text(w.app.writer.draft)==source
+    article_event(mut w,key_event(122,3))
+    assert draft_text(w.app.writer.draft)==expected && !has_edits(w.app)
+}
+
+test "Inline markup selected labels preserve link destinations and adjacent formatting" {
+    provide { std.sys.Host, std.os.Libc, ui.WindowHost, ui.desktop.Host.Memory, Sqlite, Files } {
+        check_markup("甲[乙丙](book.md)丁\r\n",1,3,"乙丙","甲[戊](book.md)丁\r\n")?
+        check_markup("甲[乙丙](book.md)丁",1,0,"甲","戊[乙丙](book.md)丁")?
+        check_markup("甲**乙丙**丁",3,1,"乙丙","甲**戊**丁")?
+        check_markup("甲**乙丙**丁",0,1,"甲","戊**乙丙**丁")?
+        check_markup("甲[乙](a.md)[乙](b.md)丁",2,3,"乙","甲[乙](a.md)[戊](b.md)丁")?
+        check_markup("甲[&amp;](a.md)丁",1,2,"&","甲[戊](a.md)丁")?
+        check_markup("甲[**乙丙**](a.md)丁",1,3,"乙丙","甲[**戊**](a.md)丁")?
+    }
+}
+
+test "Inline markup cross paragraph replacements preserve both adjacent wrappers" {
+    provide { std.sys.Host, std.os.Libc, ui.WindowHost, ui.desktop.Host.Memory, Sqlite, Files } {
+        let root = visible_fixture()?
+        defer { std.os.remove_all(root) ?? () }
+        let path = "$root/跨段.md"
+        let source = "**甲**乙\n\n丙[丁](d.md)"
+        std.sys.Fs.write(path,std.bytes.of_str(source))?
+        let store = init_store(":memory:")
+        defer close_library(store)
+        let w = workflow(store,path)
+        defer { release_article(mut w.app.article,mut w.win); w.win.close() }
+        drag_markup(mut w,1,1,0,1)
+        assert article_selection(w.app.article,w.app.docs[0].blocks)=="乙\n丙"
+        inline_type(mut w,"戊")
+        article_event(mut w,key_event(115,1))
+        assert std.sys.Fs.read_text(path)?=="**甲**戊[丁](d.md)"
+        article_event(mut w,key_event(97,1))
+        inline_type(mut w,"全选")
+        article_event(mut w,key_event(115,1))
+        assert std.sys.Fs.read_text(path)?=="全选"
+    }
+}
+
+test "Inline markup refuses to cut partial link labels across distinct blocks" {
+    provide { std.sys.Host, std.os.Libc, ui.WindowHost, ui.desktop.Host.Memory, Sqlite, Files } {
+        let root = visible_fixture()?
+        defer { std.os.remove_all(root) ?? () }
+        let path = "$root/跨链接.md"
+        let source = "[甲乙](a.md)\n\n[丙丁](b.md)"
+        std.sys.Fs.write(path,std.bytes.of_str(source))?
+        let store = init_store(":memory:")
+        defer close_library(store)
+        let w = workflow(store,path)
+        defer { release_article(mut w.app.article,mut w.win); w.win.close() }
+        drag_markup(mut w,0,1,1,1)
+        assert article_selection(w.app.article,w.app.docs[0].blocks)=="乙\n丙"
+        inline_type(mut w,"戊")
+        assert !has_edits(w.app) && w.app.notice.contains("选区")
+        article_event(mut w,key_event(127,0))
+        assert draft_text(w.app.writer.draft)==source && w.app.notice.contains("选区")
+        article_event(mut w,key_event(115,1))
+        assert std.sys.Fs.read_text(path)?==source
+    }
+}
+
+test "Inline markup renames shortcut and collapsed links without changing the target on reopen" {
+    provide { std.sys.Host, std.os.Libc, ui.WindowHost, ui.desktop.Host.Memory, Sqlite, Files } {
+        let root = visible_fixture()?
+        defer { std.os.remove_all(root) ?? () }
+        let path = "$root/0.md"
+        std.sys.Fs.write("$root/a.md",std.bytes.of_str("目标 A"))?
+        std.sys.Fs.write("$root/b.md",std.bytes.of_str("目标 B"))?
+        let defs = "\r\n\r\n[文献]: a.md\r\n[文集]: b.md\r\n"
+        for label in ["[文献]","[文献][]","[文献][文献]"] {
+            let store = init_store(":memory:")
+            defer close_library(store)
+            let original = "甲${label}乙$defs"
+            std.sys.Fs.write(path,std.bytes.of_str(original))?
+            let w = workflow(store,root)
+            defer { release_article(mut w.app.article,mut w.win); w.win.close() }
+            assert w.app.docs[w.app.doc].path=="0.md" && w.app.docs[0].blocks[0].link=="a.md"
+            drag_markup(mut w,0,3,0,1)
+            assert article_selection(w.app.article,w.app.docs[0].blocks)=="文献"
+            inline_type(mut w,"新")
+            article_event(mut w,key_event(122,1))
+            assert draft_text(w.app.writer.draft)==original && !has_edits(w.app)
+            article_event(mut w,key_event(27,0))
+            drag_markup(mut w,0,1,0,3)
+            inline_type(mut w,"文集")
+            article_event(mut w,key_event(115,1))
+            assert std.sys.Fs.read_text(path)?=="甲[文集][文献]乙$defs"
+            open_selection(mut w.app,mut w.win,root,"0.md",false)
+            frame(w.app,mut w.win,mut w.scene)
+            assert w.app.docs[0].blocks[0].text=="甲文集乙"
+            place_in_text(mut w,0,"甲".len())
+            assert w.app.docs[w.app.doc].path=="a.md"
+        }
+    }
+}
+
+test "Inline markup typing beside a placeholder for an empty image label stays at the click" {
+    provide { std.sys.Host, std.os.Libc, ui.WindowHost, ui.desktop.Host.Memory, Sqlite, Files } {
+        let original = "甲![](pic.png)乙丙丁"
+        let root = visible_fixture()?
+        defer { std.os.remove_all(root) ?? () }
+        let path = "$root/改写.md"
+        std.sys.Fs.write(path,std.bytes.of_str(original))?
+        let store = init_store(":memory:")
+        defer close_library(store)
+        let w = workflow(store,path)
+        defer { release_article(mut w.app.article,mut w.win); w.win.close() }
+        let shown = w.app.docs[0].blocks[0].text.clone()
+        place_in_text(mut w,0,shown.len()-"丙丁".len())
+        inline_type(mut w,"戊")
+        article_event(mut w,key_event(115,1))
+        assert std.sys.Fs.read_text(path)?=="甲![](pic.png)乙戊丙丁"
+        article_event(mut w,key_event(122,1))
+        assert draft_text(w.app.writer.draft)==original
+    }
+}
+
+test "Inline markup replacing mixed formatting within a label preserves explicit destinations" {
+    provide { std.sys.Host, std.os.Libc, ui.WindowHost, ui.desktop.Host.Memory, Sqlite, Files } {
+        check_markup("甲[**文**献](a.md)乙",1,3,"文献","甲[戊](a.md)乙")?
+        check_markup("甲[文**献**][doc]乙\n\n[doc]: a.md",3,1,"文献","甲[戊][doc]乙\n\n[doc]: a.md")?
+        check_markup("甲[文`献`](a.md \"题\")乙",1,3,"文献","甲[戊](a.md \"题\")乙")?
+        check_markup("甲![文**献**](a.png)乙",1,3,"文献","甲![戊](a.png)乙")?
+        check_markup("甲[**文**献](a.md)[好](b.md)乙",1,3,"文献","甲[戊](a.md)[好](b.md)乙")?
+    }
+}
