@@ -28,7 +28,7 @@ enum Msg {
     Discard
     Follow(str)
     Show(u64)
-    SavedRow(u64)
+    SavedRow(str,str)
     ToggleStar
     Switch(Section)
     AskClear

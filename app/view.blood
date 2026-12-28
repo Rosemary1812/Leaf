@@ -63,7 +63,7 @@ fn saved_rows(mut v: ui.View<Msg>, s: App, p: Palette) {
             v.text_box("name",display_name(item.path),.Fill,.Fixed(21.0),title)
             v.text_box("source","$context   ·   $state",.Fill,.Fixed(20.0),detail)
         }
-        v.on_click(.SavedRow(i))
+        v.on_click(.SavedRow(item.root.clone(),item.path.clone()))
         v.describe(0,item.path)
     }
     if s.saved.is_empty() {

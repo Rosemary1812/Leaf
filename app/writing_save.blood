@@ -60,9 +60,10 @@ priv fn persist_written(mut s: App, mut win: ui.Window, separate: bool) -> bool
         }
         let result = reader.create_document(path,text)
         if result!=.Saved { s.notice = save_problem(result,true); return false }
-        // A pending command indexes the original collection. Do not
-        // retarget that index to the newly created document.
-        if s.leaving is .Some(_) {
+        // These commands still refer to the original collection. Other
+        // commands can continue from the new file, even if Open is cancelled.
+        if s.leaving is .Some(action) && (action is .Show(_) || action is .Neighbour(_) ||
+            action is .Follow(_) || (action is .Travel(_) && !untitled(s))) {
             discard_written(mut s,mut win)
         } else {
             let writer = move s.writer
@@ -115,7 +116,8 @@ fn discard_written(mut s: App, mut win: ui.Window)
 // open/drop messages and window close. A cancelled action keeps the draft.
 priv fn leaves_article(s: App, action: Msg) -> bool {
     match action {
-        .New | .Open(_) | .OpenPath(_) | .Refresh | .SavedRow(_) | .Quit => true
+        .New | .Open(_) | .OpenPath(_) | .SavedRow(_,_) | .Quit => true
+        .Refresh => !s.root.is_empty()
         .Neighbour(back) => if back { s.doc>0 } else { s.doc+1<s.docs.len() }
         .Show(i) => i!=s.doc
         .Travel(back) => if back { !s.trail.is_empty() } else { !s.ahead.is_empty() }

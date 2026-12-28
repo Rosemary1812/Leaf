@@ -1,0 +1,44 @@
+namespace leaf
+
+priv fn press_inline_button(mut w: Workflow, id: ui.Id)
+    needs { ui.WindowHost, ui.desktop.Host, Sqlite, Files, std.sys.Fs, std.sys.Process, std.os.Libc } {
+    let box = w.scene.rect_of(id) ?? ui.Rect.zero()
+    assert box.w>0.0 && box.h>0.0 && box.x>=0.0 && box.x+box.w<=w.app.width
+    for k in [ui.engine.EV_MOVE,ui.engine.EV_DOWN,ui.engine.EV_UP] {
+        article_event(mut w,article_pointer(k,box.x+box.w*0.5,box.y+box.h*0.5))
+    }
+}
+
+test "Inline toolbar New and Save remain clickable through compact and wide layouts" {
+    provide { std.sys.Host, std.os.Libc, ui.WindowHost, ui.desktop.Host.Memory, Sqlite, Files } {
+        let store = init_store(":memory:")
+        defer close_library(store)
+        let w = workflow(store,"")
+        defer { release_article(mut w.app.article,mut w.win); w.win.close() }
+        let bar = toolbar_id()
+        press_inline_button(mut w,bar.child("new"))
+        inline_type(mut w,"春风")
+        for width in [340i32,405,470,520,540,619,620,700,740,820,900,992,1100] {
+            article_event(mut w,article_pointer(ui.engine.EV_RESIZE,width.to_f32(),420.0))
+            let last = 0.0
+            for key in ["sidebar","back","forward","new","open","folder","filename","find",
+                        "favorite","type","night","full","outline","divider","save"] {
+                if w.scene.rect_of(bar.child(key)) is .Some(r) {
+                    assert r.x>=last && r.x+r.w<=w.app.width
+                    last = r.x+r.w
+                }
+            }
+            let label = w.scene.rect_of(bar.child("filename")) ?? ui.Rect.zero()
+            assert label.w>40.0 && (label.x*2.0+label.w-w.app.width).abs()<=4.0
+            press_inline_button(mut w,bar.child("new"))
+            assert w.app.sheet==.Unsaved
+            press_inline_button(mut w,sheet_id().child("choices").child("cancel"))
+            let calls = ui.desktop.MemoryDesktopCtrl.save_calls().len()
+            ui.desktop.MemoryDesktopCtrl.push_save_reply(.None)
+            press_inline_button(mut w,bar.child("save"))
+            assert ui.desktop.MemoryDesktopCtrl.save_calls().len()==calls+1
+            assert w.app.sheet==.Closed && w.app.writer.focused && has_edits(w.app)
+            assert draft_text(w.app.writer.draft)=="春风"
+        }
+    }
+}

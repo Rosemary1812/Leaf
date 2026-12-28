@@ -82,12 +82,7 @@ fn perform(mut s: App, mut win: ui.Window, move msg: Msg)
         }
         .Refresh => reload(mut s, mut win)
         .Show(i) => show_doc(mut s, mut win, i)
-        .SavedRow(i) => {
-            if i >= s.saved.len() { return }
-            let root = s.saved[i].root.clone()
-            let path = s.saved[i].path.clone()
-            open_selection(mut s, mut win, root, path, false)
-        }
+        .SavedRow(root,path) => open_selection(mut s,mut win,root,path,false)
         .Switch(section) => switch_section(mut s, mut win, section)
         .ToggleStar => {
             if untitled(s) { s.notice = "保存文稿后即可收藏。"; return }
