@@ -127,8 +127,6 @@ priv fn leaves_article(s: App, action: Msg) -> bool {
         .Neighbour(back) => if back { s.doc>0 } else { s.doc+1<s.docs.len() }
         .Show(i) => i!=s.doc
         .Travel(back) => if back { !s.trail.is_empty() } else { !s.ahead.is_empty() }
-        .Next(_) => !s.within && !s.query.trim().is_empty() && s.found.is_empty() &&
-            !s.matches.is_empty() && s.matches[0]!=s.doc
         .Follow(link) => {
             let dest = linked_document(s.docs,s.doc,link)
             dest<s.docs.len() && dest!=s.doc

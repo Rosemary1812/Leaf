@@ -1,0 +1,81 @@
+namespace leaf
+
+test "Inline search confirms leaving after edits remove the last local hit" {
+    provide { std.sys.Host, std.os.Libc, ui.WindowHost, ui.desktop.Host.Memory, Sqlite, Files } {
+        let root = visible_fixture()?
+        defer { std.os.remove_all(root) ?? () }
+        std.sys.Fs.write("$root/a.md",std.bytes.of_str("日出之后"))?
+        std.sys.Fs.write("$root/b.md",std.bytes.of_str("日出之前"))?
+        let store = init_store(":memory:")
+        defer close_library(store)
+        let w = workflow(store,root)
+        defer { release_article(mut w.app.article,mut w.win); w.win.close() }
+        article_event(mut w,key_event(107,1))
+        inline_type(mut w,"日出")
+        assert w.app.matches.len()==2 && w.app.found.len()==1 && w.app.doc==0
+        place_in_text(mut w,0,0)
+        article_event(mut w,key_event(97,1))
+        inline_type(mut w,"荷叶")
+        assert draft_text(w.app.writer.draft)=="荷叶" && has_edits(w.app)
+        article_event(mut w,key_event(103,1))
+        assert w.app.doc==0
+        assert has_edits(w.app) && w.app.sheet==.Unsaved
+        assert draft_text(w.app.writer.draft)=="荷叶"
+        assert std.sys.Fs.read_text("$root/a.md")?=="日出之后"
+        perform(mut w.app,mut w.win,.Dismiss)
+        assert w.app.doc==0 && has_edits(w.app)
+        article_event(mut w,key_event(103,1))
+        perform(mut w.app,mut w.win,.SaveLeave)
+        assert w.app.doc==1 && !has_edits(w.app)
+        assert std.sys.Fs.read_text("$root/a.md")?=="荷叶"
+    }
+}
+
+test "Inline switching documents after discarding a draft must show a sibling updated on disk" {
+    provide { std.sys.Host, std.os.Libc, ui.WindowHost, ui.desktop.Host.Memory, Sqlite, Files } {
+        let root = visible_fixture()?
+        defer { std.os.remove_all(root) ?? () }
+        std.sys.Fs.write("$root/a.md",std.bytes.of_str("山"))?
+        std.sys.Fs.write("$root/b.md",std.bytes.of_str("天"))?
+        let store = init_store(":memory:")
+        defer close_library(store)
+        let w = workflow(store,root)
+        defer { release_article(mut w.app.article,mut w.win); w.win.close() }
+        place_in_text(mut w,0,0)
+        inline_type(mut w,"高")
+        std.sys.Fs.write("$root/b.md",std.bytes.of_str("明日天蓝"))?
+        reload(mut w.app,mut w.win)
+        assert has_edits(w.app)
+        perform(mut w.app,mut w.win,.Show(1))
+        assert w.app.sheet==.Unsaved
+        perform(mut w.app,mut w.win,.Discard)
+        if w.app.reload_pending && !has_edits(w.app) {
+            reload(mut w.app,mut w.win)
+        }
+        assert w.app.doc==1
+        assert w.app.docs[1].source=="明日天蓝"
+        assert index_search(store,root,"明日天蓝")==[1u64]
+    }
+}
+
+test "Inline Ctrl G runs saved query against current text" {
+    provide { std.sys.Host, std.os.Libc, ui.WindowHost, ui.desktop.Host.Memory, Sqlite, Files } {
+        let root = visible_fixture()?
+        defer { std.os.remove_all(root) ?? () }
+        let path = "$root/one.md"
+        std.sys.Fs.write(path,std.bytes.of_str("甲乙"))?
+        let store = init_store(":memory:")
+        defer close_library(store)
+        let w = workflow(store,path)
+        defer { release_article(mut w.app.article,mut w.win); w.win.close() }
+        article_event(mut w,key_event(102,1))
+        inline_type(mut w,"丙")
+        assert w.app.within && w.app.found.is_empty()
+        article_event(mut w,key_event(27,0))
+        place_in_text(mut w,0,0)
+        inline_type(mut w,"丙")
+        article_event(mut w,key_event(103,1))
+        assert w.app.within && w.app.found==[0u64]
+        assert !w.app.writer.focused
+    }
+}

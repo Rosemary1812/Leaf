@@ -8,6 +8,7 @@ struct EditRow {
     start: u64
     end: u64
     before: u64
+    prose: bool
 }
 
 struct Writing {
@@ -16,7 +17,6 @@ struct Writing {
     row: Option<EditRow> = .None
     draft: Draft = Draft {}
     dirty: bool = false
-    changed_on_disk: bool = false
 }
 
 fn has_edits(s: App) -> bool { s.writer.dirty }
@@ -115,12 +115,14 @@ priv fn refresh_row(mut s: App, win: ui.Window, range: EditRow, cursor: u64)
 priv fn enter_source(mut s: App, win: ui.Window, index: u64, cursor: u64)
     needs { ui.WindowHost } {
     let b = s.docs[s.doc].blocks[index]
-    let start = b.source_start
-    let end = b.source_end
+    // Blank lines between blocks, including a trailing Enter, have no row
+    // after parsing. Keep their byte positions editable across save and undo.
+    let start = std.num.min(b.source_start,cursor)
+    let end = std.num.max(b.source_end,cursor)
     if start>end || end>draft_text(s.writer.draft).len() { return }
-    let at = std.num.clamp(cursor,start,end)
-    let r = EditRow { index,start,end,before:end }
-    refresh_row(mut s,win,r,at)
+    let prose = b.kind=="para" || b.kind=="heading"
+    let r = EditRow { index,start,end,before:end,prose }
+    refresh_row(mut s,win,r,cursor)
 }
 
 priv fn return_to_text(mut s: App, mut win: ui.Window, cursor: u64)
@@ -138,7 +140,7 @@ priv fn resume_writing(mut s: App, win: ui.Window, cursor: u64) needs { ui.Windo
     start_writing(mut s)
     let blocks = s.docs[s.doc].blocks
     let i: u64 = 0
-    while i+1<blocks.len() && cursor>blocks[i].source_end { i+=1 }
+    while i+1<blocks.len() && cursor>=blocks[i+1].source_start { i+=1 }
     enter_source(mut s,win,i,cursor)
 }
 
@@ -192,7 +194,7 @@ fn insert_written(mut s: App, mut win: ui.Window, text: str)
     // Explicit Select All includes those markers but retains file framing.
     if s.article.whole {
         let source = draft_text(s.writer.draft)
-        let start = if source.starts_with("\u{feff}") { 3u64 } else { 0u64 }
+        let start = if source.starts_with("\u{feff}") && !text.starts_with("\u{feff}") { 3u64 } else { 0u64 }
         let end = source.len()
         if !text.ends_with("\n") && !text.ends_with("\r") {
             if source.ends_with("\r\n") { end-=2 }

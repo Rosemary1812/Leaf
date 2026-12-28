@@ -241,6 +241,9 @@ priv fn display(mut s: App, mut win: ui.Window, index: u64, same: bool, cleared:
 fn show_doc(mut s: App, mut win: ui.Window, index: u64)
     needs { Sqlite, Files, std.sys.Fs, std.os.Libc, ui.WindowHost } {
     if index >= s.docs.len() { return }
+    // Search may resolve its destination only after the active block settles.
+    // Gate the actual document switch, even when the initiating action was Next.
+    if index!=s.doc && pause_for_edits(mut s,.Show(index)) { return }
     read_page(mut s)
     if s.loaded && index != s.doc { remember_jump(mut s) }
     bookmark(s)
@@ -297,13 +300,13 @@ fn open_scoped_selection(mut s: App, mut win: ui.Window, path: str, requested: s
     if !keep_writer { s.writer = Writing {} }
     else {
         s.writer.focused = false
-        s.writer.changed_on_disk = false
         s.writer.row = .None
     }
     s.loaded = false
     s.root = move root
     s.docs = move files
     s.input_bytes = seed.snapshot.bytes
+    s.reload_pending = false
     s.watch_seed = move seed
     s.file_only = !sample && s.watch_seed.snapshot.single is .Some(_)
     if !live { adapt_panels(mut s) }
@@ -321,11 +324,11 @@ fn reload(mut s: App, mut win: ui.Window)
     needs { Sqlite, Files, std.sys.Fs, std.os.Libc, ui.WindowHost } {
     if s.root.is_empty() { return }
     if has_edits(s) {
-        s.writer.changed_on_disk = true
+        s.reload_pending = true
         s.notice = "检测到磁盘变化。修改已保留，保存时会核对原文件。"
         return
     }
-    s.writer.changed_on_disk = false
+    s.reload_pending = false
     let root = s.root.clone()
     let path = s.docs[s.doc].path.clone()
     open_selection(mut s, mut win, root, path, true)

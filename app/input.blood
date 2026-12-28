@@ -99,7 +99,7 @@ fn apply_actions(mut s: App, mut win: ui.Window, mut scene: ui.Scene<Msg>)
             else { Option<ui.Id>.None }
         let previous = s.active
         if start_find {
-            begin_find(mut s, mut win)
+            perform(mut s,mut win,.Find)
         } else {
             perform(mut s, mut win, action.clone())
         }
@@ -108,6 +108,7 @@ fn apply_actions(mut s: App, mut win: ui.Window, mut scene: ui.Scene<Msg>)
         // A field accepts its next edit only after seeing the new value.
         // Several edits may arrive in a single native event batch.
         if action is .Input(_,_) { let _ = scene.step_host_with(s, mut win, draw) }
+        if s.sheet==.Unsaved { continue }
         if focus is .Some(id) {
             ui.dispatch_with(mut scene, mut s, .Focus(id), draw, on)
             if id.is_none() { continue }

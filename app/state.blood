@@ -80,6 +80,7 @@ struct App {
     input_bytes: u64 = 0
     single_shelf: bool = false
     single_outline: bool = false
+    reload_pending: bool = false
     watch_seed: WatchSeed = WatchSeed {}
     outline_y: f32 = 0.0
     section: Section = .Documents

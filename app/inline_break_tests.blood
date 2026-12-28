@@ -1,0 +1,130 @@
+namespace leaf
+
+test "Inline saving after Enter keeps the caret on the new line" {
+    provide { std.sys.Host, std.os.Libc, ui.WindowHost, ui.desktop.Host.Memory, Sqlite, Files } {
+        let root = visible_fixture()?
+        defer { std.os.remove_all(root) ?? () }
+        let path = "$root/one.md"
+        std.sys.Fs.write(path,std.bytes.of_str("甲乙"))?
+        let store = init_store(":memory:")
+        defer close_library(store)
+        let w = workflow(store,path)
+        defer { release_article(mut w.app.article,mut w.win); w.win.close() }
+        place_in_text(mut w,0,0)
+        article_event(mut w,key_event(63275,0))
+        article_event(mut w,key_event(13,0))
+        let before = draft_text(w.app.writer.draft).to_owned()
+        assert before=="甲乙\n\n"
+        article_event(mut w,key_event(115,1))
+        assert std.sys.Fs.read_text(path)?==before
+        inline_type(mut w,"丙")
+        assert draft_text(w.app.writer.draft)=="${before}丙"
+    }
+}
+
+test "Inline press Enter once creates a visible paragraph" {
+    provide { std.sys.Host, std.os.Libc, ui.WindowHost, ui.desktop.Host.Memory, Sqlite, Files } {
+        let root = visible_fixture()?
+        defer { std.os.remove_all(root) ?? () }
+        let path = "$root/稿.md"
+        let original = "甲乙"
+        std.sys.Fs.write(path,std.bytes.of_str(original))?
+        let store = init_store(":memory:")
+        defer close_library(store)
+        let w = workflow(store,path)
+        defer { release_article(mut w.app.article,mut w.win); w.win.close() }
+        place_in_text(mut w,0,3)
+        article_event(mut w,key_event(13,0))
+        inline_type(mut w,"新")
+        article_event(mut w,key_event(27,0))
+        assert w.app.docs[0].blocks.len()==2
+        assert w.app.docs[0].blocks[1].text=="新乙"
+    }
+}
+
+test "Inline Ctrl A and replace in selection preserving file framing" {
+    provide { std.sys.Host, std.os.Libc, ui.WindowHost, ui.desktop.Host.Memory, Sqlite, Files } {
+        let root = visible_fixture()?
+        defer { std.os.remove_all(root) ?? () }
+        let path = "$root/稿.md"
+        let original = "\u{feff}# 甲\n\n乙\n"
+        std.sys.Fs.write(path,std.bytes.of_str(original))?
+        let store = init_store(":memory:")
+        defer close_library(store)
+        let w = workflow(store,path)
+        defer { release_article(mut w.app.article,mut w.win); w.win.close() }
+        place_in_text(mut w,1,0)
+        article_event(mut w,key_event(97,1))
+        insert_written(mut w.app,mut w.win,original)
+        assert draft_text(w.app.writer.draft)==original
+    }
+}
+
+test "Inline long document last block click save" {
+    provide { std.sys.Host, std.os.Libc, ui.WindowHost, ui.desktop.Host.Memory, Sqlite, Files } {
+        let root = visible_fixture()?
+        defer { std.os.remove_all(root) ?? () }
+        let path = "$root/稿.md"
+        let prefix = std.text.repeat("前段。\n\n",640); let original = "${prefix}尾段。"
+        std.sys.Fs.write(path,std.bytes.of_str(original))?
+        let store = init_store(":memory:")
+        defer close_library(store)
+        let w = workflow(store,path)
+        defer { release_article(mut w.app.article,mut w.win); w.win.close() }
+        reveal(mut w.app,w.win,640)
+        w.scene.invalidate()
+        frame(w.app,mut w.win,mut w.scene)
+        place_in_text(mut w,640,3)
+        inline_type(mut w,"声")
+        article_event(mut w,key_event(115,1))
+        assert std.sys.Fs.read_text(path)?=="$prefix尾声段。"
+        assert w.app.article.rows[200].pending
+    }
+}
+
+test "Inline Shift Enter is a hard break and code uses literal CRLF" {
+    provide { std.sys.Host, std.os.Libc, ui.WindowHost, ui.desktop.Host.Memory, Sqlite, Files } {
+        let root = visible_fixture()?
+        defer { std.os.remove_all(root) ?? () }
+        let file = "$root/两行.md"
+        std.sys.Fs.write(file,std.bytes.of_str("上行下行\r\n\r\n~~~\r\n甲乙\r\n~~~\r\n"))?
+        let store = init_store(":memory:")
+        defer close_library(store)
+        let w = workflow(store,file)
+        defer { release_article(mut w.app.article,mut w.win); w.win.close() }
+        place_in_text(mut w,0,"上行".len())
+        article_event(mut w,key_event(13,2))
+        article_event(mut w,key_event(27,0))
+        assert w.app.docs[0].blocks[0].text=="上行\n下行"
+        place_in_text(mut w,1,"甲".len())
+        article_event(mut w,key_event(13,0))
+        inline_type(mut w,"中")
+        article_event(mut w,key_event(115,1))
+        assert std.sys.Fs.read_text(file)?=="上行  \r\n下行\r\n\r\n~~~\r\n甲\r\n中乙\r\n~~~\r\n"
+    }
+}
+
+test "Inline single files and collections remember independent panel preferences" {
+    provide { std.sys.Host, std.os.Libc, ui.WindowHost, ui.desktop.Host.Memory, Sqlite, Files } {
+        let root = visible_fixture()?
+        defer { std.os.remove_all(root) ?? () }
+        let file = "$root/一.md"
+        std.sys.Fs.write(file,std.bytes.of_str("# 甲\n\n乙"))?
+        let store = init_store(":memory:")
+        defer close_library(store)
+        set_pref(store,"window-width",992)
+        let w = workflow(store,file)
+        defer { release_article(mut w.app.article,mut w.win); w.win.close() }
+        assert !w.app.shelf && !w.app.outline && metrics(w.app).column==700.0
+        perform(mut w.app,mut w.win,.ToggleOutline)
+        assert !w.app.shelf && w.app.outline
+        open_selection(mut w.app,mut w.win,root,"",false)
+        assert w.app.shelf && !w.app.outline && metrics(w.app).column==700.0
+        resize_window(mut w.app,mut w.win,560.0,580.0)
+        assert !w.app.shelf && !w.app.outline
+        resize_window(mut w.app,mut w.win,992.0,580.0)
+        assert w.app.shelf && !w.app.outline
+        open_selection(mut w.app,mut w.win,file,"",false)
+        assert !w.app.shelf && w.app.outline
+    }
+}

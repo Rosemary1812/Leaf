@@ -45,7 +45,12 @@ priv fn body_key(mut s: App, mut win: ui.Window, key: ui.KeyIn, mods: ui.Mods) -
     if key is .Backspace || key is .Delete { erase_written(mut s,mut win,key is .Backspace); return true }
     if key is .Enter {
         let newline = draft_newline(s.writer.draft)
-        insert_written(mut s,mut win,newline)
+        // Ordinary Markdown newlines collapse to spaces. A paragraph break
+        // and a hard line break must both remain visible after losing focus.
+        let prose = if s.writer.row is .Some(row) { row.prose } else { true }
+        let text = if !prose { newline.clone() }
+            else if mods.shift { "  $newline" } else { "$newline$newline" }
+        insert_written(mut s,mut win,text)
         return true
     }
     if key is .Tab { insert_written(mut s,mut win,"\t"); return true }
