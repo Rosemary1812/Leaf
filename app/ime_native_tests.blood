@@ -1,0 +1,81 @@
+namespace leaf
+
+// NSTextInputClient uses UTF-16 offsets in the two NSUInteger fields of NSRange.
+@repr(C) @derive(Copy)
+priv struct ImeRange { location: u64, length: u64 = 0 }
+
+extern service ImeFixture {
+    @objc("setShellHandle:") fn bind(view: DropObject, host: u64)
+    @objc("selectedRange") fn selection(view: DropObject) -> ImeRange
+    @objc("setMarkedText:selectedRange:replacementRange:")
+    fn compose(view: DropObject, text: DropObject, selected: ImeRange, replacement: ImeRange)
+    @objc("insertText:replacementRange:") fn commit(view: DropObject, text: DropObject, replacement: ImeRange)
+}
+
+test "macOS inline composition commits before Save and cancels on a paragraph change" {
+    provide { std.sys.Host, std.os.Libc, ui.WindowHost, ui.desktop.Host.Memory, Sqlite, Files, Incoming, DelegateFixture, ImeFixture } {
+        if !(std.os.target() is .MacOs) || (std.sys.Env.var("BLOODSLIDE_MEDIA_TEST") ?? "")!="1" { return }
+        let root = visible_fixture()?
+        defer { std.os.remove_all(root) ?? () }
+        let path = "$root/写作.md"
+        let original = "林风。\n\n山野。"
+        std.sys.Fs.write(path,std.bytes.of_str(original))?
+        let store = init_store(":memory:")
+        defer close_library(store)
+        let pool = Incoming.push()
+        defer Incoming.pop(pool)
+        let s = new_app(store)
+        s.offscreen = true
+        let win = ui.Window.open(s.width,s.height,"Bloodslide",.Light,.Headless { scale:.Scale1x })
+        assert win.is_open()
+        initial_document(mut s,mut win,path)
+        let scene = ui.Scene.open<Msg>(512,s.width,s.height)
+        scene.prefer(.Instant)
+        let w = Workflow { app:move s,win:move win,scene:move scene }
+        defer { release_article(mut w.app.article,mut w.win); w.win.close() }
+
+        // The detached view only sends callbacks to this offscreen host.
+        let delegate = Incoming.autorelease(DelegateFixture.create(mac_class(c"UiAppDelegate")))
+        let item = Incoming.autorelease(DelegateFixture.create(mac_class(c"NSMenuItem")))
+        let view = Incoming.autorelease(DelegateFixture.create(mac_class(c"UiMetalView")))
+        assert view.word!=0
+        bind_reader_menu(delegate,w.win.host_handle())
+        defer incoming_close(delegate.word)
+        ImeFixture.bind(view,w.win.host_handle())
+        defer ImeFixture.bind(view,0)
+        let events = event_buffer()
+        let none = ImeRange { location:0x7fff_ffff_ffff_ffff } // NSNotFound
+        let marked: [u8; 5] = [0u8,0u8,0u8,0u8,0u8]
+        paint(mut w.app,mut w.win,mut w.scene)
+        place_in_text(mut w,0,"林".len())
+        paint(mut w.app,mut w.win,mut w.scene)
+        assert ImeFixture.selection(view).location==1
+
+        // Switch the headless host from its default script to the real inbox.
+        assert w.win.post_event(ui.engine.EV_MODS,0,0,0)
+        ImeFixture.compose(view,mac_text(c"zhong"),ImeRange { location:5 },none)
+        poll_reader(mut w.app,mut w.win,mut w.scene,delegate.word,mut events,0)
+        paint(mut w.app,mut w.win,mut w.scene)
+        assert w.app.article.preedit=="zhong" && !has_edits(w.app)
+        assert std.sys.Fs.read_text(path)?==original
+
+        // One poll must consume the full commit before the menu command.
+        ImeFixture.commit(view,mac_text(c"中的"),none)
+        Incoming.set_tag(item,36)
+        menu_command_cb(delegate,0,item)
+        poll_reader(mut w.app,mut w.win,mut w.scene,delegate.word,mut events,0)
+        paint(mut w.app,mut w.win,mut w.scene)
+        assert w.app.article.preedit.is_empty() && !has_edits(w.app)
+        assert std.sys.Fs.read_text(path)?=="林中的风。\n\n山野。"
+        assert ImeFixture.selection(view).location==3
+
+        ImeFixture.compose(view,mac_text(c"xin"),ImeRange { location:3 },none)
+        poll_reader(mut w.app,mut w.win,mut w.scene,delegate.word,mut events,0)
+        paint(mut w.app,mut w.win,mut w.scene)
+        assert w.app.article.preedit=="xin" && w.win.ime_preedit(mut marked)==3
+        place_in_text(mut w,1,0)
+        paint(mut w.app,mut w.win,mut w.scene)
+        assert w.app.article.preedit.is_empty() && w.win.ime_preedit(mut marked)==0
+        assert !has_edits(w.app)
+    }
+}
