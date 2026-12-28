@@ -29,11 +29,12 @@ blood run tools.main -- benchmark
 | 验收面 | 如何判断 |
 | --- | --- |
 | 阅读与交互 | [事件测试](../app/workflow_tests.blood)按真实布局定位按钮，覆盖选择文集、中文搜索、重复标题、历史跳转、收藏、恢复进度、刷新和清空。文件选择与剪贴板在该组离屏测试中使用模拟服务。 |
-| 编辑与保存 | [保存测试](../reader/save_tests.blood)覆盖中文与换行、连续保存、同名替换、文件删除、只读文件、链接和另存时的同名冲突。手动验证时，修改示例后切换文档，选「取消」核对修改仍在。另存为新文件，在窗口里继续改但不保存。用其他程序改写该文件，再回到 Bloodslide 保存，核对磁盘上的外部改动和窗口里的草稿都保留。 |
+| 编辑与保存 | [保存测试](../reader/save_tests.blood)覆盖中文与换行、连续保存、同名替换、文件删除、只读文件、链接和另存时的同名冲突。[文件属性测试](../reader/save_metadata_tests.blood)核对保存前后的属主、属组和权限，并在 macOS 上检查扩展属性。手动验证时，修改示例后切换文档，选「取消」核对修改仍在。另存为新文件，在窗口里继续改但不保存。用其他程序改写该文件，再回到 Bloodslide 保存，核对磁盘上的外部改动和窗口里的草稿都保留。 |
 | 文件和书库 | [读取测试](../reader/filesystem_tests.blood)和[书库测试](../app/library_tests.blood)使用临时目录与独立库，覆盖旧结构升级、文件与同名目录互换、多窗口索引隔离、链接与异常输入。 |
 | 正文编辑 | [新建与首次保存](../app/inline_new_tests.blood)和[分段](../app/inline_break_tests.blood)通过原生窗口事件验证点选、输入、换行、撤销和保存后继续写。[保存测试](../reader/save_tests.blood)核对原文件身份、内容、外部修改与写入结果。 |
-| 选区与光标 | [拖选替换](../app/inline_markup_tests.blood)会保存并重读链接、粗体、实体和跨段文本。[源码范围](../book/selection_tests.blood)区分同名链接、代码及表格。组合用例遍历 6,078 个选区，所有允许替换的范围都要重新解析并比对显示文字。选区割裂不兼容的标记时保留原文。[保存时的选区](../app/inline_saved_selection_tests.blood)覆盖首次保存、取消、同名和外部改动冲突、文集刷新及粘贴后拆段。[上下键](../app/inline_offsets_tests.blood)跨越短段后应回到原来的列，按住 Shift 仍保持选区方向。[窄窗工具栏](../app/inline_toolbar_tests.blood)连续改变窗口宽度，核对按钮、标题与未保存提示。 |
-| 中文输入 | [输入事件](../app/inline_ime_tests.blood)覆盖预编辑、选区和取消。macOS 开启媒体测试后还在[离屏 AppKit 文本视图](../app/ime_native_tests.blood)上按顺序提交中文并保存。[光标测试](../app/inline_offsets_tests.blood)对比点击、跨段拖选、输入和缩放后的字形位置，覆盖中文标点、英文和组合字符。候选窗位置、真实输入法和系统剪贴板需要单独交互验收。 |
+| 选区与光标 | [拖选替换](../app/inline_markup_tests.blood)会保存并重读链接、粗体、实体和跨段文本。把链接名改成另一个已有的引用名，重开文集再点击，应仍能跳转到原来的文件。[源码范围](../book/selection_tests.blood)区分同名链接、代码及表格。组合用例遍历 6,078 个选区，所有允许替换的范围都要重新解析并比对显示文字。选区割裂不兼容的标记时保留原文。[保存时的选区](../app/inline_saved_selection_tests.blood)覆盖首次保存、取消、同名和外部改动冲突、文集刷新及粘贴后拆段。[上下键](../app/inline_offsets_tests.blood)跨越短段后应回到原来的列，按住 Shift 仍保持选区方向。[窄窗工具栏](../app/inline_toolbar_tests.blood)连续改变窗口宽度，核对按钮、标题与未保存提示。 |
+| 段落边界 | [跨段编辑](../app/inline_boundary_tests.blood)覆盖正反向拖选、退格、向前删除和剪切。选区夹有不可见的引用定义时，修改应被阻止，原文和跳转目标都保留。另核对代码块中按回车只换一行，正文中按回车正常分段。 |
+| 中文输入 | [输入事件](../app/inline_ime_tests.blood)覆盖预编辑、选区和取消。macOS 开启媒体测试后还在[离屏 AppKit 文本视图](../app/ime_native_tests.blood)上按顺序提交中文并保存。输入拼音时点新建，在确认框里直接保存或取消后再保存，文件只应包含已上屏的文字。[光标测试](../app/inline_offsets_tests.blood)对比点击、跨段拖选、输入和缩放后的字形位置，覆盖中文标点、英文和组合字符。候选窗位置、真实输入法和系统剪贴板需要单独交互验收。 |
 | 图像与长文 | 启用 `BLOODSLIDE_MEDIA_TEST=1` 后使用真实渲染后端。[图像测试](../app/media_window_tests.blood)检查图片更新、图表和窄窗。[长文测试](../app/anchor_window_tests.blood)让目标之前的内容增高超过 300 逻辑点，再检查目标标题仍距正文顶部 20 逻辑点，允许 1 点绘制误差。 |
 | 三端归档 | 在含空格和中文的不同路径重新解压，启动归档内程序，检查三幅场景 PNG 有效且内容不同。真实窗口分别验证翻页、篇内查找、文集搜索、收藏和字号。[系统剪贴板回归](../app/incoming_window_tests.blood)检查正文粘贴中文、保存后读回、新建、剪切和撤销。仅使用 GitHub 托管的临时桌面和示例文本。 |
 | Windows x64 | 检查 PerMonitorV2、居中、滚轮累积和 ZIP 文件清单。向测试窗口发送系统文件拖放消息，验证中文文件、目录和多选处理。[独立进程](../tools/windows_acceptance.blood)打开中文文件，确认标题、大小窗口图标和消息响应，按 End 后正常关闭，重新读取进度和窗口偏好。 |

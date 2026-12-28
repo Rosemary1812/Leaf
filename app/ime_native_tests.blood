@@ -77,5 +77,29 @@ test "macOS inline composition commits before Save and cancels on a paragraph ch
         paint(mut w.app,mut w.win,mut w.scene)
         assert w.app.article.preedit.is_empty() && w.win.ime_preedit(mut marked)==0
         assert !has_edits(w.app)
+
+        for accept in [false,true] {
+            ImeFixture.commit(view,mac_text(c"青"),none)
+            ImeFixture.compose(view,mac_text(c"xin"),ImeRange { location:3 },none)
+            poll_reader(mut w.app,mut w.win,mut w.scene,delegate.word,mut events,0)
+            paint(mut w.app,mut w.win,mut w.scene)
+            assert w.app.article.preedit=="xin" && w.win.ime_preedit(mut marked)==3
+            Incoming.set_tag(item,38)
+            menu_command_cb(delegate,0,item)
+            poll_reader(mut w.app,mut w.win,mut w.scene,delegate.word,mut events,0)
+            paint(mut w.app,mut w.win,mut w.scene)
+            assert w.app.sheet==.Unsaved && has_edits(w.app)
+            assert w.app.article.preedit.is_empty() && w.win.ime_preedit(mut marked)==0
+            assert w.win.post_event(ui.engine.EV_KEY,0,if accept { 13 } else { 27 },0)
+            if !accept {
+                Incoming.set_tag(item,36)
+                menu_command_cb(delegate,0,item)
+            }
+            poll_reader(mut w.app,mut w.win,mut w.scene,delegate.word,mut events,0)
+            paint(mut w.app,mut w.win,mut w.scene)
+            assert w.app.sheet==.Closed && !has_edits(w.app) && untitled(w.app)==accept
+            let prefix = if accept { "青青" } else { "青" }
+            assert std.sys.Fs.read_text(path)?=="林中的风。\n\n$prefix山野。"
+        }
     }
 }

@@ -46,7 +46,7 @@ fn put_clipboard(mut s: App, win: ui.Window, text: str) needs { ui.WindowHost } 
 
 fn perform(mut s: App, mut win: ui.Window, move msg: Msg)
     needs { Sqlite, Files, std.sys.Fs, std.os.Libc, ui.WindowHost, ui.desktop.Host, std.sys.Process } {
-    if pause_for_edits(mut s,msg) { return }
+    if pause_for_edits(mut s,mut win,msg) { return }
     if s.writer.focused && !(msg is .ArticleDrag(_,_) || msg is .Scrollbar(_) || msg is .Page(_) ||
         msg is .Scroll(_) || msg is .Copy || msg is .CopyCode(_) || msg is .SelectAll || msg is .Save ||
         msg is .SaveAs || msg is .Dismiss || msg is .Discard || msg is .SaveLeave || msg is .Quit) {

@@ -128,11 +128,12 @@ priv fn leaves_article(s: App, action: Msg) -> bool {
     }
 }
 
-fn pause_for_edits(mut s: App, action: Msg) -> bool {
+fn pause_for_edits(mut s: App, mut win: ui.Window, action: Msg) -> bool needs { ui.WindowHost } {
     if s.sheet==.Unsaved {
         return !(action is .Escape || action is .Dismiss || action is .SaveLeave || action is .Discard)
     }
     if has_edits(s) && leaves_article(s,action) {
+        end_composition(mut s,mut win)
         s.leaving = .Some(action.clone())
         s.sheet = .Unsaved
         return true

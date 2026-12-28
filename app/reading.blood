@@ -269,7 +269,7 @@ fn show_doc(mut s: App, mut win: ui.Window, index: u64)
     if index >= s.docs.len() { return }
     // Search may resolve its destination only after the active block settles.
     // Gate the actual document switch, even when the initiating action was Next.
-    if index!=s.doc && pause_for_edits(mut s,.Show(index)) { return }
+    if index!=s.doc && pause_for_edits(mut s,mut win,.Show(index)) { return }
     read_page(mut s)
     if s.loaded && index != s.doc { remember_jump(mut s) }
     bookmark(s)
