@@ -18,6 +18,8 @@ struct SaveRename {
 }
 
 pub extern service SaveHost {
+    @target(os = "linux", os = "macos")
+    fn set_owner(fd: i32, uid: u32, gid: u32) -> i32 = "fchown"
     @target(os = "macos")
     fn copy_meta(original: i32, staged: i32, state: u64, flags: u32) -> i32 = "fcopyfile"
 

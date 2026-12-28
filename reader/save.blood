@@ -42,12 +42,22 @@ priv fn publish(dir: std.os.DirFd, name: str, before: Option<SaveOriginal>, sour
     defer std.os.close_quiet(move fd)
     defer { if published.is_none() { discard_temp(dir,tmp,fd) } }
     std.os.write_all(fd,source)?
-    if !std.os.windows() && before is .Some(old) {
+    if std.os.target() is .Linux | .MacOs && before is .Some(old) {
+        let original = old.file.fstat()?
+        if std.sys.stat_meta(original)!=old.stat { return .Conflict }
+        let uid = std.sys.stat_uid(original)
+        let gid = std.sys.stat_gid(original)
+        let created = fd.fstat()?
+        if std.sys.stat_uid(created)!=uid || std.sys.stat_gid(created)!=gid {
+            if SaveHost.set_owner(fd.borrow().raw_fd(),uid,gid)!=0 { return .ReadOnly }
+        }
         if std.os.target() is .MacOs {
             // COPYFILE_ACL | COPYFILE_XATTR only. Keep the edited data and its new mtime.
             if SaveHost.copy_meta(old.file.raw_fd(),fd.borrow().raw_fd(),0,5)!=0 { return .ReadOnly }
         }
         std.os.fchmod(fd.borrow().raw_fd(), (old.stat.mode & 511).to_u32())?
+        let applied = fd.fstat()?
+        if std.sys.stat_uid(applied)!=uid || std.sys.stat_gid(applied)!=gid { return .ReadOnly }
     }
     std.os.sync(fd)?
     let staged = std.sys.Fs.stat_fd(fd)?

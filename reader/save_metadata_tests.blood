@@ -63,3 +63,51 @@ test "Save metadata leaves the original in place when macOS denies access to its
         assert metadata_command("/usr/bin/xattr",["-p",key.clone(),file.clone()])?.stdout.trim()=="keep"
     }
 }
+
+test "Save metadata preserves POSIX owner, group and permissions across replacements" {
+    if std.os.windows() { return }
+    provide { std.sys.Host, std.os.Libc, SaveHost } {
+        let root = fixture_dir()?
+        defer { std.os.remove_all(root) ?? () }
+        let file = "$root/notes.md"
+        fixture_file(file,"one")?
+        let original = std.sys.stat_gid(std.os.lstat(file)?)
+        let groups = metadata_command("/usr/bin/id",["-G"])?
+        for group in groups.stdout.trim().split(" ") {
+            if group!="$original" && metadata_command("/usr/bin/chgrp",[group.clone(),file.clone()])?.status is .Code(0) { break }
+        }
+        assert metadata_command("/bin/chmod",["0640",file.clone()])?.status is .Code(0)
+        let before = std.os.lstat(file)?
+        assert save_document(file,true,"notes.md","one","two") is .Saved
+        assert save_document(root,false,"notes.md","two","three") is .Saved
+        let after = std.os.lstat(file)?
+        assert std.sys.stat_uid(after)==std.sys.stat_uid(before)
+        assert std.sys.stat_gid(after)==std.sys.stat_gid(before)
+        assert std.sys.stat_mode(after)==std.sys.stat_mode(before)
+        assert std.sys.Fs.read_text(file)?=="three"
+    }
+}
+
+test "Save metadata refuses an inaccessible inherited group and still allows Save As" {
+    if !std.os.macos() { return }
+    provide { std.sys.Host, std.os.Libc, SaveHost } {
+        let root = fixture_dir()?
+        defer { std.os.remove_all(root) ?? () }
+        let file = "$root/notes.md"
+        fixture_file(file,"one")?
+        let before = std.os.lstat(file)?
+        let inherited = std.sys.stat_gid(before)
+        let group = std.os.current_egid() ?? return
+        if inherited==group { return }
+        // /private/tmp may pass down a group the current user cannot assign.
+        assert metadata_command("/usr/bin/chgrp",["$group",root.clone()])?.status is .Code(0)
+        let probe = "$root/probe"
+        fixture_file(probe,"probe")?
+        if metadata_command("/usr/bin/chgrp",["$inherited",probe.clone()])?.status is .Code(0) { return }
+        assert save_document(file,true,"notes.md","one","two") is .ReadOnly
+        assert std.sys.Fs.read_text(file)?=="one" && std.sys.Fs.list(root)?.len()==2
+        assert std.sys.stat_meta(std.os.lstat(file)?)==std.sys.stat_meta(before)
+        assert create_document("$root/copy.md","two") is .Saved
+        assert std.sys.Fs.read_text("$root/copy.md")?=="two"
+    }
+}
