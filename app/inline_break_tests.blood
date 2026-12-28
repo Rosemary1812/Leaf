@@ -215,3 +215,52 @@ test "Inline Delete joins adjacent paragraphs and a trailing Enter is reversible
         assert draft_text(w.app.writer.draft)==original && !has_edits(w.app)
     }
 }
+
+test "Inline arrow enters the empty paragraph between two breaks" {
+    provide { std.sys.Host, std.os.Libc, ui.WindowHost, ui.desktop.Host.Memory, Sqlite, Files } {
+        let root = visible_fixture()?
+        defer { std.os.remove_all(root) ?? () }
+        let file = "$root/段间.md"
+        let store = init_store(":memory:")
+        defer close_library(store)
+        let w = workflow(store,"")
+        defer { release_article(mut w.app.article,mut w.win); w.win.close() }
+        article_event(mut w,key_event(110,1))
+        inline_type(mut w,"甲")
+        article_event(mut w,key_event(13,0))
+        article_event(mut w,key_event(13,0))
+        assert w.app.article.focus.block==2
+        inline_type(mut w,"丙")
+        article_event(mut w,key_event(63234,0))
+        article_event(mut w,key_event(63234,0))
+        inline_type(mut w,"乙")
+        assert draft_text(w.app.writer.draft)=="甲\n\n乙\n\n丙"
+        ui.desktop.MemoryDesktopCtrl.push_save_reply(.Some(file.clone()))
+        article_event(mut w,key_event(115,1))
+        assert std.sys.Fs.read_text(file)?=="甲\n\n乙\n\n丙"
+    }
+}
+
+test "Inline breaking at a paragraph start leaves an editable row above it" {
+    provide { std.sys.Host, std.os.Libc, ui.WindowHost, ui.desktop.Host.Memory, Sqlite, Files } {
+        let root = visible_fixture()?
+        defer { std.os.remove_all(root) ?? () }
+        let file = "$root/段首.md"
+        let store = init_store(":memory:")
+        defer close_library(store)
+        std.sys.Fs.write(file,std.bytes.of_str("\u{feff}甲\r\n\r\n丙\r\n"))?
+        let w = workflow(store,file)
+        defer { release_article(mut w.app.article,mut w.win); w.win.close() }
+        place_in_text(mut w,1,0)
+        article_event(mut w,key_event(13,0))
+        article_event(mut w,key_event(63234,0))
+        inline_type(mut w,"乙")
+        assert draft_text(w.app.writer.draft)=="\u{feff}甲\r\n\r\n乙\r\n\r\n丙\r\n"
+        place_in_text(mut w,0,0)
+        article_event(mut w,key_event(13,0))
+        article_event(mut w,key_event(63234,0))
+        inline_type(mut w,"首")
+        article_event(mut w,key_event(115,1))
+        assert std.sys.Fs.read_text(file)?=="\u{feff}首\r\n\r\n甲\r\n\r\n乙\r\n\r\n丙\r\n"
+    }
+}

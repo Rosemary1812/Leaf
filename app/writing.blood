@@ -41,7 +41,11 @@ priv fn source_position(s: App, point: Position) -> Option<u64> {
         if point.byte>r.end-r.start { return .None }
         return .Some(r.start+point.byte)
     }
-    let range = book.source_range(d.source,d.blocks,point.block,point.byte)?
+    if point.block>=d.blocks.len() { return .None }
+    let b = d.blocks[point.block]
+    let range = if b.kind=="para" && point.byte==0 && b.source_start==b.source_end {
+        book.SourceRange { start:b.source_start, end:b.source_end, caret:b.source_start }
+    } else { book.source_range(d.source,d.blocks,point.block,point.byte)? }
     if active is .Some(r) && range.caret>=r.before { return .Some(range.caret-r.before+r.end) }
     .Some(range.caret)
 }
@@ -149,27 +153,44 @@ priv fn writing_point(s: App) -> Option<u64> {
     source_position(s,s.article.focus)
 }
 
-// A Markdown parser omits empty paragraphs. Give a newly typed blank
-// line a temporary body row so a preceding heading can render immediately.
-priv fn empty_line(d: Document, i: u64, cursor: u64) -> bool {
-    if cursor==0 || cursor<=d.blocks[i].source_end || cursor>d.source.len() { return false }
-    let prev = d.source.byte(cursor-1)
-    if prev!=10 && prev!=13 { return false }
-    cursor==d.source.len() || d.source.byte(cursor)==10 || d.source.byte(cursor)==13
+priv fn after_break(source: str, at: u64, limit: u64) -> u64 {
+    if at>=limit { return at }
+    if source.byte(at)==10 { return at+1 }
+    if source.byte(at)!=13 { return at }
+    if at+1<limit && source.byte(at+1)==10 { at+2 } else { at+1 }
+}
+
+// Markdown omits empty paragraphs. Restore only the gap being edited,
+// including the row above a split at the beginning of a paragraph.
+priv fn edit_gap(mut d: Document, cursor: u64) -> bool {
+    let i = 0u64
+    while i<d.blocks.len() && cursor>d.blocks[i].source_end { i+=1 }
+    let trailing = i==d.blocks.len()
+    let limit = if trailing { d.source.len() } else { d.blocks[i].source_start }
+    if cursor>limit { return false }
+    let pos = if i!=0 { d.blocks[i-1].source_end }
+        else if d.source.starts_with("\u{feff}") { 3u64 } else { 0u64 }
+    let n = 0u64
+    while pos<limit && d.blocks.len()<4096 {
+        let first = after_break(d.source,pos,limit)
+        let next = after_break(d.source,first,limit)
+        if first==pos || next==first || (i!=0 && !trailing && next==limit) { break }
+        let at = if i==0 { pos } else { next }
+        let blank = book.Block { kind:"para", source_start:at, source_end:at }
+        d.blocks.insert(i+n,move blank) ?? ()
+        n+=1
+        pos=next
+    }
+    n!=0
 }
 
 priv fn resume_writing(mut s: App, mut win: ui.Window, cursor: u64, reflow: bool = false)
     needs { ui.WindowHost, std.sys.Fs, std.os.Libc, Files, Sqlite } {
     start_writing(mut s)
+    if edit_gap(mut s.docs[s.doc],cursor) || reflow { layout_written(mut s,mut win) }
     let blocks = s.docs[s.doc].blocks
     let i: u64 = 0
     while i+1<blocks.len() && cursor>=blocks[i+1].source_start { i+=1 }
-    if empty_line(s.docs[s.doc],i,cursor) {
-        let blank = book.Block { kind:"para", source_start:cursor, source_end:cursor }
-        s.docs[s.doc].blocks.insert(i+1,move blank) ?? ()
-        i+=1
-        layout_written(mut s,mut win)
-    } else if reflow { layout_written(mut s,mut win) }
     enter_source(mut s,win,i,cursor)
 }
 
