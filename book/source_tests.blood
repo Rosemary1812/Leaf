@@ -167,3 +167,30 @@ test "source positions never go backwards at partially resolved emphasis and rep
         }
     }
 }
+
+test "source positions keep clicks beside empty image labels in the matching text" {
+    let line = "甲![](pic.png)乙丙丁"
+    expect_origin(line,0,"",line,"甲![](pic.png)乙","甲图片乙")
+    expect_origin(line,0,"",line,"甲![](pic.png)","甲图片")
+    let prefix = "![](path/photo.png)甲![](pic.png)乙丙"
+    expect_origin(prefix,0,"",prefix,"![](path/photo.png)甲![](pic.png)乙","photo.png甲图片乙")
+    let before = "### "
+    let heading = "${before}![](pic.png)甲乙"
+    expect_origin(heading,0,"",heading,"${before}![](pic.png)甲","图片甲")
+    let table = "| 列 | 列 |\n| --- | --- |\n"
+    let row = "| 甲 | ![](pic.png)乙丙 |"
+    expect_origin("$table$row",1,table,row,"| 甲 | ![](pic.png)乙","甲\t图片乙")
+}
+
+test "source positions place a click inside generated image text in the empty alt" {
+    let line = "甲![](pic.png)"
+    expect_origin(line,0,"",line,"甲","甲")
+    expect_origin(line,0,"",line,"甲![","甲图")
+    expect_origin(line,0,"",line,line,"甲图片")
+    let empty = "![](path/photo.png)"
+    expect_origin(empty,0,"",empty,"![","pho")
+    let nested = "![![](inner.png)](outer.png)甲乙"
+    expect_origin(nested,0,"",nested,"![![](inner.png)](outer.png)甲","outer.png甲")
+    let expr = "甲![](pic.png)\x24x^2\x24乙丙"
+    expect_origin(expr,0,"",expr,"甲![](pic.png)\x24x^2\x24乙","甲图片x2乙")
+}

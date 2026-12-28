@@ -186,6 +186,8 @@ priv struct InlScratch {
     priv locate: bool = false
     priv decoded: Vec<DecodedRange> = []
     priv markers: Vec<u64> = []
+    priv implicit_labels: Vec<Span> = []
+    priv image_sources: Vec<Span> = []
 }
 
 priv fn inl_scratch_new() -> InlScratch {

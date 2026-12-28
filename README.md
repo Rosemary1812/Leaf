@@ -83,12 +83,13 @@
 
 - 正文中按 **Enter** 分段，上一段随即恢复排版。**Shift+Enter** 在段内换行。代码块中的 Enter 保留为普通换行。
 - **Ctrl+Z** 撤销，**Ctrl+Shift+Z** 重做。Mac 上用 ⌘ 代替 Ctrl。保存后依然可以撤销，需再次保存才会改动文件。
-- 拖选链接文字或粗体文字后可以直接替换。选区只覆盖部分格式、无法安全保留标记时，会提示你点进段落编辑源码。
+- 拖选链接文字或粗体文字后可以直接替换。给简写引用链接改名时，会补上原来的引用名，例如把 `[地图]` 改为 `[路线图][地图]`，跳转目标保持不变。
+- 选区截断格式标记时，可以点进段落直接改源码。若两段之间有隐藏的链接定义等内容，编辑器会保留原文并提示分段修改。
 - **Ctrl+S（Mac 上按 ⌘S）** 保存当前文件。新文稿首次保存和内置示例都需要选择新文件名。
 - **Ctrl+Shift+S（⇧⌘S）** 只创建新文件，不能覆盖同名文件。保存时如果检测到原文件已被修改、替换或删除，请用这个快捷键另存。
 - 切换文档、重新加载或退出时，若有未保存的修改，请选择「保存」「不保存」或「取消」。选「取消」会留在当前文档，保留修改。
 
-**Editing and saving** · Click a paragraph to edit its Markdown, or press Ctrl+N (⌘N on Mac) for a blank document. Press Enter to start a paragraph or Esc to restore formatting and keep your edits in the window. Press Ctrl+S (⌘S on Mac) to save. Ctrl+Shift+S (⇧⌘S) creates a new file only. Undo and redo remain available after saving. A selection that would split incompatible Markdown markers is left unchanged. Click a paragraph to edit the markers directly.
+**Editing and saving** · Click a paragraph to edit its Markdown, or press Ctrl+N (⌘N on Mac) for a blank document. Press Enter to start a paragraph or Esc to restore formatting and keep your edits in the window. Press Ctrl+S (⌘S on Mac) to save. Ctrl+Shift+S (⇧⌘S) creates a new file only. Undo and redo remain available after saving. Renaming a shortcut link keeps its original reference ID. Edit paragraphs separately when they contain hidden definitions between them. Click a paragraph to edit the Markdown directly if a selection would split formatting markers.
 
 Save a copy for built-in samples or if Bloodslide detects that another program changed, replaced or deleted the original. Choose Cancel (取消) when switching documents, reloading or quitting to keep editing. Use nonblank UTF-8 `.md` or `.markdown` files up to 1 MiB each.
 
@@ -128,7 +129,7 @@ Save a copy for built-in samples or if Bloodslide detects that another program c
 
 仅支持打开和保存 UTF-8 `.md` 和 `.markdown` 文件，内容不能为空或只含空白。跳过隐藏项、符号链接、多重硬链接、非普通文件、含 NUL 或过大的文件。不接受点开头的路径分量、上级目录或文件系统根目录。在 Windows 上，隐藏属性的过滤范围从选中的文件或文件夹开始，上级目录可以带隐藏属性。单篇 1 MiB，扫描合计 16 MiB，最多 256 篇、12 层子目录和 4096 个目录项。Windows 扫描逐项累计，隐藏项与非文档也计入目录项总数。以 UTF-8 计，Windows 文件名和每一级目录名上限均为 255 字节，绝对路径上限为 4096 字节。文本块与表格单元格合计每篇上限 4096 个，文集上限 65536 个。
 
-保存原文需要文件和所在目录可写。Bloodslide 先在同一目录写入临时文件，核对原文件后再替换。保存后会复核写入的内容。macOS 会复制自定义访问控制列表和扩展属性，复制失败时保留原文件。其他平台的扩展属性与自定义访问控制列表可能改变。macOS 和 Linux 上另存为需要目标文件系统支持硬链接。
+保存原文需要文件和所在目录可写。Bloodslide 先在同一目录写入临时文件，核对原文件后再替换。保存后会复核写入的内容。macOS 和 Linux 会保留原文件的属主和属组，macOS 还会复制自定义访问控制列表和扩展属性。系统不允许保留这些信息时，原文件和草稿都会保留，可以另存为新文件。其他平台的扩展属性与自定义访问控制列表可能改变。macOS 和 Linux 上另存为需要目标文件系统支持硬链接。
 
 有未保存的修改时，Bloodslide 暂停自动刷新。单篇模式只监测选中的文件，图片单独变化时按 Ctrl+R。目录模式监测文集、子目录和本地位图。遇到连续文件通知时，从首条通知起最多等 500 毫秒就安排比对文档和图片的元数据。系统通知不可用时每 500 毫秒主动检查。文件保存期间暂时读不到有效内容时，阅读器保留上一版。如果当前文章已删除且文集还有其他文档，会切到第一篇并提示。载入和索引在主线程完成，大文集可能短暂停顿。
 

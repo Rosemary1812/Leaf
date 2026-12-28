@@ -688,6 +688,9 @@ priv fn close_bracket(s: [u8], at: u64, mut last_link: u64, mut tr: TextRun, mut
     }
     let .Some(found) = resolve_target(s, b.at, at, mut sc) else { return .None }
     let (target, end) = found
+    if sc.locate && target.origin is .Document && (end == at + 1 || end == at + 3) {
+        sc.implicit_labels.push(Span { start:b.at, end:at+1 })
+    }
     tr_flush(mut tr, mut sc.toks)
     if b.kind is .Link { last_link = at }
     else {
@@ -696,11 +699,16 @@ priv fn close_bracket(s: [u8], at: u64, mut last_link: u64, mut tr: TextRun, mut
         // text. Only the outer target is observable in either renderer.
         if b.token + 1 < sc.toks.len() && sc.toks[b.token + 1] is .Open { slot } &&
             sc.links[slot].kind is .Image && sc.toks[sc.toks.len() - 1] is .Close { slot: last } && last == slot {
+            if sc.locate {
+                let n = sc.image_sources.len()
+                sc.image_sources[n-1] = Span { start:b.at-1, end }
+            }
             sc.links[slot].target = target
             sc.toks[b.token] = .Open { slot }
             sc.toks[b.token + 1] = .TextSrc { st: 0, en: 0 }
             return .Some(end)
         }
+        if sc.locate { sc.image_sources.push(Span { start:b.at-1, end }) }
     }
     let slot = sc.links.len()
     sc.links.push(Link { kind: b.kind, target })

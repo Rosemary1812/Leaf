@@ -50,6 +50,7 @@ pub struct DisplayOffset {
     pub at: u64
     pub scope: u64 = 0
     pub outside: Option<u64> = .None
+    pub reference: Option<Span> = .None
 }
 
 priv fn tag_count(head: u64, tags: Vec<TagNode>) -> u64 {
@@ -61,11 +62,14 @@ priv fn tag_count(head: u64, tags: Vec<TagNode>) -> u64 {
     n
 }
 
-priv fn visible_offset(mut sc: InlScratch, data: [u8], length: u64, offset: u64, edge: DisplayEdge)
+priv fn visible_offset(mut sc: InlScratch, data: [u8], length: u64, offset: u64, edge: DisplayEdge,
+                       empty_alt: [u8] -> u64)
     -> Option<DisplayOffset> {
     if offset > length { return .None }
     sc.decoded.clear()
     sc.markers.clear()
+    sc.implicit_labels.clear()
+    sc.image_sources.clear()
     sc.locate = true
     let parsed = inl_parse_into(data,mut sc)
     sc.locate = false
@@ -75,6 +79,9 @@ priv fn visible_offset(mut sc: InlScratch, data: [u8], length: u64, offset: u64,
     }
     let pos: u64 = 0
     let marker: u64 = 0
+    let image_index: u64 = 0
+    let depth: u64 = 0
+    let alt_start: u64 = 0
     let result: Option<DisplayOffset> = .None
     let outside: Option<u64> = if offset==0 { .Some(0u64) }
         else if offset==length { .Some(data.len) } else { .None }
@@ -89,6 +96,7 @@ priv fn visible_offset(mut sc: InlScratch, data: [u8], length: u64, offset: u64,
         let opens: u64 = 0
         let closes: u64 = 0
         let wrapped = false
+        let image: Option<Span> = .None
         match tok {
             .TextSrc { st,en } | .Html { st,en } | .AutoUri { st,en } |
             .AutoEmail { st,en } | .AutoAddr { st,en } | .AutoWww { st,en } => {
@@ -119,8 +127,27 @@ priv fn visible_offset(mut sc: InlScratch, data: [u8], length: u64, offset: u64,
                 origin = sc.markers[marker]
                 marker += 1
             }
-            .Open { .. } => opens = 1
-            .Close { .. } => closes = 1
+            .Open { slot } => {
+                opens = 1
+                if sc.links[slot].kind is .Image {
+                    if depth==0 { alt_start = pos }
+                    depth+=1
+                }
+            }
+            .Close { slot } => {
+                closes = 1
+                let link = sc.links[slot]
+                if link.kind is .Image {
+                    depth-=1
+                    let span = sc.image_sources[image_index]
+                    image_index+=1
+                    if depth==0 && pos==alt_start {
+                        image = .Some(span)
+                        n = if span.start==0 && link.target.safe { empty_alt(link_dest(data,sc,link.target)) }
+                            else { empty_alt(b"") }
+                    }
+                }
+            }
         }
         if !(edge is .Caret) {
             for _ in 0..closes { scope = stack.pop() ?? return .None }
@@ -129,7 +156,10 @@ priv fn visible_offset(mut sc: InlScratch, data: [u8], length: u64, offset: u64,
         if wrapped && !(edge is .Caret) { serial+=1; current=serial }
         if n>0 && offset>=pos && offset<=pos+n {
             let at = if tok is .TextPool { st,en } { pooled_offset(sc,st,en,st+(offset-pos),edge)? }
-                else { origin+(offset-pos) }
+                else if image is .Some(s) {
+                    if offset==pos { s.start } else if offset==pos+n { s.end }
+                    else if edge is .Caret { s.start+2 } else { return .None }
+                } else { origin+(offset-pos) }
             // Splitting a literal delimiter run inside a wrapper can turn
             // its surviving bytes into a new closing tag on the next parse.
             if current!=0 && offset>pos && offset<pos+n && at>0 && at<data.len && data[at-1]==data[at] {
@@ -153,7 +183,15 @@ priv fn visible_offset(mut sc: InlScratch, data: [u8], length: u64, offset: u64,
     if offset==length && edge is .Start { return .Some(DisplayOffset { at:data.len }) }
     if offset==0 && edge is .End { return .Some(DisplayOffset { at:0 }) }
     let found = result?
-    if found.scope!=0 { found.outside = outside }
+    if found.scope!=0 {
+        found.outside = outside
+        for span in sc.implicit_labels {
+            if span.start<found.at && found.at<span.end {
+                found.reference = .Some(span)
+                break
+            }
+        }
+    }
     .Some(found)
 }
 
@@ -169,14 +207,17 @@ priv fn pipe_origin(data: [u8], at: u64) -> u64 {
 
 /// Map a visible byte boundary into the normalized Markdown source.
 pub fn Inlines.display_offset(mut sc: Inlines, data: [u8], length: u64, offset: u64, cell: bool,
-                              edge: DisplayEdge) -> Option<DisplayOffset> {
+                              edge: DisplayEdge, empty_alt: [u8] -> u64) -> Option<DisplayOffset> {
     if cell && std.bytes.find_byte(data,0,data.len,92) != data.len {
         sc.cell_unesc.clear()
         unescape_pipes_into(mut sc.cell_unesc,data,0,data.len)
-        let result = visible_offset(mut sc.inl,sc.cell_unesc.view_of(),length,offset,edge)?
+        let result = visible_offset(mut sc.inl,sc.cell_unesc.view_of(),length,offset,edge,empty_alt)?
         result.at = pipe_origin(data,result.at)
         if result.outside is .Some(at) { result.outside = .Some(pipe_origin(data,at)) }
+        if result.reference is .Some(r) {
+            result.reference = .Some(Span { start:pipe_origin(data,r.start), end:pipe_origin(data,r.end) })
+        }
         return .Some(result)
     }
-    visible_offset(mut sc.inl,data,length,offset,edge)
+    visible_offset(mut sc.inl,data,length,offset,edge,empty_alt)
 }

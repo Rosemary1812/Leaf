@@ -1,0 +1,133 @@
+namespace leaf
+
+test "Inline boundary refuses a rendered selection across hidden reference definitions" {
+    provide { std.sys.Host, std.os.Libc, ui.WindowHost, ui.desktop.Host.Memory, Sqlite, Files } {
+        let original = "甲乙\n\n[doc]: target.md\n\n丙丁\n\n下文[链接][doc]"
+        let root = visible_fixture()?
+        defer { std.os.remove_all(root) ?? () }
+        let path = "$root/改写.md"
+        std.sys.Fs.write(path,std.bytes.of_str(original))?
+        let store = init_store(":memory:")
+        defer close_library(store)
+        let w = workflow(store,path)
+        defer { release_article(mut w.app.article,mut w.win); w.win.close() }
+        assert w.app.docs[0].blocks[2].link=="target.md"
+        drag_markup(mut w,0,1,1,1)
+        assert article_selection(w.app.article,w.app.docs[0].blocks)=="乙\n丙"
+        inline_type(mut w,"改写")
+        assert !has_edits(w.app) && w.app.notice.contains("分段")
+        drag_markup(mut w,1,0,0,2)
+        article_event(mut w,key_event(127,0))
+        assert draft_text(w.app.writer.draft)==original && !has_edits(w.app)
+        drag_markup(mut w,2,1,0,1)
+        article_event(mut w,key_event(120,1))
+        assert w.app.notice.contains("分段")
+        article_event(mut w,key_event(115,1))
+        assert std.sys.Fs.read_text(path)?==original
+        drag_markup(mut w,1,0,1,1)
+        inline_type(mut w,"戊")
+        article_event(mut w,key_event(115,1))
+        assert std.sys.Fs.read_text(path)?=="甲乙\n\n[doc]: target.md\n\n戊丁\n\n下文[链接][doc]"
+        article_event(mut w,key_event(27,0))
+        assert w.app.docs[0].blocks[2].link=="target.md"
+    }
+}
+
+test "Inline boundary protects definitions from Backspace and Delete after changing a row" {
+    provide { std.sys.Host, std.os.Libc, ui.WindowHost, ui.desktop.Host.Memory, Sqlite, Files } {
+        let original = "甲乙\r\n\r\n[doc]: target.md\r\n\r\n丙丁\r\n\r\n下文[链接][doc]"
+        let root = visible_fixture()?
+        defer { std.os.remove_all(root) ?? () }
+        let path = "$root/改写.md"
+        std.sys.Fs.write(path,std.bytes.of_str(original))?
+        let store = init_store(":memory:")
+        defer close_library(store)
+        let w = workflow(store,path)
+        defer { release_article(mut w.app.article,mut w.win); w.win.close() }
+        place_in_text(mut w,1,0)
+        article_event(mut w,key_event(127,0))
+        assert !has_edits(w.app) && w.app.notice.contains("分段")
+        place_in_text(mut w,0,3)
+        inline_type(mut w,"新增")
+        article_event(mut w,key_event(63235,0))
+        article_event(mut w,key_event(63272,0))
+        assert w.app.notice.contains("分段")
+        article_event(mut w,key_event(115,1))
+        assert std.sys.Fs.read_text(path)?=="甲新增乙\r\n\r\n[doc]: target.md\r\n\r\n丙丁\r\n\r\n下文[链接][doc]"
+        article_event(mut w,key_event(122,1))
+        article_event(mut w,key_event(122,1))
+        assert draft_text(w.app.writer.draft)==original
+    }
+}
+
+test "Inline boundary keeps invisible definitions at both ends of the file" {
+    provide { std.sys.Host, std.os.Libc, ui.WindowHost, ui.desktop.Host.Memory, Sqlite, Files } {
+        let original = "\u{feff}[left]: a.md\n\n甲乙\n\n[right]: b.md\n"
+        let root = visible_fixture()?
+        defer { std.os.remove_all(root) ?? () }
+        let path = "$root/改写.md"
+        std.sys.Fs.write(path,std.bytes.of_str(original))?
+        let store = init_store(":memory:")
+        defer close_library(store)
+        let w = workflow(store,path)
+        defer { release_article(mut w.app.article,mut w.win); w.win.close() }
+        assert w.app.docs[0].blocks.len()==1
+        place_in_text(mut w,0,0)
+        article_event(mut w,key_event(127,0))
+        assert draft_text(w.app.writer.draft)==original
+        article_event(mut w,key_event(63275,0))
+        article_event(mut w,key_event(63272,0))
+        assert draft_text(w.app.writer.draft)==original
+        article_event(mut w,key_event(97,1))
+        inline_type(mut w,"整篇")
+        assert draft_text(w.app.writer.draft)=="\u{feff}整篇\n"
+        article_event(mut w,key_event(122,1))
+        article_event(mut w,key_event(122,1))
+        assert !has_edits(w.app) && draft_text(w.app.writer.draft)==original
+    }
+}
+
+test "Inline boundary Enter uses the selected code block including reverse selections and CRLF" {
+    provide { std.sys.Host, std.os.Libc, ui.WindowHost, ui.desktop.Host.Memory, Sqlite, Files } {
+        let original = "前文\r\n\r\n~~~\r\n甲乙丙丁\r\n~~~\r\n"
+        let root = visible_fixture()?
+        defer { std.os.remove_all(root) ?? () }
+        let path = "$root/改写.md"
+        std.sys.Fs.write(path,std.bytes.of_str(original))?
+        let store = init_store(":memory:")
+        defer close_library(store)
+        let w = workflow(store,path)
+        defer { release_article(mut w.app.article,mut w.win); w.win.close() }
+        drag_markup(mut w,1,3,1,1)
+        assert article_selection(w.app.article,w.app.docs[0].blocks)=="乙丙"
+        article_event(mut w,key_event(13,0))
+        let expected = "前文\r\n\r\n~~~\r\n甲\r\n丁\r\n~~~\r\n"
+        assert draft_text(w.app.writer.draft)==expected
+        article_event(mut w,key_event(122,1))
+        place_in_text(mut w,0,0)
+        drag_markup(mut w,1,1,1,3)
+        article_event(mut w,key_event(13,2))
+        article_event(mut w,key_event(115,1))
+        assert std.sys.Fs.read_text(path)?==expected
+    }
+}
+
+test "Inline boundary Enter after editing code splits the selected prose paragraph" {
+    provide { std.sys.Host, std.os.Libc, ui.WindowHost, ui.desktop.Host.Memory, Sqlite, Files } {
+        let original = "~~~\n前文\n~~~\n\n甲乙丙丁\n\n后文"
+        let root = visible_fixture()?
+        defer { std.os.remove_all(root) ?? () }
+        let path = "$root/改写.md"
+        std.sys.Fs.write(path,std.bytes.of_str(original))?
+        let store = init_store(":memory:")
+        defer close_library(store)
+        let w = workflow(store,path)
+        defer { release_article(mut w.app.article,mut w.win); w.win.close() }
+        place_in_text(mut w,0,0)
+        drag_markup(mut w,1,1,1,3)
+        assert article_selection(w.app.article,w.app.docs[0].blocks)=="乙丙"
+        article_event(mut w,key_event(13,0))
+        article_event(mut w,key_event(115,1))
+        assert std.sys.Fs.read_text(path)?=="~~~\n前文\n~~~\n\n甲\n\n丁\n\n后文"
+    }
+}

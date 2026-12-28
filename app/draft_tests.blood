@@ -106,3 +106,23 @@ test "Draft enforces one MiB after grapheme expansion and retains full-file undo
     assert draft_history(mut d,true)==.Some(1_048_576)
     assert draft_text(d)==next
 }
+
+test "Draft replays the label caret after history trimming and branching" {
+    let d = draft_start("[a]")
+    assert draft_replace(mut d,1,3,"b][a]",4)==.Some(2)
+    for _ in 0..255 {
+        assert draft_replace(mut d,0,0,"x")==.Some(1)
+    }
+    for _ in 0..256 { assert draft_history(mut d,false) is .Some(_) }
+    assert draft_text(d)=="[a]"
+    assert draft_history(mut d,true)==.Some(2)
+    for _ in 0..256 { assert draft_replace(mut d,0,0,"y")==.Some(1) }
+    for _ in 0..256 { assert draft_history(mut d,false) is .Some(_) }
+    assert draft_history(mut d,false) is .None
+    assert draft_history(mut d,true)==.Some(1)
+    assert draft_text(d)=="y[b][a]"
+    assert draft_replace(mut d,0,1,"ab",1)==.Some(1)
+    assert draft_history(mut d,true) is .None
+    assert draft_history(mut d,false)==.Some(1)
+    assert draft_history(mut d,true)==.Some(1)
+}

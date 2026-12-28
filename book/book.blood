@@ -134,6 +134,12 @@ priv fn language(info: [u8]) -> str {
     std.text.ascii_lower_str(std.text.from_utf8_slice(info[start..at]) ?? "")
 }
 
+priv fn image_placeholder(image: str) -> str {
+    if image.is_empty() { return "图片" }
+    let parts = image.split("/")
+    parts[parts.len()-1].clone()
+}
+
 priv fn inline_event(mut line: Line, event: md.Inline) {
     if line.images == 0 {
         if line.started {
@@ -170,11 +176,8 @@ priv fn inline_event(mut line: Line, event: md.Inline) {
         .EndImage => {
             line.images -= 1
             if line.images == 0 && line.alt_start == line.block.text.len() {
-                if line.block.image.is_empty() { append(mut line.block,"图片",line.flags) }
-                else {
-                    let parts = line.block.image.split("/")
-                    append(mut line.block,parts[parts.len()-1],line.flags)
-                }
+                let alt = image_placeholder(line.block.image)
+                append(mut line.block,alt,line.flags)
             }
         }
         .Link { dest, safe, .. } => if line.images == 0 && safe && line.block.link.is_empty() {

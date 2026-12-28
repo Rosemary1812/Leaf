@@ -25,10 +25,8 @@ fn written_input(mut s: App, mut win: ui.Window, move input: ui.Input)
 
 priv fn copy_written(mut s: App, mut win: ui.Window, cut: bool)
     needs { ui.WindowHost, std.sys.Fs, std.os.Libc, Files, Sqlite } {
-    if cut && !s.article.whole && selected_source(s) is .None {
-        s.notice = PARTIAL_FORMAT
-        return
-    }
+    if !s.article.whole && same_position(s.article.anchor,s.article.focus) { return }
+    if cut && !s.article.whole && selected_edit(mut s,"") is .None { return }
     let text = if s.article.whole { draft_text(s.writer.draft).to_owned() }
         else { article_selection(s.article,s.docs[s.doc].blocks) }
     if text.is_empty() || s.offscreen { return }
@@ -62,7 +60,7 @@ priv fn body_key(mut s: App, mut win: ui.Window, key: ui.KeyIn, mods: ui.Mods) -
         let newline = draft_newline(s.writer.draft)
         // Ordinary Markdown newlines collapse to spaces. A paragraph break
         // and a hard line break must both remain visible after losing focus.
-        let prose = if s.writer.row is .Some(row) { row.prose } else { true }
+        let prose = prose_selection(s)
         let text = if !prose { newline.clone() }
             else if mods.shift { "  $newline" } else { "$newline$newline" }
         insert_written(mut s,mut win,text,prose && !mods.shift)

@@ -66,17 +66,45 @@ priv fn source_position(s: App, point: Position) -> Option<u64> {
 
 priv const PARTIAL_FORMAT: str = "选区跨过了部分格式标记。请点击段落，直接编辑 Markdown。"
 
-priv fn selected_source(s: App) -> Option<(u64,u64)> {
-    let (first,last) = ordered_selection(s.article)
-    if same_position(first,last) {
-        let pos = source_position(s,first)?
-        return .Some((pos,pos))
-    }
+priv const HIDDEN_MARKUP: str = "这里有未显示的 Markdown 内容，已保留原文。请分段修改。"
+
+// Block offsets stay relative to the last parse while an active row grows.
+priv fn hidden_gap(d: Document, i: u64) -> bool {
+    if i>d.blocks.len() { return true }
+    let start = if i>0 { d.blocks[i-1].source_end }
+        else if d.source.starts_with("\u{feff}") { 3u64 } else { 0u64 }
+    let end = if i<d.blocks.len() { d.blocks[i].source_start } else { d.source.len() }
+    start<end && !d.source[start..end].trim().is_empty()
+}
+
+priv fn source_edit(s: App, first: Position, last: Position, text: str) -> Option<book.SelectionEdit> {
     let a = mapped_point(s,first,.Some(false))?
     let b = mapped_point(s,last,.Some(true))?
-    let (start,end) = book.selection_bounds(a,b)?
-    if start>=end || end>draft_text(s.writer.draft).len() { return .None }
-    .Some((start,end))
+    book.selection_edit(draft_text(s.writer.draft),a,b,text)
+}
+
+priv fn selected_edit(mut s: App, text: str) -> Option<book.SelectionEdit> {
+    let (first,last) = ordered_selection(s.article)
+    for i in first.block..last.block {
+        if hidden_gap(s.docs[s.doc],i+1) {
+            s.notice = HIDDEN_MARKUP
+            return .None
+        }
+    }
+    let edit = source_edit(s,first,last,text)
+    if edit.is_none() { s.notice = PARTIAL_FORMAT }
+    move edit
+}
+
+priv fn prose_block(b: book.Block) -> bool {
+    b.kind=="para" || b.kind=="heading"
+}
+
+priv fn prose_selection(s: App) -> bool {
+    if s.article.whole { return true }
+    let (first,_) = ordered_selection(s.article)
+    if s.writer.row is .Some(row) && row.index==first.block { return row.prose }
+    prose_block(s.docs[s.doc].blocks[first.block])
 }
 
 // The library index only ever sees committed text. An unsaved document
@@ -167,7 +195,7 @@ priv fn enter_source(mut s: App, win: ui.Window, index: u64, cursor: u64)
     let start = std.num.min(b.source_start,cursor)
     let end = std.num.max(b.source_end,cursor)
     if start>end || end>draft_text(s.writer.draft).len() { return }
-    let prose = b.kind=="para" || b.kind=="heading"
+    let prose = prose_block(b)
     let r = EditRow { index,start,end,before:end,prose }
     refresh_row(mut s,win,r,cursor)
 }
@@ -290,14 +318,16 @@ fn begin_inline(mut s: App, mut win: ui.Window)
     else { enter_source(mut s,win,pos.block,cursor) }
 }
 
-priv fn write_range(mut s: App, mut win: ui.Window, a: u64, b: u64, text: str, paragraph: bool = false)
+priv fn write_range(mut s: App, mut win: ui.Window, a: u64, b: u64, text: str, paragraph: bool = false, suffix: u64 = 0)
     needs { ui.WindowHost, std.sys.Fs, std.os.Libc, Files, Sqlite } {
     let start = std.num.min(a,b)
     let end = std.num.max(a,b)
     if start==end && text.is_empty() { return }
     let n = draft_text(s.writer.draft).len()
-    let .Some(cursor) = draft_replace(mut s.writer.draft,start,end,text) else {
-        if end<=n && (text.len()+n>1_048_576+(end-start) || text.contains("\0")) {
+    let .Some(cursor) = draft_replace(mut s.writer.draft,start,end,text,suffix) else {
+        if end<=n && start<end && draft_text(s.writer.draft)[start..end]==text {
+            return_to_text(mut s,mut win,end)
+        } else if end<=n && (text.len()+n>DRAFT_BYTES+(end-start) || text.contains("\0")) {
             s.notice = "无法插入这段文字。单篇上限为 1 MiB，不支持空字符。"
         }
         return
@@ -331,12 +361,12 @@ fn insert_written(mut s: App, mut win: ui.Window, text: str, paragraph: bool = f
         write_range(mut s,mut win,start,end,text,paragraph)
         return
     }
-    let .Some(range) = selected_source(s) else {
-        s.notice = PARTIAL_FORMAT
-        return
+    if same_position(s.article.anchor,s.article.focus) {
+        let .Some(at) = source_position(s,s.article.focus) else { s.notice = PARTIAL_FORMAT; return }
+        write_range(mut s,mut win,at,at,text,paragraph)
+    } else if selected_edit(mut s,text) is .Some(edit) {
+        write_range(mut s,mut win,edit.start,edit.end,edit.text,paragraph,edit.suffix)
     }
-    let (a,b) = range
-    write_range(mut s,mut win,a,b,text,paragraph)
 }
 
 priv fn deletion_edge(s: App, at: u64, back: bool) -> u64 {
@@ -348,7 +378,7 @@ priv fn deletion_edge(s: App, at: u64, back: bool) -> u64 {
     let blocks = s.docs[s.doc].blocks
     if (back && r.index>0) || (!back && r.index+1<blocks.len()) {
         let next = if back { r.index-1 } else { r.index+1 }
-        if blocks[next].kind!="para" && blocks[next].kind!="heading" { return one }
+        if !prose_block(blocks[next]) { return one }
     }
     // Enter creates one visible break from two Markdown line endings.
     let both = if back { draft_left(text,one) } else { draft_right(text,one) }
@@ -362,7 +392,14 @@ fn erase_written(mut s: App, mut win: ui.Window, back: bool)
         insert_written(mut s,mut win,"")
         return
     }
-    let .Some(at) = writing_point(s) else { return }
+    let pos = s.article.focus
+    let .Some(point) = mapped_point(s,pos,.None) else { return }
+    let at = point.caret
+    if at==(if back { point.start } else { point.end }) &&
+        hidden_gap(s.docs[s.doc],if back { pos.block } else { pos.block+1 }) {
+        s.notice = HIDDEN_MARKUP
+        return
+    }
     let other = deletion_edge(s,at,back)
     write_range(mut s,mut win,other,at,"")
 }

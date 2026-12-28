@@ -8,6 +8,8 @@ pub struct SourceRange {
     pub caret: u64
     pub scope: u64 = 0
     pub outside: Option<u64> = .None
+    /// Row-relative source of [id] when the displayed label doubles as its own ID.
+    pub reference: md.Span = md.Span { start:0, end:0 }
 }
 
 priv fn newline(c: u8) -> bool { c == '\n' || c == '\r' }
@@ -74,19 +76,23 @@ priv fn track_math(mut pos: MathOrigin, start: u64, shown: u64, raw: u64) {
     }
 }
 
-priv fn prose_caret(mut inlines: md.Inlines, data: [u8], length: u64, offset: u64, edge: md.DisplayEdge)
+priv fn prose_caret(mut inlines: md.Inlines, data: [u8], length: u64, offset: u64, edge: md.DisplayEdge, kind: str)
     -> Option<md.DisplayOffset> {
+    let raw = length
+    let caret = offset
     if std.bytes.find_byte(data,0,data.len,36) != data.len {
         let origin = MathOrigin { target:offset, caret:offset, selection:!(edge is .Caret) }
-        let line = Line { block: Block { kind:"para" }, origin }
+        let line = Line { block: Block { kind:kind.clone() }, origin }
         prose(mut line,mut inlines,data)
         if line.origin.shown > 0 && line.block.text.len()==length {
             if line.origin.partial && !(edge is .Caret) { return .None }
-            let raw = line.origin.raw+(length-line.origin.shown)
-            return inlines.display_offset(data,raw,line.origin.caret,false,edge)
+            raw = line.origin.raw+(length-line.origin.shown)
+            caret = line.origin.caret
         }
     }
-    inlines.display_offset(data,length,offset,false,edge)
+    inlines.display_offset(data,raw,caret,false,edge,|dest| {
+        image_placeholder(if kind=="para" { image_path(dest) } else { "" }).len()
+    })
 }
 
 priv fn table_caret(mut inlines: md.Inlines, b: Block, data: [u8], offset: u64, edge: md.DisplayEdge)
@@ -99,9 +105,12 @@ priv fn table_caret(mut inlines: md.Inlines, b: Block, data: [u8], offset: u64, 
         let n = b.cells[i].len()
         if cursor <= n {
             let cell = cells[i]
-            let hit = inlines.display_offset(cell.slice(data),n,cursor,true,edge)
+            let hit = inlines.display_offset(cell.slice(data),n,cursor,true,edge,|_| { image_placeholder("").len() })
             let found = if edge is .Caret { hit ?? md.DisplayOffset { at:0 } } else { hit? }
             found.at += cell.start
+            if found.reference is .Some(r) {
+                found.reference = .Some(md.Span { start:cell.start+r.start, end:cell.start+r.end })
+            }
             if !(edge is .Caret) {
                 found.scope = ((i+1)<<32)|found.scope
                 found.outside = .None
@@ -148,12 +157,17 @@ priv fn block_caret(b: Block, batch: md.Batch, i: u64, mut inlines: md.Inlines, 
             }
         }
         if prefix <= b.text.len() {
-            let found = prose_caret(mut inlines,data,b.text.len()-prefix,offset-prefix,edge)
+            let found = prose_caret(mut inlines,data,b.text.len()-prefix,offset-prefix,edge,b.kind)
             hit = if edge is .Caret { found ?? md.DisplayOffset { at:0 } } else { found? }
         }
     }
     hit.at = absolute_offset(batch,start,end,hit.at)
     if hit.outside is .Some(at) { hit.outside = .Some(absolute_offset(batch,start,end,at)) }
+    if hit.reference is .Some(r) {
+        let src = batch.source_span(md.Span { start:start+r.start, end:start+r.end })
+        if src.start<b.source_start || src.end>b.source_end { return .None }
+        hit.reference = .Some(md.Span { start:src.start-b.source_start, end:src.end-b.source_start })
+    }
     .Some(hit)
 }
 
@@ -179,6 +193,41 @@ pub fn selection_bounds(first: SourceRange, last: SourceRange) -> Option<(u64,u6
     }
     if same && a>=b { return .None }
     .Some((a,b))
+}
+
+pub struct SelectionEdit {
+    pub start: u64
+    pub end: u64
+    pub text: str
+    pub suffix: u64 = 0
+}
+
+/// Expand [old] and [old][] to [new][old] in one undoable edit. The suffix
+/// after the inserted text keeps subsequent typing inside the same label.
+pub fn selection_edit(source: str, first: SourceRange, last: SourceRange, text: str) -> Option<SelectionEdit> {
+    let (start,end) = selection_bounds(first,last)?
+    if start>=end || end>source.len() { return .None }
+    let edit = SelectionEdit { start,end,text:text.clone() }
+    let label = first.reference
+    if first.start!=last.start || label.is_empty() || label!=last.reference { return .Some(move edit) }
+    if first.end>source.len() || first.start>first.end || label.end>first.end-first.start { return .None }
+    let open = first.start+label.start
+    let after = first.start+label.end
+    if source.byte(open)!=91 || source.byte(after-1)!=93 { return .None }
+    if first.scope!=last.scope {
+        if start>open || end<after { return .None }
+        edit.start = open+1
+        edit.end = after-1
+    }
+    if open>=edit.start || edit.start>=edit.end || edit.end>=after ||
+        !source.is_char_boundary(edit.start) || !source.is_char_boundary(edit.end) { return .None }
+    if text.contains("[") || text.contains("]") || text.ends_with("\\") ||
+        text.contains("\r") || text.contains("\n") { return .None }
+    edit.text.push(source[edit.end..after])
+    edit.text.push(source[open..after])
+    edit.end = if source[after..first.end].starts_with("[]") { after+2 } else { after }
+    edit.suffix = edit.text.len()-text.len()
+    .Some(move edit)
 }
 
 priv fn source_point(source: str, blocks: Vec<Block>, index: u64, offset: u64, edge: md.DisplayEdge)
@@ -213,7 +262,8 @@ priv fn source_point(source: str, blocks: Vec<Block>, index: u64, offset: u64, e
                     if caret >= start && caret <= end && boundary(source,caret) {
                         let outside = hit.outside
                         if outside is .Some(at) && (at<start || at>end || !boundary(source,at)) { outside = .None }
-                        found = .Some(SourceRange { start,end,caret,scope:hit.scope,outside })
+                        let reference = hit.reference ?? md.Span { start:0, end:0 }
+                        found = .Some(SourceRange { start,end,caret,scope:hit.scope,outside,reference })
                     }
                 }
                 break

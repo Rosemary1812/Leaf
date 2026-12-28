@@ -168,3 +168,59 @@ test "Inline markup selection follows a longer unsaved paragraph and Undo restor
         assert draft_text(w.app.writer.draft)=="段首先增加文字$original"
     }
 }
+
+test "Inline retyping a selection with the same first letter appends the next keystroke" {
+    provide { std.sys.Host, std.os.Libc, ui.WindowHost, ui.desktop.Host.Memory, Sqlite, Files } {
+        let original = "abc"
+        let root = visible_fixture()?
+        defer { std.os.remove_all(root) ?? () }
+        let path = "$root/改写.md"
+        std.sys.Fs.write(path,std.bytes.of_str(original))?
+        let store = init_store(":memory:")
+        defer close_library(store)
+        let w = workflow(store,path)
+        defer { release_article(mut w.app.article,mut w.win); w.win.close() }
+        drag_markup(mut w,0,1,0,2)
+        assert article_selection(w.app.article,w.app.docs[0].blocks)=="b"
+        inline_type(mut w,"b")
+        assert !has_edits(w.app) && writing_point(w.app)==.Some(2)
+        inline_type(mut w,"x")
+        assert draft_text(w.app.writer.draft)=="abxc"
+        article_event(mut w,key_event(122,1))
+        assert !has_edits(w.app)
+        article_event(mut w,key_event(97,1))
+        insert_written(mut w.app,mut w.win,"abc")
+        assert !w.app.article.whole && !has_edits(w.app)
+        inline_type(mut w,"x")
+        article_event(mut w,key_event(115,1))
+        assert std.sys.Fs.read_text(path)?=="abcx"
+    }
+}
+
+test "Inline retyping a shortcut keeps the reference and the insertion point after redo" {
+    provide { std.sys.Host, std.os.Libc, ui.WindowHost, ui.desktop.Host.Memory, Sqlite, Files } {
+        let original = "甲[乙]丙\n\n[乙]: a.md"
+        let root = visible_fixture()?
+        defer { std.os.remove_all(root) ?? () }
+        let path = "$root/改写.md"
+        std.sys.Fs.write(path,std.bytes.of_str(original))?
+        let store = init_store(":memory:")
+        defer close_library(store)
+        let w = workflow(store,path)
+        defer { release_article(mut w.app.article,mut w.win); w.win.close() }
+        drag_markup(mut w,0,1,0,2)
+        inline_type(mut w,"乙一")
+        assert draft_text(w.app.writer.draft)=="甲[乙一][乙]丙\n\n[乙]: a.md"
+        article_event(mut w,key_event(122,1))
+        article_event(mut w,key_event(122,1))
+        assert draft_text(w.app.writer.draft)==original
+        article_event(mut w,key_event(27,0))
+        drag_markup(mut w,0,1,0,2)
+        inline_type(mut w,"新")
+        article_event(mut w,key_event(122,1))
+        article_event(mut w,key_event(122,3))
+        inline_type(mut w,"一")
+        article_event(mut w,key_event(115,1))
+        assert std.sys.Fs.read_text(path)?=="甲[新一][乙]丙\n\n[乙]: a.md"
+    }
+}

@@ -85,3 +85,82 @@ test "Selection replacements never rewrite visible neighbours across nested and 
     }
     assert tested==6078 && editable>=4251
 }
+
+priv fn expect_selection_edit(source: str, row: u64, i: u64, j: u64, text: str, expected: str, prefix: str) {
+    let blocks = parse(source)
+    let first = source_selection(source,blocks,row,i,false)
+    let last = source_selection(source,blocks,row,j,true)
+    assert first is .Some(_) && last is .Some(_)
+    if first is .Some(a) && last is .Some(b) {
+        let change = selection_edit(source,a,b,text)
+        assert change is .Some(_)
+        if change is .Some(e) {
+            let edited = source[0..e.start].clone()
+            edited.push(e.text)
+            edited.push(source[e.end..source.len()])
+            assert edited==expected
+            assert edited[0..e.start+e.text.len()-e.suffix]==prefix
+            assert parse(edited)[row].link==blocks[row].link
+        }
+    }
+}
+
+test "Selection edits keep a shortcut reference even when another label has a definition" {
+    let defs = "\n\n[文献]: a.md\n[文集]: b.md"
+    expect_selection_edit("甲[文献]乙$defs",0,3,9,"文集","甲[文集][文献]乙$defs","甲[文集")
+}
+
+test "Selection edits keep collapsed references and explicit references intact" {
+    let defs = "\r\n\r\n[文献]: a.md"
+    for arg in ["[文献][]","[文献][文献]"] {
+        expect_selection_edit("甲${arg}乙$defs",0,3,9,"文集","甲[文集][文献]乙$defs","甲[文集")
+    }
+}
+
+test "Selection edits keep neighboring empty image labels intact" {
+    let src = "甲![](pic.png)乙丙丁"
+    assert selected_slice(src,0,0,3) is .Some(prefix) && prefix=="甲"
+    assert selected_slice(src,0,9,12) is .Some(suffix) && suffix=="乙"
+}
+
+test "Selection edits distinguish nested, partial and repeated reference labels" {
+    let defs = "\n\n[文献]: a.md\n[别名]: b.md\n[**文献**]: c.md"
+    expect_selection_edit("甲[**文献**]乙$defs",0,3,9,"改","甲[**改**][**文献**]乙$defs","甲[**改")
+    expect_selection_edit("甲[文献][]乙$defs",0,3,6,"新","甲[新献][文献]乙$defs","甲[新")
+    expect_selection_edit("甲[文献][别名]、[文献]乙$defs",0,12,18,"新",
+        "甲[文献][别名]、[新][文献]乙$defs","甲[文献][别名]、[新")
+    expect_selection_edit("甲[文献][别名]、[文献]乙$defs",0,3,9,"新",
+        "甲[新][别名]、[文献]乙$defs","甲[新")
+    expect_selection_edit("甲[文献]乙$defs",0,0,3,"改","改[文献]乙$defs","改")
+    expect_selection_edit("甲[文献]乙$defs",0,3,9,"","甲[][文献]乙$defs","甲[")
+}
+
+test "Selection edits reuse the original image ID, escaped label and multiline source" {
+    let img = "\n\n[文献]: image.png"
+    expect_selection_edit("![文献][]$img",0,0,6,"图","![图][文献]$img","![图")
+    assert parse("![图][文献]$img")[0].image=="image.png"
+    let quote = "\r\n\r\n> 甲"
+    let defs = "\r\n\r\n[文 献]: a.md"
+    expect_selection_edit("首$quote[文\r\n> 献]乙$defs",1,3,10,"新","首$quote[新][文\r\n> 献]乙$defs","首$quote[新")
+    let table = "| 列 | 列 |\n| --- | --- |\n| 甲 | "
+    let tail = " |\n\n[A|B]: a.md"
+    expect_selection_edit("$table[A\\|B]$tail",1,4,7,"新","$table[新][A\\|B]$tail","$table[新")
+}
+
+test "Selection edits keep typing inside repeated shorthand and refuse a pasted second target" {
+    let source = "甲[文献][]乙\n\n[文献]: a.md"
+    let blocks = parse(source)
+    let first = source_selection(source,blocks,0,3,false)
+    let last = source_selection(source,blocks,0,9,true)
+    assert first is .Some(_) && last is .Some(_)
+    if first is .Some(a) && last is .Some(b) {
+        assert selection_edit(source,a,b,"文集](other.md)[") is .None
+    }
+    expect_selection_edit(source,0,3,9,"文献","甲[文献][文献]乙\n\n[文献]: a.md","甲[文献")
+}
+
+test "Selection edits keep a reference when mixed formatting ends inside its label" {
+    let defs = "\n\n[**文**献]: a.md\n[文**献**]: b.md"
+    expect_selection_edit("甲[**文**献][]乙$defs",0,3,9,"新","甲[新][**文**献]乙$defs","甲[新")
+    expect_selection_edit("甲[文**献**]乙$defs",0,3,9,"新","甲[新][文**献**]乙$defs","甲[新")
+}

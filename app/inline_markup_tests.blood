@@ -95,3 +95,55 @@ test "Inline markup refuses to cut partial link labels across distinct blocks" {
         assert std.sys.Fs.read_text(path)?==source
     }
 }
+
+test "Inline markup renames shortcut and collapsed links without changing the target on reopen" {
+    provide { std.sys.Host, std.os.Libc, ui.WindowHost, ui.desktop.Host.Memory, Sqlite, Files } {
+        let root = visible_fixture()?
+        defer { std.os.remove_all(root) ?? () }
+        let path = "$root/文献.md"
+        let defs = "\r\n\r\n[文献]: a.md\r\n[文集]: b.md\r\n"
+        let store = init_store(":memory:")
+        defer close_library(store)
+        for label in ["[文献]","[文献][]","[文献][文献]"] {
+            let original = "甲${label}乙$defs"
+            std.sys.Fs.write(path,std.bytes.of_str(original))?
+            let w = workflow(store,path)
+            defer { release_article(mut w.app.article,mut w.win); w.win.close() }
+            assert w.app.docs[0].blocks[0].link=="a.md"
+            drag_markup(mut w,0,3,0,1)
+            assert article_selection(w.app.article,w.app.docs[0].blocks)=="文献"
+            inline_type(mut w,"新")
+            article_event(mut w,key_event(122,1))
+            assert draft_text(w.app.writer.draft)==original && !has_edits(w.app)
+            article_event(mut w,key_event(27,0))
+            drag_markup(mut w,0,1,0,3)
+            inline_type(mut w,"文集")
+            article_event(mut w,key_event(115,1))
+            assert std.sys.Fs.read_text(path)?=="甲[文集][文献]乙$defs"
+            open_selection(mut w.app,mut w.win,path,"",false)
+            assert w.app.docs[0].blocks[0].text=="甲文集乙"
+            assert w.app.docs[0].blocks[0].link=="a.md"
+        }
+    }
+}
+
+test "Inline markup typing beside a placeholder for an empty image label stays at the click" {
+    provide { std.sys.Host, std.os.Libc, ui.WindowHost, ui.desktop.Host.Memory, Sqlite, Files } {
+        let original = "甲![](pic.png)乙丙丁"
+        let root = visible_fixture()?
+        defer { std.os.remove_all(root) ?? () }
+        let path = "$root/改写.md"
+        std.sys.Fs.write(path,std.bytes.of_str(original))?
+        let store = init_store(":memory:")
+        defer close_library(store)
+        let w = workflow(store,path)
+        defer { release_article(mut w.app.article,mut w.win); w.win.close() }
+        let shown = w.app.docs[0].blocks[0].text.clone()
+        place_in_text(mut w,0,shown.len()-"丙丁".len())
+        inline_type(mut w,"戊")
+        article_event(mut w,key_event(115,1))
+        assert std.sys.Fs.read_text(path)?=="甲![](pic.png)乙戊丙丁"
+        article_event(mut w,key_event(122,1))
+        assert draft_text(w.app.writer.draft)==original
+    }
+}
