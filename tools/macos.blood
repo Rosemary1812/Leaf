@@ -31,7 +31,7 @@ fn mac_icon(resources: str) needs { std.sys.Process, std.sys.Fs, std.sys.Stdio }
             let pixels = "${size * scale}"
             let target = "${icons}/icon_${size}x${size}${suffix}.png"
             run(["sips", "-s", "format", "png", "-z", pixels.clone(), pixels.clone(),
-                 "docs/bloodslide.svg", "--out", target])?
+                 "docs/bloodslide.png", "--out", target])?
         }
     }
     run(["iconutil", "-c", "icns", icons, "-o", "${resources}/Bloodslide.icns"])?

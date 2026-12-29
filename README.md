@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="docs/bloodslide.svg" width="124" alt="透明载玻片上的一滴暗红色血液">
+<img src="docs/bloodslide.svg" width="124" alt="白色磨砂玻璃上的红色指印">
 
 # Bloodslide
 
