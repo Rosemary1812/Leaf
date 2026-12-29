@@ -5,7 +5,7 @@ enum FinderFile {
     // Only accept a path provided by the hit item itself. Finder can show files
     // from many folders in one window (search, groups, expanded subfolders).
     static func path(_ value: Any?) -> URL? {
-        let url: URL
+        var url: URL
         if let file = value as? URL {
             url = file
         } else if let raw = value as? String, !raw.utf8.contains(0) {
@@ -18,6 +18,10 @@ enum FinderFile {
             }
         } else {
             return nil
+        }
+        if (url as NSURL).isFileReferenceURL() {
+            guard let path = (url as NSURL).filePathURL else { return nil }
+            url = path
         }
         guard url.isFileURL, ["", "localhost"].contains(url.host ?? ""),
               url.port == nil, url.user == nil, url.password == nil,
@@ -46,18 +50,31 @@ enum FinderFile {
             meta.ubiquitousItemDownloadingStatus == .downloaded
     }
 
-    private static func read(_ item: AXUIElement, _ key: String) -> CFTypeRef? {
-        var value: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(item, key as CFString, &value) == .success else { return nil }
-        return value
-    }
+    private struct Item {
+        let role: String
+        let file: URL?
+        let parent: AXUIElement?
 
-    private static func itemPath(_ item: AXUIElement) -> URL? {
-        AXUIElementSetMessagingTimeout(item, 0.10)
-        for name in [kAXURLAttribute, kAXFilenameAttribute, kAXDocumentAttribute] {
-            if let file = path(read(item, name)) { return file }
+        // Fetch the properties in a single AX round trip. Missing attributes are
+        // reported independently, e.g. an icon may expose only AXURL.
+        init?(_ element: AXUIElement, finder: pid_t, until deadline: TimeInterval) {
+            var pid: pid_t = 0
+            var values: CFArray?
+            let keys = [kAXRoleAttribute, kAXURLAttribute, kAXFilenameAttribute,
+                        kAXDocumentAttribute, kAXParentAttribute]
+            guard ProcessInfo.processInfo.systemUptime < deadline,
+                  AXUIElementGetPid(element, &pid) == .success, pid == finder else { return nil }
+            AXUIElementSetMessagingTimeout(element, 0.10)
+            guard AXUIElementCopyMultipleAttributeValues(element, keys as CFArray, [], &values) == .success,
+                  let attributes = values as? [Any], attributes.count == keys.count,
+                  let role = attributes[0] as? String,
+                  ![kAXApplicationRole, kAXWindowRole, kAXTableRole, kAXListRole,
+                    kAXScrollAreaRole, kAXOutlineRole, kAXBrowserRole].contains(role) else { return nil }
+            self.role = role
+            file = path(attributes[1]) ?? path(attributes[2]) ?? path(attributes[3])
+            let candidate = attributes[4] as AnyObject
+            parent = CFGetTypeID(candidate) == AXUIElementGetTypeID() ? (candidate as! AXUIElement) : nil
         }
-        return nil
     }
 
     static func resolve(_ point: CGPoint, in finder: pid_t) -> URL? {
@@ -66,30 +83,25 @@ enum FinderFile {
         var hit: AXUIElement?
         guard AXUIElementCopyElementAtPosition(system, Float(point.x), Float(point.y), &hit) == .success,
               var element = hit else { return nil }
-        let start = ProcessInfo.processInfo.systemUptime
+        let deadline = ProcessInfo.processInfo.systemUptime + 0.30
         for _ in 0..<7 {
-            var pid: pid_t = 0
-            AXUIElementSetMessagingTimeout(element, 0.10)
-            guard AXUIElementGetPid(element, &pid) == .success, pid == finder,
-                  ProcessInfo.processInfo.systemUptime - start < 0.30,
-                  let role = read(element, kAXRoleAttribute) as? String,
-                  ![kAXApplicationRole, kAXWindowRole, kAXTableRole, kAXListRole,
-                    kAXScrollAreaRole, kAXOutlineRole, kAXBrowserRole].contains(role) else { break }
-            if let file = itemPath(element) { return canPreview(file) ? file : nil }
+            guard let item = Item(element, finder: finder, until: deadline) else { break }
+            if let file = item.file { return canPreview(file) ? file : nil }
             // The mouse can be over the text in a cell whose sibling icon owns AXURL.
-            if role == kAXCellRole || role == kAXRowRole {
+            if item.role == kAXCellRole || item.role == kAXRowRole {
                 var cells: CFArray?
                 if AXUIElementCopyAttributeValues(element, kAXChildrenAttribute as CFString,
                                                    0, 8, &cells) == .success,
                    let children = cells as? [AXUIElement] {
                     for child in children {
-                        if let file = itemPath(child) { return canPreview(file) ? file : nil }
+                        if let file = Item(child, finder: finder, until: deadline)?.file {
+                            return canPreview(file) ? file : nil
+                        }
                     }
                 }
             }
-            guard let parent = read(element, kAXParentAttribute),
-                  CFGetTypeID(parent) == AXUIElementGetTypeID() else { break }
-            element = parent as! AXUIElement
+            guard let parent = item.parent else { break }
+            element = parent
         }
         return nil
     }

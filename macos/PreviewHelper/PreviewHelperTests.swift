@@ -22,8 +22,13 @@ import AppKit
         precondition(state.sample(at: b, time: 6.1) == nil)
         precondition(!state.accepts(second, at: a))
         state.beginClick(at: a)
+        precondition(state.trackingClick)
+        precondition(!state.dragged(to: CGPoint(x: 102, y: 80)))
+        precondition(state.dragged(to: b))
         precondition(state.finishClick(at: b) == nil)
+        precondition(!state.trackingClick)
         state.beginClick(at: a)
+        state.release()
         let pinned = state.finishClick(at: a)!
         state.release()
         precondition(state.accepts(pinned, at: b))
@@ -50,6 +55,9 @@ import AppKit
         try Data("内容".utf8).write(to: path)
         precondition(FinderFile.path(path.absoluteString) == path)
         precondition(FinderFile.path(path.path)?.path == path.path)
+        if let reference = (path as NSURL).fileReferenceURL() {
+            precondition(FinderFile.path(reference)?.path == path.path)
+        }
         precondition(FinderFile.canPreview(path))
         for rejected in ["https://host/file.md", "file://host/volume/book.md",
                          "book.md", "file:///Users/sample/.private/file.md",

@@ -48,8 +48,15 @@ struct Gestures {
         return Probe(point: point, pinned: true, revision: revision)
     }
 
+    var trackingClick: Bool { pinned || pressed != nil }
+
+    func dragged(to point: CGPoint) -> Bool {
+        guard let pressed else { return false }
+        return !Self.near(pressed, point)
+    }
+
     mutating func release() {
-        if !pinned && pressed == nil { reset() }
+        if !trackingClick { reset() }
     }
 
     mutating func sample(at point: CGPoint, time: TimeInterval) -> Probe? {

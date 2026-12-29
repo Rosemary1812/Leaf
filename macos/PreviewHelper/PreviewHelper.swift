@@ -9,6 +9,7 @@ import ApplicationServices
     private let resolver = DispatchQueue(label: "Bloodslide.FinderHit", qos: .userInitiated)
     private var globalMonitor: Any?
     private var localMonitor: Any?
+    private var mouseMonitor: Any?
     private var pending: DispatchWorkItem?
     private var timer: Timer?
     private var gestures = Gestures()
@@ -49,9 +50,13 @@ import ApplicationServices
 
     @objc private func contextChanged(_ note: Notification) {
         if note.name == NSWorkspace.didActivateApplicationNotification {
-            if finderPID != nil { return }
-            if let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
-               app.processIdentifier == ProcessInfo.processInfo.processIdentifier { return }
+            if let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication {
+                if app.processIdentifier == ProcessInfo.processInfo.processIdentifier { return }
+                if app.processIdentifier == finderPID {
+                    if globalMonitor != nil && shortcut.matches(NSEvent.modifierFlags) { arm() }
+                    return
+                }
+            }
         }
         dismiss()
     }
@@ -74,9 +79,7 @@ import ApplicationServices
             localMonitor = nil
         } else if globalMonitor == nil {
             // Passive observation only. Keyboard input stays in the local panel.
-            let mask: NSEvent.EventTypeMask = [.flagsChanged, .leftMouseDown, .leftMouseUp,
-                .leftMouseDragged, .rightMouseDown, .otherMouseDown, .scrollWheel]
-            globalMonitor = NSEvent.addGlobalMonitorForEvents(matching: mask) { [weak self] event in
+            globalMonitor = NSEvent.addGlobalMonitorForEvents(matching: .flagsChanged) { [weak self] event in
                 self?.observe(event)
             }
             if globalMonitor != nil {
@@ -154,13 +157,35 @@ import ApplicationServices
         NSApp.terminate(nil)
     }
 
-    private func dismiss() {
+    private func stopHover() {
         timer?.invalidate()
         timer = nil
         pending?.cancel()
         pending = nil
+    }
+
+    private func dismiss() {
+        stopHover()
+        if let mouseMonitor { NSEvent.removeMonitor(mouseMonitor) }
+        mouseMonitor = nil
         gestures.reset()
         if panel.document != nil { panel.reset() }
+    }
+
+    // The global flags monitor arms mouse handling only while Finder is active.
+    private func arm() {
+        guard mouseMonitor == nil, finderPID != nil else { return }
+        let events: NSEvent.EventTypeMask = [.leftMouseDown, .leftMouseUp, .leftMouseDragged,
+                                             .rightMouseDown, .otherMouseDown, .scrollWheel]
+        mouseMonitor = NSEvent.addGlobalMonitorForEvents(matching: events) { [weak self] event in
+            self?.observe(event)
+        }
+        if hover && mouseMonitor != nil {
+            timer = Timer.scheduledTimer(timeInterval: 0.06, target: self,
+                selector: #selector(sample), userInfo: nil, repeats: true)
+            timer?.tolerance = 0.01
+            sample()
+        }
     }
 
     private var pointer: CGPoint {
@@ -172,22 +197,18 @@ import ApplicationServices
         let held = shortcut.matches(event.modifierFlags)
         switch event.type {
         case .flagsChanged:
-            if !held {
-                timer?.invalidate()
-                timer = nil
-                gestures.release()
-                if !gestures.pinned && panel.document != nil { panel.reset() }
-            } else if hover && timer == nil && !gestures.pinned && finderPID != nil {
-                timer = Timer.scheduledTimer(timeInterval: 0.06, target: self,
-                    selector: #selector(sample), userInfo: nil, repeats: true)
-                timer?.tolerance = 0.01
-                sample()
-            }
+            if held { arm() }
+            else if !gestures.trackingClick { dismiss() }
         case .leftMouseDown:
-            dismiss()
-            if held { gestures.beginClick(at: event.cgEvent?.location ?? pointer) }
+            guard held else { dismiss(); return }
+            stopHover()
+            gestures.beginClick(at: event.cgEvent?.location ?? pointer)
+        case .leftMouseDragged:
+            if gestures.dragged(to: event.cgEvent?.location ?? pointer) { dismiss() }
         case .leftMouseUp:
-            if let probe = gestures.finishClick(at: event.cgEvent?.location ?? pointer) { resolve(probe) }
+            guard let probe = gestures.finishClick(at: event.cgEvent?.location ?? pointer)
+            else { dismiss(); return }
+            resolve(probe)
         case .scrollWheel:
             if timer != nil { gestures.release() }
         default:
@@ -196,7 +217,7 @@ import ApplicationServices
     }
 
     @objc private func sample() {
-        guard shortcut.matches(NSEvent.modifierFlags), finderPID != nil else {
+        guard shortcut.matches(NSEvent.modifierFlags) else {
             dismiss()
             return
         }
@@ -219,7 +240,8 @@ import ApplicationServices
                 guard let self, self.gestures.accepts(probe, at: self.pointer),
                       self.finderPID == pid, self.globalMonitor != nil else { return }
                 guard let file else {
-                    if probe.pinned { self.dismiss() } else { self.panel.reset() }
+                    if probe.pinned { self.dismiss() }
+                    else if self.panel.document != nil { self.panel.reset() }
                     return
                 }
                 if !probe.pinned && !self.shortcut.matches(NSEvent.modifierFlags) { return }
