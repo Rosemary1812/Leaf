@@ -155,6 +155,7 @@ final class MarkdownPreview: NSScrollView {
     let textView = PreviewText(frame: .zero)
     private let loader = PreviewLoader()
     private var pending: Task<Void, Never>?
+    private var displayedURL: URL?
     private var points = 17
     private var offsets: [Int] = []
     private(set) var headings: [(block: Int, title: String)] = []
@@ -206,24 +207,32 @@ final class MarkdownPreview: NSScrollView {
     func cancel() {
         pending?.cancel()
         pending = nil
+        displayedURL = nil
         textView.document = nil
         headings = []
         offsets = []
         textView.string = ""
     }
 
-    func load(_ url: URL, completion: @escaping (Error?) -> Void) {
-        cancel()
+    func load(_ url: URL, preservingPosition: Bool = false, completion: @escaping (Error?) -> Void) {
+        let refreshing = preservingPosition && displayedURL == url
+        if refreshing { pending?.cancel() } else { cancel() }
         pending = Task { [weak self, loader] in
             do {
                 let next = try await loader.load(url)
                 try Task.checkCancellation()
-                self?.textView.document = next
-                self?.render()
-                self?.scroll(toBlock: 0)
+                guard let self else { throw CancellationError() }
+                // Take the anchor at commit time so scrolling while loading still works.
+                let block = refreshing ? firstVisibleBlock : 0
+                let anchor = refreshing ? blockText(block) : nil
+                textView.document = next
+                displayedURL = url
+                render()
+                let target = anchor.flatMap { self.nearestBlock(matching: $0, to: block) } ?? block
+                if !offsets.isEmpty { scroll(toBlock: min(target, offsets.count - 1)) }
                 completion(nil)
             } catch {
-                if !Task.isCancelled {
+                if !Task.isCancelled && !refreshing {
                     self?.textView.string = error.localizedDescription
                     self?.textView.font = .systemFont(ofSize: 16)
                     self?.textView.textColor = Self.secondary
@@ -231,6 +240,32 @@ final class MarkdownPreview: NSScrollView {
                 completion(error)
             }
         }
+    }
+
+    private func blockRange(_ block: Int, length: Int) -> NSRange {
+        let end = block + 1 < offsets.count ? offsets[block + 1] - 1 : length
+        return NSRange(location: offsets[block], length: end - offsets[block])
+    }
+
+    private func blockText(_ block: Int) -> String? {
+        guard offsets.indices.contains(block) else { return nil }
+        let text = textView.string as NSString
+        let range = blockRange(block, length: text.length)
+        return range.length > 0 ? text.substring(with: range) : nil
+    }
+
+    private func nearestBlock(matching anchor: String, to old: Int) -> Int? {
+        let text = textView.string as NSString
+        let length = anchor.utf16.count
+        var nearest: Int?
+        for block in offsets.indices {
+            if let nearest, abs(nearest - old) <= abs(block - old) { break }
+            let range = blockRange(block, length: text.length)
+            if range.length == length && text.compare(anchor, options: .literal, range: range) == .orderedSame {
+                nearest = block
+            }
+        }
+        return nearest
     }
 
     private func render() {
@@ -294,9 +329,14 @@ final class MarkdownPreview: NSScrollView {
 
     var firstVisibleBlock: Int {
         guard !offsets.isEmpty else { return 0 }
-        let visible = textView.visibleRect
-        let index = textView.characterIndexForInsertion(at: NSPoint(x: textView.textContainerOrigin.x + 6,
-                                                                    y: visible.minY + textView.textContainerOrigin.y + 8))
+        func character(at y: CGFloat) -> Int {
+            let origin = textView.textContainerOrigin
+            return textView.characterIndexForInsertion(at: NSPoint(x: origin.x + 6, y: y + origin.y + 8))
+        }
+        let y = textView.visibleRect.minY
+        var index = character(at: y)
+        // A hit test can settle lazy layout and shift the clip view after a reload.
+        if textView.visibleRect.minY != y { index = character(at: textView.visibleRect.minY) }
         return offsets.lastIndex(where: { $0 <= index }) ?? 0
     }
 

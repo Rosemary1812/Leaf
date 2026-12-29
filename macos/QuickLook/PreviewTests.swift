@@ -10,6 +10,14 @@ struct PreviewTests {
         }
     }
 
+    static func refresh(_ view: MarkdownPreview, _ url: URL) async -> Error? {
+        await withCheckedContinuation { done in
+            let previous = view.textView.string
+            view.load(url, preservingPosition: true) { done.resume(returning: $0) }
+            precondition(previous == view.textView.string)
+        }
+    }
+
     static func snapshot(_ preview: MarkdownPreview, _ mode: NSAppearance.Name, _ name: String) throws -> Data {
         preview.appearance = NSAppearance(named: mode)
         preview.layoutSubtreeIfNeeded()
@@ -103,8 +111,29 @@ struct PreviewTests {
         precondition(view.headings.first?.block == 1 && view.headings.first?.title == "后文")
         view.scroll(toBlock: 1)
         precondition(view.firstVisibleBlock == 1)
+
+        let inserted = "# 引言\n\n新增正文\n\n" + long
+        try inserted.write(to: dense, atomically: true, encoding: .utf8)
+        let moved = await refresh(view, dense)
+        precondition(moved == nil && view.firstVisibleBlock == 3)
+        let lastGood = view.textView.string
+        try Data().write(to: dense)
+        let interrupted = await refresh(view, dense)
+        precondition(interrupted != nil && view.firstVisibleBlock == 3 && view.textView.string == lastGood)
+        let rewritten = inserted.replacingOccurrences(of: "后文", with: "改写")
+        try rewritten.write(to: dense, atomically: false, encoding: .utf8)
+        let changed = await refresh(view, dense)
+        precondition(changed == nil && view.firstVisibleBlock == 3 && view.headings.last?.title == "改写")
+        try "# 精简".write(to: dense, atomically: true, encoding: .utf8)
+        let shorter = await refresh(view, dense)
+        precondition(shorter == nil && view.firstVisibleBlock == 0 && view.headings.count == 1)
+        let different = await withCheckedContinuation { (done: CheckedContinuation<Error?, Never>) in
+            view.load(hard, preservingPosition: true) { done.resume(returning: $0) }
+            precondition(view.textView.string.isEmpty && view.headings.isEmpty)
+        }
+        precondition(different != nil && !view.textView.string.contains("精简"))
         let again = await prepare(controller, file)
         precondition(again == nil && view.headings.first?.block == 0)
-        print("Quick Look passed (Blood parser, AppKit light/dark, selection, scope, cancellation)")
+        print("Quick Look passed (Blood parser, AppKit light/dark, selection, scope, cancellation, long lines, reload)")
     }
 }
