@@ -1,0 +1,90 @@
+import AppKit
+import QuickLookUI
+
+// Exercise the extension entry point without registering it or opening Finder.
+@main @MainActor
+struct PreviewTests {
+    static func prepare(_ controller: PreviewController, _ url: URL) async -> Error? {
+        await withCheckedContinuation { done in
+            controller.preparePreviewOfFile(at: url) { done.resume(returning: $0) }
+        }
+    }
+
+    static func snapshot(_ preview: MarkdownPreview, _ mode: NSAppearance.Name, _ name: String) throws -> Data {
+        preview.appearance = NSAppearance(named: mode)
+        preview.layoutSubtreeIfNeeded()
+        let rep = preview.bitmapImageRepForCachingDisplay(in: preview.bounds)!
+        preview.cacheDisplay(in: preview.bounds, to: rep)
+        let image = rep.representation(using: .png, properties: [:])!
+        precondition(image.count > 10_000)
+        try image.write(to: URL(fileURLWithPath: "dist/quicklook-\(name).png"))
+        return image
+    }
+
+    static func main() async throws {
+        _ = NSApplication.shared.setActivationPolicy(.prohibited)
+        let files = FileManager.default
+        let folder = URL(fileURLWithPath: "/private/tmp", isDirectory: true)
+            .appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try files.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? files.removeItem(at: folder) }
+        let source = URL(fileURLWithPath: "examples/技术手记/本地搜索.md")
+        let file = folder.appendingPathComponent("本地 搜索.MARKDOWN")
+        try files.copyItem(at: source, to: file)
+        precondition(NSClassFromString("BloodslidePreviewController") == PreviewController.self)
+        let controller = PreviewController()
+        let error = await prepare(controller, file)
+        precondition(error == nil)
+        let view = controller.view as! MarkdownPreview
+        precondition(view.headings.first?.title == "在本地搜索 Markdown" && view.headings.count >= 4)
+        precondition(!view.textView.isEditable && view.textView.isSelectable)
+        precondition(view.textView.string.contains("全文检索") && !view.textView.string.contains("**全文**"))
+        let light = try snapshot(view, .aqua, "light")
+        let dark = try snapshot(view, .darkAqua, "dark")
+        precondition(light != dark)
+        precondition(view.find("查询") && view.textView.selectedRange().length == 2)
+        let first = view.textView.selectedRange()
+        precondition(view.find("查询") && first != view.textView.selectedRange())
+        precondition(view.find("查询", backwards: true) && first == view.textView.selectedRange())
+        precondition(!view.find("没有这个词"))
+        let target = view.headings[2].block
+        view.scroll(toBlock: target)
+        precondition(view.firstVisibleBlock == target)
+        view.setFontSize(20)
+        precondition(view.firstVisibleBlock == target)
+        view.cancel()
+        precondition(view.textView.string.isEmpty && view.headings.isEmpty)
+
+        let link = folder.appendingPathComponent("别名.md")
+        let hard = folder.appendingPathComponent("副本.md")
+        try files.createSymbolicLink(at: link, withDestinationURL: file)
+        try files.linkItem(at: file, to: hard)
+        for invalid in [link, hard, file, folder, URL(string: "https://example.org/note.md")!] {
+            let rejected = await prepare(controller, invalid)
+            precondition(rejected != nil && view.headings.isEmpty)
+        }
+        try files.removeItem(at: hard)
+        for variant in [".private.md", "file.txt", "empty.md", "bad.md", "binary.md", "long.md"] {
+            let url = folder.appendingPathComponent(variant)
+            let payload: Data
+            switch variant {
+            case "empty.md": payload = Data()
+            case "bad.md": payload = Data([0xff])
+            case "binary.md": payload = Data([65,0,66])
+            case "long.md": payload = Data(repeating: 65, count: 1_048_577)
+            default: payload = Data("有效正文".utf8)
+            }
+            try payload.write(to: url)
+            let rejected = await prepare(controller, url)
+            precondition(rejected != nil && view.headings.isEmpty)
+        }
+        let stale = await withCheckedContinuation { (done: CheckedContinuation<Error?, Never>) in
+            view.load(file) { done.resume(returning: $0) }
+            view.cancel()
+        }
+        precondition(stale is CancellationError && view.textView.string.isEmpty)
+        let again = await prepare(controller, file)
+        precondition(again == nil && view.headings.first?.block == 0)
+        print("Quick Look passed (Blood parser, AppKit light/dark, selection, scope, cancellation)")
+    }
+}
