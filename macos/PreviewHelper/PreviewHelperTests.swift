@@ -94,6 +94,61 @@ import AppKit
         precondition(done(), label)
     }
 
+    @MainActor static func narrowPanel() throws {
+        let folder = URL(fileURLWithPath: "/private/tmp", isDirectory: true)
+            .appendingPathComponent(UUID().uuidString, isDirectory: true)
+        let files = FileManager.default
+        try files.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? files.removeItem(at: folder) }
+        let file = folder.appendingPathComponent("工作总结与次年计划 第一步 研究顺利进展.md")
+        let body = (1...99).map { "本地搜索 第 \($0) 段的关键词" }.joined(separator: "\n\n")
+        try Data(body.utf8).write(to: file)
+        let panel = PreviewPanel()
+        var dismissals = 0
+        panel.dismiss = { dismissals += 1 }
+        let text = panel.reader.textView
+        for width: CGFloat in [390, 290] {
+            panel.reset()
+            panel.prepare(file, at: NSRect(x: 0, y: 0, width: width, height: 533))
+            waitFor("long filename") { panel.ready }
+            precondition(panel.closeButton.toolTip?.contains("松开") == true)
+            panel.toggleFind()
+            for query in ["本", "本地", "本地搜", "本地搜索"] {
+                panel.search.stringValue = query
+                precondition(panel.search.sendAction(panel.search.action, to: panel.search.target))
+                precondition(text.selectedRange().location == 0 && text.selectedText == query)
+            }
+            panel.nextMatch()
+            let second = text.selectedRange().location
+            precondition(second > 0 && text.selectedText == "本地搜索")
+            panel.search.stringValue = "本地"
+            panel.nextMatch()
+            precondition(text.selectedRange().location == second && text.selectedText == "本地")
+            panel.previousMatch()
+            precondition(text.selectedRange().location == 0)
+            panel.search.stringValue = "无结果查询"
+            panel.nextMatch()
+            precondition(text.selectedRange().length == 0)
+            panel.contentView?.layoutSubtreeIfNeeded()
+            precondition(panel.frame.width == width && panel.reader.frame.width == width)
+            precondition(panel.filename.frame.minX >= 75 && panel.filename.frame.maxX <= width - 106)
+            precondition(panel.filename.frame.height < 24 && panel.search.frame.width >= 85)
+            if width == 290 { try capture(panel, "compact") }
+        }
+        precondition(dismissals == 0)
+        panel.watchPinnedFile()
+        precondition(panel.closeButton.toolTip?.contains("Esc") == true)
+        panel.close()
+        precondition(!panel.ready && panel.document == nil && text.string.isEmpty && dismissals == 1)
+        try Data("同名新版本".utf8).write(to: file, options: .atomic)
+        panel.prepare(file, at: panel.frame)
+        waitFor("reopen after external close") { panel.ready }
+        precondition(text.string.contains("同名新版本") && panel.search.stringValue.isEmpty)
+        panel.watchPinnedFile()
+        panel.orderOut(nil)
+        precondition(!panel.ready && panel.document == nil && text.string.isEmpty && dismissals == 2)
+    }
+
     @MainActor static func refresh(_ panel: PreviewPanel) throws {
         let folder = URL(fileURLWithPath: "/private/tmp", isDirectory: true)
             .appendingPathComponent(UUID().uuidString, isDirectory: true)
@@ -181,6 +236,7 @@ import AppKit
         try capture(panel, "jump")
         panel.reset()
         precondition(panel.document == nil && panel.reader.textView.string.isEmpty)
+        try narrowPanel()
         try refresh(panel)
         print("Finder preview passed (gestures, file policy, offscreen panel, pinned edits and replacement)")
     }

@@ -4,12 +4,22 @@ import AppKit
     let reader = MarkdownPreview(frame: .zero)
     let filename = NSTextField(labelWithString: "")
     let search = NSSearchField()
+    private(set) lazy var closeButton = button("xmark", "关闭预览", #selector(exitPreview))
+    private lazy var findButton = button("magnifyingglass", "查找本文", #selector(toggleFind))
+    private var previousQuery = ""
     private let status = NSTextField(labelWithString: "")
     private let searchBar = NSStackView()
     private(set) var document: URL?
     private(set) var ready = false
     private var fontSize = 17
-    private var watch: PinnedWatch?
+    private var watch: PinnedWatch? {
+        didSet {
+            let hint = watch == nil ? "松开修饰键即可关闭预览" : "关闭预览 · Esc"
+            closeButton.toolTip = hint
+            closeButton.setAccessibilityLabel(hint)
+            findButton.toolTip = watch == nil ? "查找本文" : "查找本文 · ⌘F"
+        }
+    }
     private var revision = 0
     var dismiss: () -> Void = {}
 
@@ -32,12 +42,12 @@ import AppKit
         root.layer?.masksToBounds = true
         contentView = root
         let left = NSStackView(views: [
-            button("xmark", "关闭预览 · Esc", #selector(exitPreview)),
+            closeButton,
             button("arrow.up.left.and.arrow.down.right", "在 Bloodslide 中继续阅读", #selector(expand))
         ])
         let right = NSStackView(views: [
             button("list.bullet", "本文目录", #selector(outline(_:))),
-            button("magnifyingglass", "查找本文 · ⌘F", #selector(toggleFind)),
+            findButton,
             button("textformat", "阅读设置", #selector(settings(_:)))
         ])
         for stack in [left, right] {
@@ -45,16 +55,20 @@ import AppKit
             stack.orientation = .horizontal
         }
         filename.alignment = .center
+        filename.maximumNumberOfLines = 1
+        filename.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         filename.lineBreakMode = .byTruncatingMiddle
         filename.textColor = .secondaryLabelColor
         filename.font = .systemFont(ofSize: 13, weight: .medium)
         search.placeholderString = "查找本文"
+        search.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         search.target = self
         search.action = #selector(nextMatch)
         search.sendsSearchStringImmediately = true
         status.textColor = .secondaryLabelColor
         status.font = .systemFont(ofSize: 12)
         searchBar.orientation = .horizontal
+        searchBar.spacing = 4
         [search, status,
          button("chevron.up", "上一处 · ⇧⌘G", #selector(previousMatch)),
          button("chevron.down", "下一处 · ⌘G", #selector(nextMatch)),
@@ -68,13 +82,16 @@ import AppKit
             view.translatesAutoresizingMaskIntoConstraints = false
             root.addSubview(view)
         }
+        let centered = filename.centerXAnchor.constraint(equalTo: root.centerXAnchor)
+        centered.priority = .init(249)
         NSLayoutConstraint.activate([
             left.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 12),
             left.centerYAnchor.constraint(equalTo: root.topAnchor, constant: 22),
             right.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -12),
             right.centerYAnchor.constraint(equalTo: left.centerYAnchor),
-            filename.centerXAnchor.constraint(equalTo: root.centerXAnchor),
+            centered,
             filename.centerYAnchor.constraint(equalTo: left.centerYAnchor),
+            filename.leadingAnchor.constraint(greaterThanOrEqualTo: left.trailingAnchor, constant: 6),
             filename.trailingAnchor.constraint(lessThanOrEqualTo: right.leadingAnchor, constant: -6),
             column.topAnchor.constraint(equalTo: root.topAnchor, constant: 44),
             column.leadingAnchor.constraint(equalTo: root.leadingAnchor),
@@ -108,6 +125,7 @@ import AppKit
         reset()
         document = file
         filename.stringValue = file.lastPathComponent
+        filename.toolTip = file.lastPathComponent
         setFrame(frame, display: false)
         load(file)
     }
@@ -156,18 +174,33 @@ import AppKit
     }
 
     override func orderOut(_ sender: Any?) {
-        watch = nil
+        let notify = document != nil
+        clearDocument()
         super.orderOut(sender)
+        if notify { dismiss() }
     }
 
+    override func close() {
+        if document != nil { orderOut(nil) }
+        super.close()
+    }
+
+    // Internal switches must not invalidate the Finder gesture for the next file.
     func reset() {
+        clearDocument()
+        super.orderOut(nil)
+    }
+
+    private func clearDocument() {
+        watch = nil
         revision += 1
-        orderOut(nil)
         document = nil
         filename.stringValue = ""
+        filename.toolTip = nil
         ready = false
         reader.cancel()
         search.stringValue = ""
+        previousQuery = ""
         status.stringValue = ""
         searchBar.isHidden = true
     }
@@ -203,10 +236,17 @@ import AppKit
 
     private func match(backwards: Bool) {
         let query = search.stringValue
-        status.stringValue = query.isEmpty || reader.find(query, backwards: backwards) ? "" : "未找到"
+        let incremental = query != previousQuery && !backwards
+        let found = !query.isEmpty && reader.find(query, backwards: backwards, incremental: incremental)
+        if !found && !previousQuery.isEmpty {
+            let start = reader.textView.selectedRange().location
+            reader.textView.setSelectedRange(NSRange(location: start, length: 0))
+        }
+        previousQuery = query
+        status.stringValue = query.isEmpty || found ? "" : "未找到"
     }
 
-    @objc private func previousMatch() { match(backwards: true) }
+    @objc func previousMatch() { match(backwards: true) }
     @objc func nextMatch() { match(backwards: false) }
 
     private func option(_ menu: NSMenu, _ name: String, _ action: Selector, _ tag: Int) -> NSMenuItem {
