@@ -19,7 +19,7 @@ fn render_sample(path: str, sample: str) -> u8
     if sample == "guide" { initial_document(mut s, mut win, "") } else {
         open_selection(mut s, mut win, "examples/技术手记/本地搜索.md", "", false)
     }
-    if !s.loaded { display(mut s, mut win, 1, false, true) }
+    if !s.loaded { initial_document(mut s,mut win,"") }
     defer release_article(mut s.article, mut win)
     if sample == "search" {
         begin_find(mut s, mut win)

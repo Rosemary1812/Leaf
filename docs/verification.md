@@ -47,6 +47,20 @@ blood run tools.main -- benchmark
 - macOS 上先打包，再运行 `blood run tools.main -- verify-previews`。此命令编译并运行 [Quick Look 控制器](../macos/QuickLook/PreviewTests.swift)与[访达浮窗](../macos/PreviewHelper/PreviewHelperTests.swift)的测试。两者共用 `dist/libBloodslidePreview.a`，不注册扩展，不开启全局监听。另在解压后核实 .app、.appex 及辅助程序的签名。
 - [浮窗实测 GIF](screenshots/finder-window.gif)为虚拟屏上的真实窗口，使用示例文件，测试宿主直接传入 URL。查找、下一个匹配和滚动使用窗口级输入。后半段依次原地写入、原子替换、写入无效内容和恢复。[黑白预览](screenshots/quicklook.png)使用控制器离屏渲染。
 - 仍需在已授权的独立 Mac 环境核实系统是否选中该扩展、访达图标和列表命中、修饰键冲突、真实复制和关闭后焦点。操作步骤见 [Mac 使用说明](macos.md#访达快速预览)。
+- [macOS 15 叠行修复对照](screenshots/preview-macos15.png)和[三种状态](screenshots/preview-macos15.gif)来自同一份示例，左为开发中版本 `dc6b354`，右为 `7ecc621`。两种预览现在都[逐行检查高度和滚动范围](../macos/PreviewGeometry.swift)，macOS 26 复验同一份 macOS 15 产物。
+
+#### 阅读改版性能
+
+Apple M5、macOS 27.2.1、Blood 0.0.22。分别预热一次，交替交换运行顺序，取 14 对独立进程的中位数。用 `dist/Bloodslide --benchmark` 渲染 170 KiB、866 块的示例文稿，每次滚动 120 帧。首屏从初始化书库计到回读像素，窗口为 992 × 621 逻辑点、1× 缩放。峰值内存包含后续文集基准。
+
+| 版本 | 长文首屏 | 滚动 P50 | 滚动 P95 | 峰值内存 |
+| --- | ---: | ---: | ---: | ---: |
+| 改前 `45d57d5` | 37.74 ms | 1.46 ms | 2.17 ms | 60.20 MiB |
+| 阅读优先 | 37.21 ms | 1.20 ms | 2.01 ms | 59.09 MiB |
+
+另计短文从创建进程到 `--headless-render` 写完 PNG，两版均约 56.2 ms。首屏差异很小，这些离屏结果无法推算从访达点击到看见正文的总耗时。
+
+预览复用了同一控件。每个新进程先载入一次示例，在 720 × 560 逻辑点下从读取到生成首屏位图。9 次中位数为 1,696 字节短文 2 ms、重复该文 102 次的 173,196 字节长文 27 ms、1 MiB 无换行 ASCII 单段 16 ms。首次未预热的短文为 25 ms。不含访达命中、悬停等待和系统调度扩展的时间。
 
 ### 长文延迟排版
 

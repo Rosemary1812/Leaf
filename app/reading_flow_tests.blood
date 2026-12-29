@@ -21,6 +21,7 @@ test "Reader controls keep the heading in place and require explicit editing" {
         let store = init_store(":memory:")
         defer close_library(store)
         let s = new_app(store)
+        assert s.docs.is_empty()
         s.width = 992.0
         s.height = 621.0
         s.offscreen = true

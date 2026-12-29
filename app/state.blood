@@ -134,7 +134,7 @@ struct App {
 }
 
 fn new_app(store: Store) -> App {
-    App { store, docs: documents(samples()), stars: Set.new<str>(),
+    App { store, docs: [], stars: Set.new<str>(),
           page: ui.VList.from(0, 0, [], [], 1.0, 0.0) }
 }
 

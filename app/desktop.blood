@@ -18,6 +18,7 @@ fn initial_document(mut s: App, mut win: ui.Window, path: str, block: Option<u64
     }
     // Start on an embedded guide without reopening private files, indexing
     // anything new, or displacing the user's latest real document.
+    s.docs = documents(samples())
     for item in library_rows(s.store,false) {
         if item.root != "leaf:samples" { s.section = .Recent; break }
     }
