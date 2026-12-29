@@ -2,7 +2,7 @@
 
 [迁移计划 #4](https://github.com/Rosemary1812/bloodslide/issues/4) · [变更 #6](https://github.com/Rosemary1812/bloodslide/pull/6) · [原版 6b02e7c](https://github.com/Rosemary1812/bloodslide/tree/6b02e7c)
 
-应用、构建、打包、基准和回归测试都由 Blood 实现。移除了原来的 9 个 C 源文件、1 个头文件、2 个 Objective-C 文件、20 个 Python 文件和 3 个 Shell 脚本。GitHub Actions 负责准备编译器和操作系统依赖、运行 Blood 命令、传递构建产物。
+迁移完成时，主应用、构建、打包、基准和回归测试都由 Blood 实现。新增的 macOS 预览使用 Blood 解析和 Swift 系统界面。移除了原来的 9 个 C 源文件、1 个头文件、2 个 Objective-C 文件、20 个 Python 文件和 3 个 Shell 脚本。GitHub Actions 负责准备编译器和操作系统依赖、运行 Blood 命令、传递构建产物。
 
 ## 迁移时保留的边界
 
@@ -15,10 +15,10 @@
 按[源码构建说明](../README.md#从源码构建)安装 Blood 0.0.22 并准备 SDK，然后在项目根目录运行。打包和解压验证使用新建的 `dist/`，重复验证前先移走上次的输出。
 
 ```sh
-blood check app reader book tools
-blood lint app reader book tools
+blood check app reader book tools ql
+blood lint app reader book tools ql
 blood run tools.main -- build
-BLOOD_NO_VERDICT_CACHE=1 BLOODSLIDE_MEDIA_TEST=1 blood test leaf reader book tools --engine native --timeout 60
+BLOOD_NO_VERDICT_CACHE=1 BLOODSLIDE_MEDIA_TEST=1 blood test leaf reader book tools ql --engine native --timeout 60
 blood run tools.main -- package
 blood run tools.main -- verify
 blood run tools.main -- benchmark
@@ -40,6 +40,13 @@ blood run tools.main -- benchmark
 | Windows x64 | 检查 PerMonitorV2、居中、滚轮累积和 ZIP 文件清单。向测试窗口发送系统文件拖放消息，验证中文文件、目录和多选处理。[独立进程](../tools/windows_acceptance.blood)打开中文文件，确认标题、大小窗口图标和消息响应，按 End 后正常关闭，重新读取进度和窗口偏好。 |
 | Linux x86-64 | 确认实际加载包内 wgpu。在 Xvfb 下检查 XDND、Zenity、链接与侧栏。用独立 XCB 连接模拟窗口管理器响应，核对全屏和最大化请求。另用未映射的私有窗口树验证客户端列表过时的情况。[独立进程](../tools/linux_acceptance.blood)翻页、收藏后退出，再核对索引、进度和偏好。 |
 | macOS arm64 | macOS 15 构建，核对系统库、最低版本与临时签名。macOS 26 再验同一 ZIP。检查菜单快捷键与紧随其后的文字能否在同一批事件中按序处理。[LaunchServices](../tools/mac_acceptance.blood)打开两篇中文文件，验证复用同一个进程、外部原子保存后更新索引、正常退出后保存偏好。 |
+
+### 阅读和预览
+
+- [阅读事件](../app/reading_flow_tests.blood)按实际布局点击控件，核对左侧目录、查找、进度、编辑、退出、保存和浮窗展开的段落位置。[刷新测试](../app/reading_refresh_tests.blood)检查前插内容后查找计数、标题、菜单和编辑插入点。[前后截图](screenshots/reading-first.png)和[步骤对照](screenshots/reading-first.gif)来自改前 `45d57d5` 和改后的离屏原生窗口，使用相同示例数据。
+- macOS 上先打包，再运行 `blood run tools.main -- verify-previews`。此命令编译并运行 [Quick Look 控制器](../macos/QuickLook/PreviewTests.swift)与[访达浮窗](../macos/PreviewHelper/PreviewHelperTests.swift)的测试。两者共用 `dist/libBloodslidePreview.a`，不注册扩展，不开启全局监听。另在解压后核实 .app、.appex 及辅助程序的签名。
+- [浮窗实测 GIF](screenshots/finder-window.gif)为虚拟屏上的真实窗口，使用示例文件，测试宿主直接传入 URL。查找、下一个匹配和滚动使用窗口级输入。后半段依次原地写入、原子替换、写入无效内容和恢复。[黑白预览](screenshots/quicklook.png)使用控制器离屏渲染。
+- 仍需在已授权的独立 Mac 环境核实系统是否选中该扩展、访达图标和列表命中、修饰键冲突、真实复制和关闭后焦点。操作步骤见 [Mac 使用说明](macos.md#访达快速预览)。
 
 ### 长文延迟排版
 

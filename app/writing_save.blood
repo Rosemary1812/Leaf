@@ -15,7 +15,7 @@ priv fn save_dialog(name: str, folder: str) -> Option<str> needs { ui.desktop.Ho
     match try ui.desktop.save_file(opts) {
         .Ok(.Some(path)) => .Some(path.clone())
         .Ok(.None) => .Some("")
-        .Err(.Unsupported) => linux_choose(.Save)
+        .Err(.Unsupported) => linux_choose(.Save,folder,name)
         .Err(_) => .None
     }
 }

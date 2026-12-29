@@ -15,13 +15,15 @@
 
 ## About
 
-打开一篇文章，或者选中存放笔记的整个文件夹。左边是文档，右边是目录，中间留给正文。想安静读完一篇长文时，可以把两边都收起来。
+打开 Markdown 就能阅读。选中文字可以复制，点铅笔或按 **Ctrl+E** 才开始修改。文集和目录共用左侧空间。按 **Ctrl+F** 找正文，按 **Ctrl+K** 找文件，点 **Aa** 调整排版和黑白主题。Mac 上用 ⌘ 代替 Ctrl。
 
-读到想改的地方，点一下正文就能写。编辑、搜索、公式排版和流程图绘制都在本机完成，无需账户或网络服务。
+在 Mac 上，选中文件按空格可使用系统快速查看。还可从「阅读 → 访达快捷预览」单独启用 **⌥ 悬停** 和 **⌥ 单击**。[查看设置和权限](docs/macos.md#访达快速预览)。
 
-![Bloodslide 正文编辑前后对比，使用示例文档](docs/screenshots/inline-edit.png)
+外部编辑器或 Agent 直接改本地文件即可。Bloodslide 会跟随更新，尽量保留正在读的段落。有草稿时暂停刷新，保存前核对磁盘版本。无需账户、网络或模型。
 
-[查看编辑过程 GIF](docs/screenshots/inline-edit.gif) · [新建、写标题和分段](docs/screenshots/inline-new.gif) · [示例文档《本地搜索》](examples/技术手记/本地搜索.md)
+![同一篇示例文档，左侧为改前，右侧为改后](docs/screenshots/reading-first.png)
+
+[阅读与轻编辑对照 GIF](docs/screenshots/reading-first.gif) · [Mac 浮窗查找和刷新 GIF](docs/screenshots/finder-window.gif) · [示例文档《本地搜索》](examples/技术手记/本地搜索.md)
 
 早期版本的阅读界面　[浅色](docs/screenshots/blood-reading.png) · [深色](docs/screenshots/blood-dark.png) · [迁移前后截图](docs/screenshots/blood-ui.png) · [交互对照 GIF](docs/screenshots/blood-ui.gif)
 
@@ -52,7 +54,7 @@
 | --- | --- |
 | v0.1 · First Slide | Windows 便携版、高 DPI 适配、系统打开方式 |
 | v0.2 · The Collection | 多标签阅读、大文集加载与滚动优化 |
-| v0.3 · Beyond | macOS 正式版、系统快速预览、PDF 导出 |
+| v0.3 · Beyond | macOS 正式版、预览扩展分发验证、PDF 导出 |
 
 ## Behind the Name
 
@@ -64,7 +66,7 @@
 
 ## 启动与打开文档
 
-点「新建」或按 Ctrl+N（Mac 上按 ⌘N）从空白页开始。用 Ctrl+O 打开一篇 Markdown，Ctrl+Shift+O 打开整个文件夹。macOS 对应 ⌘O 和 ⇧⌘O。也可从终端指定一个文件或目录。
+点右上角的「… → 新建文稿」或按 Ctrl+N（Mac 上按 ⌘N）从空白页开始。用 Ctrl+O 打开一篇 Markdown，Ctrl+Shift+O 打开整个文件夹。macOS 对应 ⌘O 和 ⇧⌘O。也可从终端指定一个文件或目录。
 
 ```sh
 ./Bloodslide "/path/to/notes"
@@ -75,21 +77,21 @@
 - **macOS**　支持访达的「打开方式」和窗口拖入。应用仅有临时签名，尚未公证。
 - **Linux**　可在 X11 或 Wayland 会话中运行。需要 Vulkan 驱动、SQLite、Wayland 客户端库、XCB、XCB RandR、xkbcommon、FreeType、HarfBuzz 和 Fontconfig。中文字体建议安装 Noto Sans CJK SC。图形文件选择依次尝试 `/usr/bin/zenity` 和 `/usr/bin/kdialog`。取消选择会保留当前文档。X11 支持文件拖入，Wayland 下请使用文件选择器或命令行。此版本在 Linux 上不保证中文输入法可用，搜索时可以粘贴中文。
 
-窗口缩小时会依次收起目录和文档栏。窄窗里打开列表后，选中条目即可回到正文。退出时保存普通窗口尺寸和侧栏偏好。Wayland 下无法可靠区分普通、最大化和全屏尺寸，全屏请再按 F11 退出。
+窗口缩小时会收起左侧面板。窄窗里打开列表后，选中条目即可回到正文。退出时保存普通窗口尺寸和侧栏偏好。Wayland 下无法可靠区分普通、最大化和全屏尺寸，全屏请再按 F11 退出。
 
 ## 编辑与保存
 
-点击正文，当前段会显示 Markdown 源码，其他段落保持排版。把光标移到另一段或按 Esc，原段落就会恢复排版。此时修改只保留在当前窗口。
+单击正文可定位，拖动可以选取文字。确认需要修改时，按 **Ctrl+E（⌘E）** 或点铅笔。当前段会显示 Markdown 源码，其他段落保持排版。按 **Esc** 或点对勾返回阅读，草稿和修改标记留在窗口内，点保存或按 **Ctrl+S** 才写入文件。
 
 - 正文中按 **Enter** 分段，上一段随即恢复排版。**Shift+Enter** 在段内换行。代码块中的 Enter 保留为普通换行。
 - **Ctrl+Z** 撤销，**Ctrl+Shift+Z** 重做。Mac 上用 ⌘ 代替 Ctrl。保存后依然可以撤销，需再次保存才会改动文件。
-- 拖选链接文字或粗体文字后可以直接替换。给简写引用链接改名时，会补上原来的引用名，例如把 `[地图]` 改为 `[路线图][地图]`，跳转目标保持不变。
+- 进入编辑后，拖选链接文字或粗体文字可以直接替换。给简写引用链接改名时，会补上原来的引用名，例如把 `[地图]` 改为 `[路线图][地图]`，跳转目标保持不变。
 - 选区截断格式标记时，可以点进段落直接改源码。若两段之间有隐藏的链接定义等内容，编辑器会保留原文并提示分段修改。
-- **Ctrl+S（Mac 上按 ⌘S）** 保存当前文件。新文稿首次保存和内置示例都需要选择新文件名。
+- **Ctrl+S（Mac 上按 ⌘S）** 保存当前文件。新文稿首次保存和内置示例都需要选择新文件名。从文集新建文章并保存进原目录时，会继续保留整个文集的搜索范围。
 - **Ctrl+Shift+S（⇧⌘S）** 只创建新文件，不能覆盖同名文件。保存时如果检测到原文件已被修改、替换或删除，请用这个快捷键另存。
 - 切换文档、重新加载或退出时，若有未保存的修改，请选择「保存」「不保存」或「取消」。选「取消」会留在当前文档，保留修改。
 
-**Editing and saving** · Click a paragraph to edit its Markdown, or press Ctrl+N (⌘N on Mac) for a blank document. Press Enter to start a paragraph or Esc to restore formatting and keep your edits in the window. Press Ctrl+S (⌘S on Mac) to save. Ctrl+Shift+S (⇧⌘S) creates a new file only. Undo and redo remain available after saving. Renaming a shortcut link keeps its original reference ID. Edit paragraphs separately when they contain hidden definitions between them. Click a paragraph to edit the Markdown directly if a selection would split formatting markers.
+**Editing and saving** · Select text to copy it. Click the pencil or press Ctrl+E (⌘E on Mac) to edit, or press Ctrl+N (⌘N on Mac) for a blank document. Press Enter to start a paragraph or Esc to restore formatting and keep your edits in the window. Press Ctrl+S (⌘S on Mac) to save. Ctrl+Shift+S (⇧⌘S) creates a new file only. Undo and redo remain available after saving. Renaming a shortcut link keeps its original reference ID. Edit paragraphs separately when they contain hidden definitions between them. Click a paragraph to edit the Markdown directly if a selection would split formatting markers.
 
 Save a copy for built-in samples or if Bloodslide detects that another program changed, replaced or deleted the original. Choose Cancel (取消) when switching documents, reloading or quitting to keep editing. Use nonblank UTF-8 `.md` or `.markdown` files up to 1 MiB each.
 
@@ -100,10 +102,10 @@ Save a copy for built-in samples or if Bloodslide detects that another program c
 | 打开 | Ctrl+O 选择单篇，Ctrl+Shift+O 选择整个文件夹。新文集加载成功后会替换当前列表 |
 | 找文章 | Ctrl+K 搜文件名和正文，支持中英文子串。按回车切换匹配段落，当前篇无结果时打开第一篇匹配文档。Esc 清空搜索 |
 | 查找本文 | Ctrl+F 在正文上方打开查找框，保留文集筛选。按段落计数，F3、Shift+F3 前后跳转，Esc 收起。当前段落的文字会标出匹配词 |
-| 换页与跳转 | Page Up、Page Down 翻页。Ctrl+Home、Ctrl+End 到首尾。Ctrl+←、Ctrl+→ 切换文档。右栏按标题跳转。Alt+←、Alt+→ 在本次会话中后退、前进 |
+| 换页与跳转 | Page Up、Page Down 翻页。Ctrl+Home、Ctrl+End 到首尾。Ctrl+←、Ctrl+→ 切换文档。点左上角的目录图标按标题跳转。Alt+←、Alt+→ 在本次会话中后退、前进 |
 | 收藏与最近 | Ctrl+D 添加或移除收藏。Ctrl+1、Ctrl+2、Ctrl+3 切换文档、最近、收藏。点击记录重新打开相应文集和文章 |
 | 调整排版 | Aa 或 Ctrl+T 打开面板。字号 14–26 px，行距倍率 1.00–1.50，最大栏宽 500–900 px。Ctrl 加滚轮、Ctrl+- 或 Ctrl+= 缩放正文，Ctrl+0 恢复 17 px、1.20 和 700 px |
-| 阅读视图 | 点 Aa，在阅读设置中用月亮或太阳切换浅色与深色。Ctrl+B 收起文档栏，右上角切换目录。F11 切换全屏阅读，Esc 可以退出 |
+| 阅读视图 | 点 Aa，在阅读设置中用月亮或太阳切换浅色与深色。Ctrl+B 收起文档栏，左上角切换目录。F11 切换全屏阅读，Esc 可以退出 |
 | 复制 | 拖选正文后按 Ctrl+C，可跨段并滚轮翻页。Ctrl+A 选中全文。代码块右上角的按钮复制原始代码 |
 | 更新与退出 | Ctrl+R 重新加载，Ctrl+Q 正常退出 |
 
@@ -135,7 +137,9 @@ Save a copy for built-in samples or if Bloodslide detects that another program c
 
 ## 实现和平台
 
-应用、构建工具和测试均使用 Blood。`app/` 使用官方 `ui.Window`、`ui.Scene` 和 `ui.VList`，在排版后只绘制可见区附近的内容。`book/` 解析 Markdown 并提供可选取的文本。`reader/` 负责目录遍历、路径检查和文件保存。`tools/` 编排构建、打包、跨目录验证和基准测试。
+主阅读器、文档处理和构建工具使用 Blood。`app/` 使用官方 `ui.Window`、`ui.Scene` 和 `ui.VList`，在排版后只绘制可见区附近的内容。`book/` 解析 Markdown 并提供可选取的文本。`reader/` 负责目录遍历、路径检查和文件保存。`tools/` 编排构建、打包、跨目录验证和基准测试。
+
+macOS 打包时，从 `ql/` 生成 Blood 静态库和头文件，复用 `book/` 的解析结果。`macos/QuickLook/` 和 `macos/PreviewHelper/` 使用 Swift、AppKit 与 Quick Look 实现系统预览、访达触发、只读排版及相关验收。Windows 和 Linux 的阅读器无需 Swift。
 
 Blood 通过系统接口访问 SQLite、窗口和文件服务。上游 SDK 内含平台原生实现。仓库保留 CI 配置、清单、文档、示例与图标。迁移细节与实测结果见 [#4](https://github.com/Rosemary1812/bloodslide/issues/4) 和[验证记录](docs/verification.md)。
 
@@ -153,9 +157,9 @@ Blood 通过系统接口访问 SQLite、窗口和文件服务。上游 SDK 内�
 cd setup
 blood run setup.main
 cd ..
-blood check app reader book tools
+blood check app reader book tools ql
 blood run tools.main -- build
-blood test leaf reader book tools --engine native
+blood test leaf reader book tools ql --engine native
 blood run tools.main -- package
 blood run tools.main -- verify
 blood run tools.main -- benchmark

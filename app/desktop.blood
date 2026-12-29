@@ -1,17 +1,23 @@
 namespace leaf
 
-fn initial_document(mut s: App, mut win: ui.Window, path: str)
+fn initial_document(mut s: App, mut win: ui.Window, path: str, block: Option<u64> = .None)
     needs { Sqlite, Files, std.sys.Fs, std.os.Libc, ui.WindowHost } {
     if !path.is_empty() {
         open_selection(mut s, mut win, path, "", false)
-        if s.loaded { return }
+        if s.loaded {
+            if s.file_only && block is .Some(i) {
+                reveal(mut s,win,i)
+                keep_heading_visible(mut s)
+            }
+            return
+        }
     }
     // Start on an embedded guide without reopening private files, indexing
     // anything new, or displacing the user's latest real document.
     for item in library_rows(s.store,false) {
         if item.root != "leaf:samples" { s.section = .Recent; break }
     }
-    if s.section==.Documents { s.shelf = false; s.outline = false }
+    if s.section==.Documents && !s.want_outline { s.shelf = false }
     let guide: u64 = 0
     for i in 0..s.docs.len() {
         if s.docs[i].path == "工具箱/阅读指南.md" { guide = i }
@@ -64,7 +70,12 @@ fn poll_reader(mut s: App, mut win: ui.Window, mut scene: ui.Scene<Msg>, drops: 
     for i in 0..n {
         let ev = events.get(i)
         if ev.kind == READER_MENU && ev.a > 0 {
-            if menu_message(ev.a.to_u32()) is .Some(action) { send(mut s, mut win, mut scene, move action) }
+            if ev.a==43 {
+                if !s.offscreen && s.sheet!=.Unsaved && !open_preview_helper() {
+                    s.notice = "无法启动访达快捷预览。请从完整的 Bloodslide.app 打开。"
+                    scene.invalidate()
+                }
+            } else if menu_message(ev.a.to_u32()) is .Some(action) { send(mut s, mut win, mut scene, move action) }
         } else {
             route(mut s, mut win, mut scene, ev)
             if ev.kind==ui.engine.EV_MOVE && s.mouse_y<BAR && s.sheet==.Closed {
@@ -104,7 +115,7 @@ fn position_reader(mut win: ui.Window, handle: u64, bounds: ReaderBounds, first:
     incoming_restore(handle,bounds)
 }
 
-fn desktop(path: str) -> u8
+fn desktop(path: str, block: Option<u64> = .None) -> u8
     needs { Incoming, ui.WindowHost, ui.desktop.Host, Sqlite, Files, std.sys.Fs, std.sys.Process, std.os.Libc,
             std.sys.Clock, std.sys.Env, std.sys.Stdio } {
     let store = open_library()
@@ -122,7 +133,8 @@ fn desktop(path: str) -> u8
     defer incoming_close(drops)
     position_reader(mut win,drops,bounds,setting(store,"window-width",0)==0)
     let opened = incoming_take(drops)
-    initial_document(mut s, mut win, if opened is .Path(file) { file } else { path })
+    if opened is .Path(file) { initial_document(mut s,mut win,file) }
+    else { initial_document(mut s,mut win,path,block) }
     if opened is .Rejected { s.notice = DROP_HINT }
     defer release_article(mut s.article, mut win)
     let monitor = watch_open()

@@ -52,6 +52,8 @@ fn mac_bundle() needs { std.sys.Process, std.sys.Fs, std.sys.Stdio } fails { std
     run(["plutil", "-replace", "LSMinimumSystemVersion", "-string", minimum, plist.clone()])?
     run(["plutil", "-lint", plist.clone()])?
     mac_icon(resources)?
+    package_quicklook(staging)?
+    package_preview_helper(staging)?
     run(["codesign", "--force", "--sign", "-", "--timestamp=none", staging.clone()])?
     run(["codesign", "--verify", "--deep", "--strict", staging.clone()])?
     std.sys.Fs.rename(staging, APP)?

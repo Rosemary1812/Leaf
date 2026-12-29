@@ -249,7 +249,7 @@ priv fn display(mut s: App, mut win: ui.Window, index: u64, same: bool, cleared:
     needs { Sqlite, Files, std.sys.Fs, std.os.Libc, ui.WindowHost } {
     if index >= s.docs.len() { return }
     s.notice = ""
-    s.sheet = .Closed
+    if !same || !(s.sheet==.More || s.sheet==.Type) { s.sheet = .Closed }
     if !same && (!s.loaded || index!=s.doc) { s.writer = Writing {} }
     s.doc = index
     s.loaded = true
@@ -371,10 +371,18 @@ fn open_scoped_selection(mut s: App, mut win: ui.Window, path: str, requested: s
     }
     let same = live && files[i].path == requested
     let point: Option<ReadingPoint> = if same { refreshed_point(s,files[i]) } else { .None }
+    // An insertion can change the match number without changing the target.
+    // Remap it independently if the reader scrolled after the last search.
+    let matching: Option<u64> = if same && s.hit<s.found.len() {
+        if s.pinned==.Some(s.found[s.hit]) && point is .Some(.Jump(at)) { .Some(at) }
+        else { refreshed_row(s.docs[s.doc].blocks,files[i].blocks,s.found[s.hit]) }
+    } else { .None }
+    let following = follows_heading(s)
     bookmark(s)
     // A self-save or another file changing in the folder can trigger a reload.
     // Retain undo history only while the open file is byte-for-byte unchanged.
     let keep_writer = same && s.writer.ready && !has_edits(s) && files[i].source==draft_baseline(s.writer.draft)
+    let paused = s.writer.paused
     let focus = if keep_writer { take_writing_focus(mut s) } else { WritingFocus.Inactive }
     if !keep_writer { s.writer = Writing {} }
     else {
@@ -394,7 +402,15 @@ fn open_scoped_selection(mut s: App, mut win: ui.Window, path: str, requested: s
     let indexed = keep_clear || index_docs(s.store, s.root, s.docs)
     s.index_current = indexed && !keep_clear && !sample
     display(mut s, mut win, i, same, keep_clear,point)
+    if matching is .Some(row) {
+        for j in 0..s.found.len() {
+            if s.found[j]==row { s.hit = j; break }
+        }
+    }
     restore_writing_focus(mut s,mut win,move focus)
+    if keep_writer { s.writer.paused = paused }
+    if s.outline && (!same || following) { keep_heading_visible(mut s) }
+    else { s.outline_y = std.num.min(s.outline_y,outline_limit(s)) }
     if live && !same { s.notice = "原文档已移除，已打开文集中的第一篇。" }
     else if !indexed && !sample { s.notice = "索引未更新，旧索引可能仍保留。本次使用内存搜索。" }
     true

@@ -129,6 +129,7 @@ test "Offscreen reader media" {
         let s = new_app(store)
         s.offscreen = true
         s.width = 1092.0
+        s.column = 900
         s.height = 960.0
         s.single_shelf = true
         s.single_outline = true
@@ -149,9 +150,14 @@ test "Offscreen reader media" {
         assert count_patch(first,false) >= 400*54
         assert s.article.rows[3].graph.horizontal && has_wire(first,s,3)
 
+        // A previous version could remember both panes as open. One pane
+        // occupies the same left edge throughout the transition.
+        assert s.outline && !s.shelf
         let old = s.article.style.width
         perform(mut s,mut win,.ToggleShelf)
-        assert s.article.style.width > old
+        assert !s.outline && s.shelf && s.article.style.width==old
+        perform(mut s,mut win,.ToggleShelf)
+        assert !s.shelf && s.article.style.width > old
         let wide = media_frame(s,mut win,mut scene,output)?
         assert count_patch(wide,true) >= 400*54 && has_wire(wide,s,3)
         win.set_logical_size(340,960)

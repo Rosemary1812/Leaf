@@ -93,3 +93,26 @@ test "A Latin wrap never splits an arrow when the preceding space fits" {
     let bytes: [u8] = "a ->"
     assert word_break(row,bytes,0,3)==2
 }
+
+test "The preview resumes the same Markdown block and ignores stale positions" {
+    provide { std.sys.Host, std.os.Libc, ui.WindowHost, ui.desktop.Host.Memory, Sqlite, Files } {
+        let root = visible_fixture()?
+        defer { std.os.remove_all(root) ?? () }
+        let path = "$root/预览 示例.md"
+        let source = std.text.repeat("段落。\n\n",100)
+        std.sys.Fs.write(path,std.bytes.of_str(source))?
+        for pos in [40u64,4294967295] {
+            let store = init_store(":memory:")
+            defer close_library(store)
+            let s = new_app(store)
+            s.offscreen=true
+            let win = ui.Window.headless(.Light)
+            defer { release_article(mut s.article,mut win); win.close() }
+            initial_document(mut s,mut win,path,.Some(pos))
+            assert s.file_only && !editing(s) && !has_edits(s)
+            if pos==40 {
+                assert s.pinned==.Some(40) && s.page.rows.top(40)-s.page.offset()==ui.engine.units(20.0)
+            } else { assert s.page.offset()==0 && s.pinned.is_none() }
+        }
+    }
+}

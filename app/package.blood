@@ -28,6 +28,7 @@ Package {
             "count", "delegate", "draggingPasteboard", "free",
             "getFileSystemRepresentation:maxLength:", "geteuid", "getpid", "initWithTitle:",
             "insertItemWithTitle:action:keyEquivalent:atIndex:", "insertText:replacementRange:", "isKindOfClass:", "isMiniaturized",
+            "bundleURL", "mainBundle", "openURL:", "sharedWorkspace", "URLByAppendingPathComponent:",
             "isZoomed", "mainMenu", "mainScreen", "memcpy",
             "new", "numberWithUnsignedLongLong:", "objc_autoreleasePoolPop", "objc_autoreleasePoolPush", "objc_getAssociatedObject",
             "objc_getClass", "objc_setAssociatedObject", "objectAtIndex:", "pasteboardItems",

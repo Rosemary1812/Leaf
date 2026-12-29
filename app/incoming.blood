@@ -54,19 +54,27 @@ priv fn local_uri(text: str) -> str {
 @derive(Copy)
 enum Picker { File, Folder, Save }
 
-fn linux_choose(mode: Picker) -> Option<str> needs { std.sys.Process } {
+priv fn picker_default(directory: str, name: str) -> str {
+    if !directory.starts_with("/") || name.is_empty() || name.contains("/") { return "" }
+    "$directory/$name"
+}
+
+fn linux_choose(mode: Picker, directory: str = "", name: str = "") -> Option<str> needs { std.sys.Process } {
     let folder = mode is .Folder
     let save = mode is .Save
     if !std.os.linux() { return .None }
+    let suggested = if save { picker_default(directory,name) } else { "" }
     for binary in ["/usr/bin/zenity", "/usr/bin/kdialog"] {
         let command = std.sys.command(binary)
         if binary.ends_with("/zenity") {
             std.sys.arg(mut command,"--file-selection")
             if save { std.sys.arg(mut command,"--save") }
+            if !suggested.is_empty() { std.sys.arg(mut command,"--filename=$suggested") }
             if folder { std.sys.arg(mut command,"--directory") }
             else { std.sys.arg(mut command,"--file-filter=Markdown | *.md *.markdown *.MD *.MARKDOWN") }
         } else {
             std.sys.arg(mut command, if save { "--getsavefilename" } else if folder { "--getexistingdirectory" } else { "--getopenfilename" })
+            if !suggested.is_empty() { std.sys.arg(mut command,suggested) }
         }
         match try std.sys.Process.run_status(command) {
             .Ok(out) => {
