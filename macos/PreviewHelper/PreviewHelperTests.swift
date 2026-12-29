@@ -86,6 +86,70 @@ import AppKit
             to: URL(fileURLWithPath: "dist/finder-\(name).png"))
     }
 
+    @MainActor static func waitFor(_ label: String, _ done: () -> Bool) {
+        let until = Date().addingTimeInterval(15)
+        while !done() && Date() < until {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.02))
+        }
+        precondition(done(), label)
+    }
+
+    @MainActor static func refresh(_ panel: PreviewPanel) throws {
+        let folder = URL(fileURLWithPath: "/private/tmp", isDirectory: true)
+            .appendingPathComponent(UUID().uuidString, isDirectory: true)
+        let files = FileManager.default
+        try files.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? files.removeItem(at: folder) }
+        let path = folder.appendingPathComponent("阅读 进度.md")
+        let body = (1...42).map { "章节 \($0) 的阅读笔记。" }.joined(separator: "\n\n")
+        try Data(body.utf8).write(to: path)
+        panel.prepare(path, at: panel.frame)
+        waitFor("initial read") { panel.ready }
+        panel.contentView?.layoutSubtreeIfNeeded()
+        panel.reader.scroll(toBlock: 9)
+        let anchor = panel.reader.firstVisibleBlock
+        precondition(anchor > 0)
+        panel.watchPinnedFile()
+
+        let handle = try FileHandle(forWritingTo: path)
+        try handle.seekToEnd()
+        try handle.write(contentsOf: Data("\n\n原地更新".utf8))
+        try handle.close()
+        waitFor("in-place write") { panel.reader.textView.string.contains("原地更新") }
+        precondition(panel.reader.firstVisibleBlock == anchor)
+        let updated = "# 新增标题\n\n" + body
+        try Data(updated.utf8).write(to: path, options: .atomic)
+        waitFor("atomic save") { panel.reader.textView.string.contains("新增标题") }
+        precondition(panel.reader.firstVisibleBlock == anchor + 1)
+
+        let before = panel.reader.textView.string
+        try Data([0xff]).write(to: path, options: .atomic)
+        waitFor("invalid replacement") { panel.filename.stringValue.contains("刷新失败") }
+        precondition(panel.ready && panel.reader.textView.string == before)
+        try capture(panel, "stale")
+        try Data(body.utf8).write(to: path)
+        waitFor("new descriptor") { panel.filename.stringValue == path.lastPathComponent }
+        precondition(panel.reader.firstVisibleBlock == anchor)
+
+        try files.removeItem(at: path)
+        waitFor("file removed") { panel.filename.stringValue.contains("刷新失败") }
+        let other = folder.appendingPathComponent("其他.md")
+        try Data("不可替代原文".utf8).write(to: other)
+        try files.createSymbolicLink(at: path, withDestinationURL: other)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.4))
+        precondition(!panel.reader.textView.string.contains("不可替代原文"))
+        precondition(panel.filename.stringValue.contains("刷新失败"))
+        try files.removeItem(at: path)
+        try Data(updated.utf8).write(to: path)
+        waitFor("file restored") { panel.reader.textView.string.contains("新增标题") }
+        try Data(body.utf8).write(to: path, options: .atomic)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.03))
+        panel.reset()
+        RunLoop.current.run(until: Date().addingTimeInterval(0.35))
+        precondition(panel.document == nil && panel.reader.textView.string.isEmpty)
+        precondition(panel.filename.stringValue.isEmpty && !panel.ready)
+    }
+
     @MainActor static func main() throws {
         gestures()
         try files()
@@ -94,10 +158,7 @@ import AppKit
         let panel = PreviewPanel()
         let url = URL(fileURLWithPath: "examples/技术手记/本地搜索.md").resolvingSymlinksInPath()
         panel.prepare(url, at: NSRect(x: 0, y: 0, width: 708, height: 533))
-        let until = Date().addingTimeInterval(15)
-        while !panel.ready && Date() < until {
-            RunLoop.current.run(until: Date().addingTimeInterval(0.02))
-        }
+        waitFor("example") { panel.ready }
         precondition(panel.ready && !panel.isVisible)
         let item = NSMenuItem()
         panel.theme(item)
@@ -120,6 +181,7 @@ import AppKit
         try capture(panel, "jump")
         panel.reset()
         precondition(panel.document == nil && panel.reader.textView.string.isEmpty)
-        print("Finder preview passed (isolated clock, file policy, offscreen Markdown panel)")
+        try refresh(panel)
+        print("Finder preview passed (gestures, file policy, offscreen panel, pinned edits and replacement)")
     }
 }

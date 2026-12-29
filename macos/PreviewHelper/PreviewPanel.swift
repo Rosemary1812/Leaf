@@ -2,13 +2,15 @@ import AppKit
 
 @MainActor final class PreviewPanel: NSPanel {
     let reader = MarkdownPreview(frame: .zero)
-    private let filename = NSTextField(labelWithString: "")
+    let filename = NSTextField(labelWithString: "")
     let search = NSSearchField()
     private let status = NSTextField(labelWithString: "")
     private let searchBar = NSStackView()
     private(set) var document: URL?
     private(set) var ready = false
     private var fontSize = 17
+    private var watch: PinnedWatch?
+    private var revision = 0
     var dismiss: () -> Void = {}
 
     override var canBecomeKey: Bool { true }
@@ -107,23 +109,59 @@ import AppKit
         document = file
         filename.stringValue = file.lastPathComponent
         setFrame(frame, display: false)
-        reader.load(file) { [weak self] error in
+        load(file)
+    }
+
+    private func load(_ file: URL) {
+        revision += 1
+        reader.load(file, preservingPosition: ready) { [weak self, revision] error in
+            guard let self, self.revision == revision else { return }
+            if error == nil {
+                ready = true
+                filename.stringValue = file.lastPathComponent
+                status.stringValue = ""
+            } else if ready {
+                refreshFailed()
+            }
+        }
+    }
+
+    private func refreshFailed() {
+        filename.stringValue = ready ? "刷新失败，仍显示上次内容" : "暂时无法读取文档"
+    }
+
+    func watchPinnedFile() {
+        guard let file = document, watch == nil else { return }
+        watch = PinnedWatch(file) { [weak self] available in
             guard let self, self.document == file else { return }
-            ready = error == nil
+            if available { load(file) }
+            else { refreshFailed() }
         }
     }
 
     func show(_ file: URL, at frame: CGRect, pinned: Bool) {
+        let fromHover = ready && document == file && watch == nil
         prepare(file, at: frame)
         if pinned {
             makeKeyAndOrderFront(nil)
             makeFirstResponder(reader.textView)
+            if isVisible {
+                watchPinnedFile()
+                if fromHover { load(file) }
+            }
         } else {
+            watch = nil
             orderFrontRegardless()
         }
     }
 
+    override func orderOut(_ sender: Any?) {
+        watch = nil
+        super.orderOut(sender)
+    }
+
     func reset() {
+        revision += 1
         orderOut(nil)
         document = nil
         filename.stringValue = ""

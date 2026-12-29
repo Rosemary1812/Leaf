@@ -7,7 +7,7 @@ priv fn build_preview_helper(entry: str, dest: str)
     run(["xcrun", "swiftc", "-target", "arm64-apple-macosx15.0", "-O", "-whole-module-optimization",
          "-parse-as-library", "-import-objc-header", "dist/BloodslidePreview.h", "dist/libBloodslidePreview.a",
          "macos/QuickLook/MarkdownPreview.swift", "$src/FinderFile.swift", "$src/Gestures.swift",
-         "$src/PreviewPanel.swift", "$src/$entry.swift", "-o", dest.clone()])?
+         "$src/PinnedWatch.swift", "$src/PreviewPanel.swift", "$src/$entry.swift", "-o", dest.clone()])?
 }
 
 fn package_preview_helper(staging: str)
@@ -31,7 +31,7 @@ fn verify_preview_helper()
     let checks = "dist/preview-helper-tests"
     build_preview_helper("PreviewHelperTests", checks)?
     run([checks])?
-    for name in ["preview", "find", "dark", "jump"] {
+    for name in ["preview", "find", "dark", "jump", "stale"] {
         let path = "dist/finder-$name.png"
         let data = std.sys.Fs.read(path)?
         if !is_png(data.view_of()) { fail std.sys.io(.Invalid, path) }
