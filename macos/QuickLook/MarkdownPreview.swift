@@ -223,13 +223,11 @@ final class MarkdownPreview: NSScrollView {
                 try Task.checkCancellation()
                 guard let self else { throw CancellationError() }
                 // Take the anchor at commit time so scrolling while loading still works.
-                let block = refreshing ? firstVisibleBlock : 0
-                let anchor = refreshing ? blockText(block) : nil
+                let position = refreshing ? readingPosition() : nil
                 textView.document = next
                 displayedURL = url
                 render()
-                let target = anchor.flatMap { self.nearestBlock(matching: $0, to: block) } ?? block
-                if !offsets.isEmpty { scroll(toBlock: min(target, offsets.count - 1)) }
+                restore(position)
                 completion(nil)
             } catch {
                 if !Task.isCancelled && !refreshing {
@@ -247,11 +245,58 @@ final class MarkdownPreview: NSScrollView {
         return NSRange(location: offsets[block], length: end - offsets[block])
     }
 
-    private func blockText(_ block: Int) -> String? {
-        guard offsets.indices.contains(block) else { return nil }
+    private struct Anchor {
+        let block: Int
+        let offset: Int
+        let text: String
+    }
+
+    private struct ReadingPosition {
+        let top: Anchor
+        let deltaY: CGFloat
+        let selection: Anchor?
+        let selectedText: String
+    }
+
+    private func readingPosition() -> ReadingPosition? {
+        guard !offsets.isEmpty else { return nil }
         let text = textView.string as NSString
-        let range = blockRange(block, length: text.length)
-        return range.length > 0 ? text.substring(with: range) : nil
+        func anchor(_ index: Int) -> Anchor {
+            let block = offsets.lastIndex(where: { $0 <= index }) ?? 0
+            let range = blockRange(block, length: text.length)
+            return Anchor(block: block, offset: index - range.location, text: text.substring(with: range))
+        }
+        let first = firstVisibleCharacter
+        let top = anchor(first)
+        let deltaY = textView.visibleRect.minY - lineY(at: first)
+        let selection = textView.selectedRange()
+        return ReadingPosition(top: top, deltaY: deltaY,
+                               selection: selection.length > 0 ? anchor(selection.location) : nil,
+                               selectedText: text.substring(with: selection))
+    }
+
+    private func restore(_ position: ReadingPosition?) {
+        textView.setSelectedRange(NSRange(location: 0, length: 0))
+        guard let position, !offsets.isEmpty else { scroll(toBlock: 0); return }
+        let top = position.top
+        let target = nearestBlock(matching: top.text, to: top.block)
+        if let anchor = position.selection {
+            let block = anchor.block == top.block ? target : nearestBlock(matching: anchor.text, to: anchor.block)
+            if let block {
+                let range = NSRange(location: offsets[block] + anchor.offset, length: position.selectedText.utf16.count)
+                let text = textView.string as NSString
+                // A selection may span several blocks, only keep it if all of it survived.
+                if NSMaxRange(range) <= text.length &&
+                   text.compare(position.selectedText, options: .literal, range: range) == .orderedSame {
+                    textView.setSelectedRange(range)
+                }
+            }
+        }
+        if let target {
+            scroll(toCharacter: offsets[target] + top.offset, deltaY: position.deltaY)
+        } else {
+            scroll(toBlock: min(top.block, offsets.count - 1))
+        }
     }
 
     private func nearestBlock(matching anchor: String, to old: Int) -> Int? {
@@ -327,8 +372,7 @@ final class MarkdownPreview: NSScrollView {
         textView.textStorage?.setAttributedString(content)
     }
 
-    var firstVisibleBlock: Int {
-        guard !offsets.isEmpty else { return 0 }
+    private var firstVisibleCharacter: Int {
         func character(at y: CGFloat) -> Int {
             let origin = textView.textContainerOrigin
             return textView.characterIndexForInsertion(at: NSPoint(x: origin.x + 6, y: y + origin.y + 8))
@@ -337,43 +381,59 @@ final class MarkdownPreview: NSScrollView {
         var index = character(at: y)
         // A hit test can settle lazy layout and shift the clip view after a reload.
         if textView.visibleRect.minY != y { index = character(at: textView.visibleRect.minY) }
+        return min(index, max(0, (textView.textStorage?.length ?? 0) - 1))
+    }
+
+    var firstVisibleBlock: Int {
+        guard !offsets.isEmpty else { return 0 }
+        let index = firstVisibleCharacter
         return offsets.lastIndex(where: { $0 <= index }) ?? 0
     }
 
     func scroll(toBlock block: Int) {
-        guard offsets.indices.contains(block), let layout = textView.layoutManager,
-              let container = textView.textContainer else { return }
-        if block == 0 {
+        guard offsets.indices.contains(block) else { return }
+        scroll(toCharacter: offsets[block], deltaY: 0)
+    }
+
+    private func lineY(at index: Int) -> CGFloat {
+        guard let layout = textView.layoutManager, let container = textView.textContainer else { return 0 }
+        let range = NSRange(location: index, length: 1)
+        layout.ensureLayout(forCharacterRange: range)
+        let glyphs = layout.glyphRange(forCharacterRange: range, actualCharacterRange: nil)
+        return layout.boundingRect(forGlyphRange: glyphs, in: container).minY
+    }
+
+    private func scroll(toCharacter index: Int, deltaY: CGFloat) {
+        if index == 0 && deltaY == 0 {
             contentView.scroll(to: .zero)
             reflectScrolledClipView(contentView)
             return
         }
-        let range = NSRange(location: offsets[block], length: 1)
-        textView.scrollRangeToVisible(range)
-        layout.ensureLayout(forCharacterRange: range)
-        let glyphs = layout.glyphRange(forCharacterRange: range, actualCharacterRange: nil)
-        let box = layout.boundingRect(forGlyphRange: glyphs, in: container)
+        let index = min(index, max(0, (textView.textStorage?.length ?? 0) - 1))
+        textView.scrollRangeToVisible(NSRange(location: index, length: 1))
+        let y = lineY(at: index) + deltaY
         let maxY = textView.frame.height - contentSize.height
-        contentView.scroll(to: NSPoint(x: 0, y: max(0, min(maxY, box.minY))))
+        contentView.scroll(to: NSPoint(x: 0, y: max(0, min(maxY, y))))
         reflectScrolledClipView(contentView)
     }
 
     func setFontSize(_ requested: Int) {
         let next = min(26, max(14, requested))
         guard next != points else { return }
-        let block = firstVisibleBlock
+        let position = readingPosition()
         points = next
         render()
-        scroll(toBlock: block)
+        restore(position)
     }
 
     @discardableResult
-    func find(_ query: String, backwards: Bool = false) -> Bool {
+    func find(_ query: String, backwards: Bool = false, incremental: Bool = false) -> Bool {
         guard !query.isEmpty, let document = textView.document else { return false }
         let text = document.text as NSString
         let start = document.originalRange(textView.selectedRange())
+        let from = incremental ? start.location : NSMaxRange(start)
         let part = backwards ? NSRange(location: 0, length: start.location)
-                             : NSRange(location: NSMaxRange(start), length: text.length - NSMaxRange(start))
+                             : NSRange(location: from, length: text.length - from)
         let options: NSString.CompareOptions = backwards ? [.caseInsensitive, .backwards] : [.caseInsensitive]
         var hit = text.range(of: query, options: options, range: part)
         if hit.location == NSNotFound { hit = text.range(of: query, options: options) }

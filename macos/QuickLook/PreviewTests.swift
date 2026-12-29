@@ -29,6 +29,46 @@ struct PreviewTests {
         return image
     }
 
+    static func testNavigation(_ controller: PreviewController, file: URL) async throws {
+        let view = controller.view as! MarkdownPreview
+        let body = (1...99).map { "本地搜索 第 \($0) 段的关键词" }.joined(separator: "\n\n")
+        try body.write(to: file, atomically: true, encoding: .utf8)
+        let opened = await prepare(controller, file)
+        precondition(opened == nil)
+        for query in ["本", "本地", "本地搜", "本地搜索"] {
+            precondition(view.find(query, incremental: true))
+            precondition(view.textView.selectedRange().location == 0 && view.textView.selectedText == query)
+        }
+        precondition(view.find("本地搜索") && view.textView.selectedRange().location > 0)
+        precondition(view.find("本地搜索", backwards: true) && view.textView.selectedRange().location == 0)
+        view.scroll(toBlock: 43)
+        precondition(view.find("第 44 段"))
+        let selected = view.textView.selectedRange()
+        try ("# 新标题\n\n" + body).write(to: file, atomically: true, encoding: .utf8)
+        let prepended = await refresh(view, file)
+        precondition(prepended == nil && view.firstVisibleBlock == 44)
+        precondition(view.textView.selectedRange().location == selected.location + 4)
+        view.scroll(toBlock: 45)
+        view.setFontSize(22)
+        precondition(view.firstVisibleBlock == 45 && view.textView.selectedText == "第 44 段")
+
+        let lines = (1...300).map { "文档样本 \($0)" }.joined(separator: "\n")
+        let long = "# 一级标题\n\n~~~\n" + lines + "\n~~~\n\n## 结束"
+        try long.write(to: file, atomically: true, encoding: .utf8)
+        let code = await prepare(controller, file)
+        precondition(code == nil && view.find("文档样本 199"))
+        let y = view.textView.visibleRect.minY
+        precondition(y > 3000 && view.firstVisibleBlock == 1)
+        try (long + "\n\n新增小结").write(to: file, atomically: true, encoding: .utf8)
+        let appended = await refresh(view, file)
+        precondition(appended == nil && view.textView.selectedText == "文档样本 199")
+        precondition(abs(view.textView.visibleRect.minY - y) < 1)
+        let changed = long.replacingOccurrences(of: "文档样本 199", with: "改写")
+        try changed.write(to: file, atomically: true, encoding: .utf8)
+        let replaced = await refresh(view, file)
+        precondition(replaced == nil && view.textView.selectedRange().length == 0)
+    }
+
     static func main() async throws {
         _ = NSApplication.shared.setActivationPolicy(.prohibited)
         let files = FileManager.default
@@ -134,6 +174,7 @@ struct PreviewTests {
         precondition(different != nil && !view.textView.string.contains("精简"))
         let again = await prepare(controller, file)
         precondition(again == nil && view.headings.first?.block == 0)
-        print("Quick Look passed (Blood parser, AppKit light/dark, selection, scope, cancellation, long lines, reload)")
+        try await testNavigation(controller, file: file)
+        print("Quick Look passed (Blood parser, AppKit light/dark, selection, scope, cancellation, long lines, reload, incremental search)")
     }
 }
