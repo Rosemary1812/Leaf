@@ -282,7 +282,7 @@ priv fn word_break(row: ArticleRow, bytes: [u8], first: u64, limit: u64) -> u64 
     while at > first {
         let (prev,_) = ui.utf8_scalar(bytes,row.glyphs[at-1].start.to_u64(),bytes.len)
         let (cp,_) = ui.utf8_scalar(bytes,row.glyphs[at].start.to_u64(),bytes.len)
-        if (prev == 32 || prev == 9 || prev == 45 || prev == 47 || cp >= 0x2e80 || prev >= 0x2e80)
+        if (prev == 32 || prev == 9 || (prev == 45 && cp != 62) || prev == 47 || cp >= 0x2e80 || prev >= 0x2e80)
             && !closing_mark(cp) && !opening_mark(prev) { return at }
         at -= 1
     }

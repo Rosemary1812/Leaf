@@ -2,7 +2,7 @@ namespace leaf
 
 fn usage() needs { std.sys.Stdio } {
     std.sys.Stdio.eprintln(shortcuts("Bloodslide [FILE.md | DIRECTORY]  ·  Ctrl+O file  ·  Ctrl+Shift+O folder  ·  Ctrl+K search"))
-    std.sys.Stdio.eprintln("Bloodslide --headless-render OUTPUT.png [reading|search|dark|compact|type|guide]")
+    std.sys.Stdio.eprintln("Bloodslide --headless-render OUTPUT.png [reading|search|dark|compact|type|guide|outline|more|night]")
     std.sys.Stdio.eprintln("Bloodslide --benchmark")
 }
 

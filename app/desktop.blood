@@ -11,6 +11,7 @@ fn initial_document(mut s: App, mut win: ui.Window, path: str)
     for item in library_rows(s.store,false) {
         if item.root != "leaf:samples" { s.section = .Recent; break }
     }
+    if s.section==.Documents { s.shelf = false; s.outline = false }
     let guide: u64 = 0
     for i in 0..s.docs.len() {
         if s.docs[i].path == "工具箱/阅读指南.md" { guide = i }
@@ -66,6 +67,9 @@ fn poll_reader(mut s: App, mut win: ui.Window, mut scene: ui.Scene<Msg>, drops: 
             if menu_message(ev.a.to_u32()) is .Some(action) { send(mut s, mut win, mut scene, move action) }
         } else {
             route(mut s, mut win, mut scene, ev)
+            if ev.kind==ui.engine.EV_MOVE && s.mouse_y<BAR && s.sheet==.Closed {
+                s.hint_at = std.sys.Clock.now()+380_000_000
+            }
         }
         if s.quit { return }
     }
@@ -127,8 +131,12 @@ fn desktop(path: str) -> u8
     let events = event_buffer()
     while !s.quit {
         watch_sync(mut monitor, s.root, s.file_only, mut s.watch_seed)
-        if watch_dirty(mut monitor) || (s.reload_pending && !has_edits(s)) {
+        if watch_dirty(mut monitor) || (s.reload_pending && !has_edits(s) && s.article.preedit.is_empty()) {
             reload(mut s, mut win)
+            scene.invalidate()
+        }
+        if s.hint_at!=0 && !s.hint_visible && std.sys.Clock.now()>=s.hint_at {
+            s.hint_visible=true
             scene.invalidate()
         }
         paint(mut s, mut win, mut scene)

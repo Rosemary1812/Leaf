@@ -102,6 +102,7 @@ priv fn reading_point(s: App) -> ReadingPoint {
 
 priv fn position_page(mut s: App, win: ui.Window, point: ReadingPoint) needs { ui.WindowHost } {
     s.pinned = .None
+    s.writer.paused = .None
     loop {
         let y = match point {
             .Jump(i) => s.page.rows.top(i)-ui.engine.units(20.0)
@@ -195,7 +196,7 @@ fn reshape(mut s: App, mut win: ui.Window) needs { ui.WindowHost } {
 
 fn resize_window(mut s: App, mut win: ui.Window, width: f32, height: f32) needs { ui.WindowHost } {
     if width <= 0.0 || height <= 0.0 || (s.width == width && s.height == height) { return }
-    let switch_width = (s.width >= 880.0) != (width >= 880.0) || (s.width >= 970.0) != (width >= 970.0)
+    let switch_width = (s.width >= 880.0) != (width >= 880.0)
     s.width = width
     s.height = height
     if !s.full && switch_width { adapt_panels(mut s) }
@@ -206,7 +207,45 @@ fn read_page(mut s: App) {
     if s.width < 620.0 { s.shelf = false; s.outline = false }
 }
 
-priv fn display(mut s: App, mut win: ui.Window, index: u64, same: bool, cleared: bool)
+priv fn matching_block(a: book.Block, b: book.Block) -> bool {
+    a.kind==b.kind && a.text==b.text && a.image==b.image
+}
+
+// Locate a paragraph in the new parse, never by measuring intervening rows.
+// Match the common prefix and suffix first so repeated labels stay distinct.
+priv fn refreshed_row(old: Vec<book.Block>, next: Vec<book.Block>, i: u64) -> Option<u64> {
+    if i>=old.len() { return .None }
+    let first = 0u64
+    while first<next.len() && first<=i && matching_block(old[first],next[first]) { first+=1 }
+    if first>i { return .Some(i) }
+    let tail = 0u64
+    while tail<next.len()-first && tail<old.len()-i &&
+        matching_block(old[old.len()-tail-1],next[next.len()-tail-1]) { tail+=1 }
+    if tail==old.len()-i { return .Some(next.len()-tail) }
+    let chosen: Option<u64> = .None
+    for j in first..next.len()-tail {
+        if !matching_block(old[i],next[j]) { continue }
+        if chosen.is_some() { return .None }
+        chosen = .Some(j)
+    }
+    if chosen.is_none() && old.len()==next.len() { return .Some(i) }
+    chosen
+}
+
+priv fn refreshed_point(s: App, next: Document) -> Option<ReadingPoint> {
+    if !s.loaded || editing(s) { return .None }
+    if s.pinned is .Some(pin) {
+        let at = refreshed_row(s.docs[s.doc].blocks,next.blocks,pin)?
+        return .Some(.Jump(at))
+    }
+    if extent(s)==0 || s.page.offset()==0 { return .None }
+    let i = s.page.shown().anchor
+    let at = refreshed_row(s.docs[s.doc].blocks,next.blocks,i)?
+    .Some(.Paragraph(at,s.page.offset()-s.page.rows.top(i),s.page.rows.height(i)))
+}
+
+priv fn display(mut s: App, mut win: ui.Window, index: u64, same: bool, cleared: bool,
+                restore: Option<ReadingPoint> = .None)
     needs { Sqlite, Files, std.sys.Fs, std.os.Libc, ui.WindowHost } {
     if index >= s.docs.len() { return }
     s.notice = ""
@@ -227,7 +266,10 @@ priv fn display(mut s: App, mut win: ui.Window, index: u64, same: bool, cleared:
     prepare_article(mut s.article, mut win, s.root, s.docs[index].path, s.docs[index].blocks, style)
     arrange(mut s)
     // A refresh updates highlights without undoing a later manual page turn.
-    if !same && !s.found.is_empty() {
+    if restore is .Some(point) {
+        if point is .Jump(i) { reveal(mut s,win,i) }
+        else { position_page(mut s,win,point) }
+    } else if !same && !s.found.is_empty() {
         let at = s.found[s.hit]
         reveal(mut s,win,at)
     } else {
@@ -244,6 +286,13 @@ fn new_note(mut s: App, mut win: ui.Window)
     needs { Sqlite, Files, std.sys.Fs, std.os.Libc, ui.WindowHost } {
     bookmark(s)
     remember_jump(mut s)
+    // Only an explicitly opened folder can grant access to sibling files.
+    // A new note started from an individually opened file stays file-scoped.
+    let folder: Option<DraftFolder> = .None
+    if untitled(s) { folder = s.writer.folder.clone() }
+    else if !s.file_only && !s.root.is_empty() && monitor_sample(s.root) is .Some(stamp) && stamp.kind is .Dir {
+        folder = .Some(DraftFolder { path:s.root.clone(), stamp })
+    }
     s.writer = Writing {}
     s.loaded = false
     s.root = ""
@@ -261,6 +310,7 @@ fn new_note(mut s: App, mut win: ui.Window)
     s.outline_y = 0.0
     adapt_panels(mut s)
     display(mut s,mut win,0,false,true)
+    s.writer.folder = move folder
     resume_writing(mut s,mut win,0)
 }
 
@@ -320,6 +370,7 @@ fn open_scoped_selection(mut s: App, mut win: ui.Window, path: str, requested: s
         s.section = .Documents
     }
     let same = live && files[i].path == requested
+    let point: Option<ReadingPoint> = if same { refreshed_point(s,files[i]) } else { .None }
     bookmark(s)
     // A self-save or another file changing in the folder can trigger a reload.
     // Retain undo history only while the open file is byte-for-byte unchanged.
@@ -342,7 +393,7 @@ fn open_scoped_selection(mut s: App, mut win: ui.Window, path: str, requested: s
     let keep_clear = live && s.cleared
     let indexed = keep_clear || index_docs(s.store, s.root, s.docs)
     s.index_current = indexed && !keep_clear && !sample
-    display(mut s, mut win, i, same, keep_clear)
+    display(mut s, mut win, i, same, keep_clear,point)
     restore_writing_focus(mut s,mut win,move focus)
     if live && !same { s.notice = "原文档已移除，已打开文集中的第一篇。" }
     else if !indexed && !sample { s.notice = "索引未更新，旧索引可能仍保留。本次使用内存搜索。" }
@@ -352,6 +403,7 @@ fn open_scoped_selection(mut s: App, mut win: ui.Window, path: str, requested: s
 fn reload(mut s: App, mut win: ui.Window)
     needs { Sqlite, Files, std.sys.Fs, std.os.Libc, ui.WindowHost } {
     if s.root.is_empty() { return }
+    if !s.article.preedit.is_empty() { s.reload_pending = true; return }
     if has_edits(s) {
         s.reload_pending = true
         s.notice = "检测到磁盘变化。修改已保留，保存时会核对原文件。"

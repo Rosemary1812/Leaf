@@ -15,6 +15,7 @@ priv fn drag_markup(mut w: Workflow, i: u64, j: u64, k: u64, l: u64)
     article_event(mut w,article_pointer(ui.engine.EV_DOWN,ax,ay))
     article_event(mut w,article_pointer(ui.engine.EV_MOVE,bx,by))
     article_event(mut w,article_pointer(ui.engine.EV_UP,bx,by))
+    enable_edit(mut w)
 }
 
 priv fn check_markup(source: str, lo: u64, hi: u64, selected: str, expected: str)

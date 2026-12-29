@@ -1,0 +1,299 @@
+namespace leaf
+
+test "Reader mode ignores edits until explicitly enabled and keeps the draft after Escape" {
+    provide { std.sys.Host, std.os.Libc, ui.WindowHost, ui.desktop.Host.Memory, Sqlite, Files } {
+        let root = visible_fixture()?
+        defer { std.os.remove_all(root) ?? () }
+        let path = "$root/报告.md"
+        let rest = std.text.repeat("阅读笔记。\n\n",90)
+        let source = "山水。\n\n$rest"
+        std.sys.Fs.write(path,std.bytes.of_str(source))?
+        let store = init_store(":memory:")
+        defer close_library(store)
+        let w = workflow(store,path)
+        defer { release_article(mut w.app.article,mut w.win); w.win.close() }
+        let box = w.scene.rect_of(page_id().index(0)) ?? ui.Rect.zero()
+        let x = box.x+1.0
+        let y = box.y+w.app.article.rows[0].top+6.0
+        article_event(mut w,article_pointer(ui.engine.EV_DOWN,x,y))
+        article_event(mut w,article_pointer(ui.engine.EV_UP,x,y))
+        assert !w.app.writer.focused && !w.app.article.caret
+        inline_type(mut w,"误触")
+        article_event(mut w,key_event(97,1))
+        assert w.app.article.whole && article_selection(w.app.article,w.app.docs[0].blocks).starts_with("山水。")
+        for key in [99i32,120,118,122,121] { article_event(mut w,key_event(key,1)) }
+        for key in [13i32,127,63272,32] { article_event(mut w,key_event(key,0)) }
+        assert !has_edits(w.app) && !w.app.writer.ready && w.app.page.offset()>0
+        article_event(mut w,key_event(27,0))
+        article_event(mut w,key_event(101,1))
+        assert w.app.writer.focused && w.app.article.caret && w.app.article.focus.block>0
+        inline_type(mut w,"改")
+        assert has_edits(w.app)
+        article_event(mut w,key_event(27,0))
+        let draft = draft_text(w.app.writer.draft).to_owned()
+        assert !w.app.writer.focused && draft.contains("改") && std.sys.Fs.read_text(path)?==source
+        inline_type(mut w,"误触")
+        article_event(mut w,key_event(122,1))
+        assert !w.app.writer.focused && draft_text(w.app.writer.draft)==draft
+        article_event(mut w,key_event(115,1))
+        assert !has_edits(w.app) && !w.app.writer.focused && std.sys.Fs.read_text(path)?==draft
+    }
+}
+
+test "Reader mode returns to the same collection after saving a new note inside it" {
+    provide { std.sys.Host, std.os.Libc, ui.WindowHost, ui.desktop.Host.Memory, Sqlite, Files } {
+        let root = visible_fixture()?
+        defer { std.os.remove_all(root) ?? () }
+        std.os.mkdir("$root/子目录",448)?
+        std.sys.Fs.write("$root/清单.md",std.bytes.of_str("旧文档"))?
+        let target = "$root/子目录/新稿.md"
+        let store = init_store(":memory:")
+        defer close_library(store)
+        let w = workflow(store,root)
+        defer { release_article(mut w.app.article,mut w.win); w.win.close() }
+        article_event(mut w,key_event(110,1))
+        assert untitled(w.app) && w.app.writer.focused
+        inline_type(mut w,"新稿")
+        ui.desktop.MemoryDesktopCtrl.push_save_reply(.None)
+        article_event(mut w,key_event(115,1))
+        assert untitled(w.app) && has_edits(w.app)
+        ui.desktop.MemoryDesktopCtrl.push_save_reply(.Some(target.clone()))
+        article_event(mut w,key_event(115,1))
+        assert std.sys.Fs.read_text(target)?=="新稿"
+        assert !w.app.file_only && w.app.root==root && w.app.docs.len()==2
+        assert w.app.docs[w.app.doc].path=="子目录/新稿.md" && w.app.writer.focused
+        inline_type(mut w,"编辑")
+        article_event(mut w,key_event(115,1))
+        assert std.sys.Fs.read_text(target)?=="新稿编辑"
+        article_event(mut w,key_event(107,1))
+        inline_type(mut w,"清单")
+        assert w.app.matches.len()==1 && w.app.docs[w.app.matches[0]].path=="清单.md"
+    }
+}
+
+test "Reader mode keeps the same paragraph when an external writer inserts above it" {
+    provide { std.sys.Host, std.os.Libc, ui.WindowHost, ui.desktop.Host.Memory, Sqlite, Files } {
+        let root = visible_fixture()?
+        defer { std.os.remove_all(root) ?? () }
+        let file = "$root/笔记.md"
+        let initial = ""
+        for i in 0..500 { initial.push("第 $i 段\n\n") }
+        std.sys.Fs.write(file,std.bytes.of_str(initial))?
+        let store = init_store(":memory:")
+        defer close_library(store)
+        let w = workflow(store,file)
+        defer { release_article(mut w.app.article,mut w.win); w.win.close() }
+        reveal(mut w.app,w.win,210)
+        let before = std.text.repeat("前言\n\n",40)
+        std.sys.Fs.write(file,std.bytes.of_str("$before$initial"))?
+        reload(mut w.app,mut w.win)
+        assert w.app.docs[0].blocks[250].text=="第 210 段"
+        assert w.app.page.rows.top(250)-w.app.page.offset()==ui.engine.units(20.0)
+        assert w.app.article.rows[80].pending
+        scroll_by(mut w.app,w.win,ui.engine.units(84.0))
+        let row = w.app.page.shown().anchor
+        let offset = w.app.page.offset()-w.app.page.rows.top(row)
+        std.sys.Fs.write(file,std.bytes.of_str(initial))?
+        reload(mut w.app,mut w.win)
+        assert w.app.page.shown().anchor==row-40
+        assert w.app.page.offset()-w.app.page.rows.top(row-40)==offset
+    }
+}
+
+test "Reader mode can select, copy and page without turning the selection into a draft" {
+    provide { std.sys.Host, std.os.Libc, ui.WindowHost, ui.desktop.Host.Memory, Sqlite, Files } {
+        let root = visible_fixture()?
+        defer { std.os.remove_all(root) ?? () }
+        let path = "$root/书.md"
+        let source = std.text.repeat("山水。\n\n",80)
+        std.sys.Fs.write(path,std.bytes.of_str(source))?
+        let store = init_store(":memory:")
+        defer close_library(store)
+        let w = workflow(store,path)
+        defer { release_article(mut w.app.article,mut w.win); w.win.close() }
+        let box = w.scene.rect_of(page_id().index(0)) ?? ui.Rect.zero()
+        let x = box.x+1.0
+        let y = box.y+w.app.article.rows[0].top+6.0
+        article_event(mut w,article_pointer(ui.engine.EV_DOWN,x,y))
+        article_event(mut w,article_pointer(ui.engine.EV_MOVE,x+120.0,y))
+        article_event(mut w,article_pointer(ui.engine.EV_UP,x+120.0,y))
+        assert article_selection(w.app.article,w.app.docs[0].blocks)=="山水。"
+        assert !editing(w.app) && caret_on_page(w.app).is_none()
+        written_input(mut w.app,mut w.win,.Preedit { text:"shui",cursor_start:0,cursor_end:4 })
+        written_input(mut w.app,mut w.win,.Commit { text:"水",composed:true })
+        article_event(mut w,key_event(99,1))
+        article_event(mut w,key_event(32,0))
+        assert !editing(w.app) && !has_edits(w.app) && !w.app.writer.ready
+        assert w.app.page.offset()>0 && w.app.article.preedit.is_empty()
+        assert std.sys.Fs.read_text(path)?==source
+    }
+}
+
+test "Reader mode edits only after shortcut or menu and never writes from the search field" {
+    provide { std.sys.Host, std.os.Libc, ui.WindowHost, ui.desktop.Host.Memory, Sqlite, Files } {
+        let root = visible_fixture()?
+        defer { std.os.remove_all(root) ?? () }
+        let path = "$root/旧稿.md"
+        std.sys.Fs.write(path,std.bytes.of_str("山水。"))?
+        let store = init_store(":memory:")
+        defer close_library(store)
+        let w = workflow(store,path)
+        defer { release_article(mut w.app.article,mut w.win); w.win.close() }
+        article_event(mut w,key_event(102,1))
+        inline_type(mut w,"山")
+        assert w.app.within && w.scene.focused()==find_id() && !editing(w.app)
+        assert menu_message(42) is .Some(.ToggleEdit)
+        article_event(mut w,key_event(101,1))
+        assert !w.app.within && w.scene.focused()!=find_id() && editing(w.app)
+        inline_type(mut w,"青")
+        assert has_edits(w.app) && draft_text(w.app.writer.draft)=="青山水。"
+        article_event(mut w,key_event(101,1))
+        assert !editing(w.app)
+        article_event(mut w,key_event(110,1))
+        assert w.app.sheet==.Unsaved
+        article_event(mut w,key_event(27,0))
+        assert !editing(w.app) && draft_text(w.app.writer.draft)=="青山水。"
+        assert std.sys.Fs.read_text(path)?=="山水。"
+    }
+}
+
+test "Reader mode keeps unsaved IME text when the document changes on disk" {
+    provide { std.sys.Host, std.os.Libc, ui.WindowHost, ui.desktop.Host.Memory, Sqlite, Files } {
+        let root = visible_fixture()?
+        defer { std.os.remove_all(root) ?? () }
+        let file = "$root/报告.md"
+        std.sys.Fs.write(file,std.bytes.of_str("一二三"))?
+        let store = init_store(":memory:")
+        defer close_library(store)
+        let w = workflow(store,file)
+        defer { release_article(mut w.app.article,mut w.win); w.win.close() }
+        place_in_text(mut w,0,3)
+        written_input(mut w.app,mut w.win,.Preedit { text:"ye",cursor_start:2,cursor_end:2 })
+        std.sys.Fs.write(file,std.bytes.of_str("外部更新"))?
+        reload(mut w.app,mut w.win)
+        assert w.app.reload_pending && w.app.article.preedit=="ye" && editing(w.app)
+        written_input(mut w.app,mut w.win,.Commit { text:"页",composed:true })
+        article_event(mut w,key_event(115,1))
+        assert has_edits(w.app) && draft_text(w.app.writer.draft)=="一页二三"
+        assert std.sys.Fs.read_text(file)?=="外部更新"
+    }
+}
+
+test "Reader mode never expands a single file or an unrelated destination into a collection" {
+    provide { std.sys.Host, std.os.Libc, ui.WindowHost, ui.desktop.Host.Memory, Sqlite, Files } {
+        let root = visible_fixture()?
+        defer { std.os.remove_all(root) ?? () }
+        let shelf = "$root/笔记"
+        std.os.mkdir(shelf,448)?
+        let one = "$shelf/旧文档.md"
+        std.sys.Fs.write(one,std.bytes.of_str("甲"))?
+        std.sys.Fs.write("$shelf/私人.md",std.bytes.of_str("私人笔记"))?
+        let store = init_store(":memory:")
+        defer close_library(store)
+        for (source,output) in [(one.clone(),"$shelf/新文档.md"),(shelf.clone(),"$root/单篇.md")] {
+            let w = workflow(store,source)
+            defer { release_article(mut w.app.article,mut w.win); w.win.close() }
+            article_event(mut w,key_event(110,1))
+            inline_type(mut w,"乙")
+            ui.desktop.MemoryDesktopCtrl.push_save_reply(.Some(output.clone()))
+            article_event(mut w,key_event(115,1))
+            assert w.app.file_only && w.app.docs.len()==1 && w.app.root==output
+            assert index_search(store,output,"私人笔记").is_empty()
+        }
+    }
+}
+
+test "Reader mode never reopens an exchanged collection after the save dialog" {
+    provide { std.sys.Host, std.os.Libc, ui.WindowHost, ui.desktop.Host.Memory, Sqlite, Files } {
+        let root = visible_fixture()?
+        defer { std.os.remove_all(root) ?? () }
+        let shelf = "$root/笔记"
+        std.os.mkdir(shelf,448)?
+        std.sys.Fs.write("$shelf/旧.md",std.bytes.of_str("旧文件"))?
+        let store = init_store(":memory:")
+        defer close_library(store)
+        let w = workflow(store,shelf)
+        defer { release_article(mut w.app.article,mut w.win); w.win.close() }
+        article_event(mut w,key_event(110,1))
+        inline_type(mut w,"新增")
+        std.os.rename(shelf,"$root/已移动")?
+        std.os.mkdir(shelf,448)?
+        std.sys.Fs.write("$shelf/私人.md",std.bytes.of_str("隐藏"))?
+        let target = "$shelf/新.md"
+        ui.desktop.MemoryDesktopCtrl.push_save_reply(.Some(target.clone()))
+        article_event(mut w,key_event(115,1))
+        assert w.app.file_only && w.app.root==target && w.app.docs.len()==1
+        assert std.sys.Fs.read_text(target)?=="新增"
+    }
+}
+
+test "Reader mode does not exceed the collection limit on a first save" {
+    provide { std.sys.Host, std.os.Libc, ui.WindowHost, ui.desktop.Host.Memory, Sqlite, Files } {
+        let root = visible_fixture()?
+        defer { std.os.remove_all(root) ?? () }
+        for i in 0..256 { std.sys.Fs.write("$root/$i.md",std.bytes.of_str("山"))? }
+        let store = init_store(":memory:")
+        defer close_library(store)
+        let w = workflow(store,root)
+        defer { release_article(mut w.app.article,mut w.win); w.win.close() }
+        article_event(mut w,key_event(110,1))
+        inline_type(mut w,"新文")
+        let target = "$root/新文.md"
+        ui.desktop.MemoryDesktopCtrl.push_save_reply(.Some(target.clone()))
+        article_event(mut w,key_event(115,1))
+        assert w.app.notice.contains("文集") && has_edits(w.app)
+        assert !std.sys.Fs.exists(target)? && draft_text(w.app.writer.draft)=="新文"
+    }
+}
+
+test "Reader mode restores the collection after discarding an earlier untitled draft" {
+    provide { std.sys.Host, std.os.Libc, ui.WindowHost, ui.desktop.Host.Memory, Sqlite, Files } {
+        let root = visible_fixture()?
+        defer { std.os.remove_all(root) ?? () }
+        std.sys.Fs.write("$root/一.md",std.bytes.of_str("第一篇"))?
+        let store = init_store(":memory:")
+        defer close_library(store)
+        let w = workflow(store,root)
+        defer { release_article(mut w.app.article,mut w.win); w.win.close() }
+        article_event(mut w,key_event(110,1))
+        inline_type(mut w,"未保存")
+        article_event(mut w,key_event(110,1))
+        assert w.app.sheet==.Unsaved
+        send(mut w.app,mut w.win,mut w.scene,.Discard)
+        assert editing(w.app) && untitled(w.app) && !has_edits(w.app)
+        inline_type(mut w,"第二篇")
+        ui.desktop.MemoryDesktopCtrl.push_save_reply(.Some("$root/二.md"))
+        article_event(mut w,key_event(115,1))
+        assert !w.app.file_only && w.app.root==root && w.app.docs.len()==2
+        assert std.sys.Fs.read_text("$root/二.md")?=="第二篇"
+    }
+}
+
+test "Reader mode restores the last edit position until a click or a page turn" {
+    provide { std.sys.Host, std.os.Libc, ui.WindowHost, ui.desktop.Host.Memory, Sqlite, Files } {
+        let root = visible_fixture()?
+        defer { std.os.remove_all(root) ?? () }
+        let file = "$root/读书.md"
+        let rest = std.text.repeat("摘记。\n\n",100)
+        std.sys.Fs.write(file,std.bytes.of_str("# 标题\n\n**春天**\n\n$rest"))?
+        let store = init_store(":memory:")
+        defer close_library(store)
+        let w = workflow(store,file)
+        defer { release_article(mut w.app.article,mut w.win); w.win.close() }
+        place_in_text(mut w,1,3)
+        inline_type(mut w,"夏")
+        article_event(mut w,key_event(27,0))
+        assert !editing(w.app) && has_edits(w.app)
+        article_event(mut w,key_event(101,1))
+        inline_type(mut w,"秋")
+        assert draft_text(w.app.writer.draft).contains("**春夏秋天**")
+        article_event(mut w,key_event(101,1))
+        place_in_text(mut w,2,0)
+        inline_type(mut w,"新")
+        assert draft_text(w.app.writer.draft).contains("新摘记。")
+        article_event(mut w,key_event(27,0))
+        article_event(mut w,key_event(32,0))
+        article_event(mut w,key_event(101,1))
+        assert w.app.article.focus.block>2 && w.app.page.offset()>0
+    }
+}

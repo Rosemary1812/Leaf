@@ -5,7 +5,7 @@ namespace leaf
 @derive(Copy, Eq)
 enum Icon {
     Sidebar, Outline, Back, Forward, Folder, File, Save, Check, Search, Star, Starred,
-    Moon, Sun, Full, Restore, Previous, Next, Close, Minus, Plus, Type
+    Moon, Sun, Full, Restore, Previous, Next, Close, Minus, Plus, Type, More, Edit
 }
 
 priv fn stroke(mut c: ui.canvas.Ctx, pen: ui.canvas.StrokeStyle, x0: f32, y0: f32, x1: f32, y1: f32) {
@@ -126,6 +126,20 @@ priv fn trace_icon(mut c: ui.canvas.Ctx, kind: Icon, ink: ui.Color) {
         .Minus | .Plus => {
             stroke(mut c, pen, 4.5, 9.0, 13.5, 9.0)
             if kind == .Plus { stroke(mut c, pen, 9.0, 4.5, 9.0, 13.5) }
+        }
+        .More => {
+            for i in 0..3 {
+                let x = 3.5+i.to_f32()*5.5
+                c.arc(ui.canvas.Pt.new(x,9.0),0.7,0.0,6.284,pen)
+            }
+        }
+        .Edit => {
+            stroke(mut c, pen, 2.0,16.0,3.0,12.0)
+            stroke(mut c, pen, 3.0,12.0,13.0,2.0)
+            stroke(mut c, pen, 13.0,2.0,16.0,5.0)
+            stroke(mut c, pen, 16.0,5.0,6.0,15.0)
+            stroke(mut c, pen, 6.0,15.0,2.0,16.0)
+            stroke(mut c, pen, 11.0,4.0,14.0,7.0)
         }
         .Type => ()
     }

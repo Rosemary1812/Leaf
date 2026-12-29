@@ -158,3 +158,26 @@ test "Folder refresh notices a document once while unrelated log writes continue
         assert !await_edit(mut m,350)
     }
 }
+
+test "Reader mode refreshes while a single file is continuously updated" {
+    provide { Files, std.sys.Host, std.os.Libc } {
+        let root = visible_fixture()?
+        defer { std.os.remove_all(root) ?? () }
+        let path = "$root/note.md"
+        std.sys.Fs.write(path,std.bytes.of_str("# Before"))?
+        let m = watch_open()
+        defer watch_end(move m)
+        watch_update(mut m,path,true)
+        let refreshed = false
+        let text = "一"
+        for _ in 0..18 {
+            text.push("段")
+            std.sys.Fs.write(path,std.bytes.of_str(text))?
+            if await_edit(mut m,60) { refreshed = true; break }
+        }
+        assert refreshed
+        std.sys.Fs.write(path,std.bytes.of_str("# 完成"))?
+        assert await_edit(mut m,1500)
+        assert !await_edit(mut m,350)
+    }
+}

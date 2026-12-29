@@ -190,12 +190,9 @@ fn watch_dirty(mut m: Monitor) -> bool needs { Files, std.sys.Fs, std.sys.Clock,
     if fallback { m.fallback_at = now.saturating_add(500_000_000) }
     if event || (fallback && m.due==0) {
         m.due = now.saturating_add(150_000_000)
-        // A busy folder may never go quiet. Bound the delay from the first
-        // event and still compare document/image metadata before reloading.
-        if !m.file_only {
-            if m.scan_deadline==0 { m.scan_deadline = now.saturating_add(500_000_000) }
-            m.due = std.num.min(m.due,m.scan_deadline)
-        }
+        // A file being streamed or a busy folder may never go quiet.
+        if m.scan_deadline==0 { m.scan_deadline = now.saturating_add(500_000_000) }
+        m.due = std.num.min(m.due,m.scan_deadline)
     }
     if m.due==0 || now<m.due { return false }
     m.due = 0

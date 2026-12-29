@@ -52,6 +52,14 @@ test "macOS reader menu preserves text order and retries a full inbox" {
             poll_reader(mut s,mut win,mut scene,delegate.word,mut events,0)
         }
         assert Incoming.count(pending_commands(delegate))==0 && s.size==18
+        // New commands must also pass the native tag range check.
+        for tag in [42i64,42i64] {
+            let before = editing(s)
+            Incoming.set_tag(item,tag)
+            menu_command_cb(delegate,0,item)
+            poll_reader(mut s,mut win,mut scene,delegate.word,mut events,0)
+            assert editing(s)!=before
+        }
         incoming_close(delegate.word)
         assert pending_commands(delegate).word==0
         assert Incoming.associated(delegate,Incoming.selector(c"bloodslideWindowHost"))==0

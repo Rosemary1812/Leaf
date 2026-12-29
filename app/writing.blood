@@ -11,16 +11,63 @@ struct EditRow {
     prose: bool
 }
 
+priv struct DraftFolder {
+    path: str
+    stamp: std.sys.Stat
+}
+
 struct Writing {
+    folder: Option<DraftFolder> = .None
     ready: bool = false
     focused: bool = false
     row: Option<EditRow> = .None
     draft: Draft = Draft {}
     dirty: bool = false
+    paused: Option<u64> = .None
     preferred_x: Option<f32> = .None
 }
 
 fn has_edits(s: App) -> bool { s.writer.dirty }
+
+fn editing(s: App) -> bool { s.writer.focused }
+
+// A click in reading mode can place a future insertion point. After scrolling,
+// only reuse it if it is still visible. Never jump to the start of a long file.
+priv fn toggle_edit(mut s: App, mut win: ui.Window)
+    needs { ui.WindowHost, std.sys.Fs, std.os.Libc, Files, Sqlite } {
+    if !s.loaded { return }
+    s.sheet = .Closed
+    if editing(s) {
+        // Esc hides the raw Markdown. Keep a precise source offset until
+        // the reader clicks elsewhere or moves away from this viewport.
+        let at = writing_point(s)
+        let caret = projected_caret(s,s.article.focus)
+        finish_writing(mut s,mut win)
+        if caret is .Some(box) && box.y+box.h>0.0 && box.y<metrics(s).body { s.writer.paused = at }
+        return
+    }
+    if metrics(s).page==0.0 { read_page(mut s); reshape(mut s,mut win) }
+    end_find(mut s,mut win)
+    if s.writer.paused is .Some(cursor) {
+        s.writer.paused = .None
+        resume_writing(mut s,mut win,cursor)
+        return
+    }
+    let pos = s.article.focus
+    if !s.article.whole && same_position(pos,s.article.anchor) {
+        let row = s.article.rows[pos.block]
+        let top = ui.engine.points(s.page.rows.top(pos.block)-s.page.offset())
+        let y = top+caret_box(row,pos.byte,s.article.style.width).y
+        if row.pending || y<0.0 || y>=metrics(s).body {
+            let hit = s.page.rows.seek(s.page.offset()+ui.engine.units(24.0))
+            let offset = ui.engine.points(s.page.offset()-hit.top)+24.0
+            let (byte,_) = hit_row(s.article.rows[hit.row],s.article.style.width,0.0,offset)
+            s.article.focus = Position { block:hit.row, byte }
+            s.article.anchor = s.article.focus
+        }
+    }
+    begin_inline(mut s,mut win)
+}
 
 priv fn start_writing(mut s: App) {
     if !s.writer.ready {

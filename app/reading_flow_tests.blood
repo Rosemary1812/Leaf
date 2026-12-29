@@ -1,0 +1,95 @@
+namespace leaf
+
+priv fn reader_capture(mut w: Workflow, name: str) needs { ui.WindowHost, std.sys.Env } {
+    w.scene.invalidate()
+    let kind = w.scene.step_host_with(w.app,mut w.win,draw)
+    let _ = w.win.present_offscreen(mut w.scene,kind,false)
+    if (std.sys.Env.var("BLOODSLIDE_MEDIA_CAPTURE") ?? "")=="1" {
+        assert w.win.screenshot("dist/reader-$name.png")
+    }
+}
+
+test "Reader controls keep the heading in place and require explicit editing" {
+    provide { std.sys.Host, std.os.Libc, FontConfig, ui.WindowHost, ui.desktop.Host.Memory, Sqlite, Files } {
+        if (std.sys.Env.var("BLOODSLIDE_MEDIA_TEST") ?? "")!="1" { return }
+        prefer_cjk()
+        let root = visible_fixture()?
+        defer { std.os.remove_all(root) ?? () }
+        let path = "$root/本地搜索.md"
+        let original = std.sys.Fs.read_text("examples/技术手记/本地搜索.md")?
+        std.sys.Fs.write(path,std.bytes.of_str(original))?
+        let store = init_store(":memory:")
+        defer close_library(store)
+        let s = new_app(store)
+        s.width = 992.0
+        s.height = 621.0
+        s.offscreen = true
+        let win = ui.Window.open(s.width,s.height,"Bloodslide",.Light,.Headless { scale:.Scale1x })
+        assert win.is_open()
+        initial_document(mut s,mut win,path)
+        let scene = ui.Scene.open<Msg>(1024,s.width,s.height)
+        scene.prefer(.Instant)
+        let w = Workflow { app:move s,win:move win,scene:move scene }
+        defer { release_article(mut w.app.article,mut w.win); w.win.close() }
+        let bar = toolbar_id()
+        reader_capture(mut w,"article")
+        let button = w.scene.rect_of(bar.child("outline")) ?? ui.Rect.zero()
+        article_event(mut w,article_pointer(ui.engine.EV_MOVE,button.x+10.0,button.y+10.0))
+        w.app.hint_visible=true
+        reader_capture(mut w,"hint")
+        let label = w.scene.rect_of(ui.key("reader").child("hint").child("bubble").child("label")) ?? ui.Rect.zero()
+        assert label.w>0.0 && label.y>=BAR && label.y+label.h<=BAR+28.0
+        press_inline_button(mut w,bar.child("outline"))
+        reader_capture(mut w,"outline")
+        press_inline_button(mut w,panes_id().child("outline").child("toc").index(3))
+        let heading = w.app.headings[3]
+        assert w.app.pinned==.Some(heading)
+        reader_capture(mut w,"jump")
+        let rule = w.scene.rect_of(ui.key("reader").child("progress").child("read")) ?? ui.Rect.zero()
+        assert rule.w>0.0 && rule.y+rule.h==w.app.height && rule.x==metrics(w.app).left
+        press_inline_button(mut w,bar.child("outline"))
+        assert w.app.page.rows.top(heading)-w.app.page.offset()==ui.engine.units(20.0)
+        press_inline_button(mut w,bar.child("find"))
+        inline_type(mut w,"索引")
+        reader_capture(mut w,"find")
+        article_event(mut w,key_event(27,0))
+        article_event(mut w,key_event(63273,0))
+        press_inline_button(mut w,bar.child("type"))
+        reader_capture(mut w,"type")
+        press_inline_button(mut w,sheet_id().child("top").child("close"))
+        article_event(mut w,key_event(63273,0))
+        // Place the pointer through the measured row, not the editing helper.
+        let r = w.scene.rect_of(page_id().index(1)) ?? ui.Rect.zero()
+        let x = r.x+1.0
+        let y = r.y+w.app.article.rows[1].top+6.0
+        for k in [ui.engine.EV_MOVE,ui.engine.EV_DOWN,ui.engine.EV_UP] {
+            article_event(mut w,article_pointer(k,x,y))
+        }
+        assert !editing(w.app) && !has_edits(w.app)
+        assert w.scene.rect_of(bar.child("save")).is_none()
+        reader_capture(mut w,"click")
+        press_inline_button(mut w,bar.child("edit"))
+        assert editing(w.app)
+        inline_type(mut w,"读完一篇文章，")
+        assert has_edits(w.app)
+        reader_capture(mut w,"writing")
+        press_inline_button(mut w,bar.child("more"))
+        article_event(mut w,key_event(27,0))
+        assert w.app.sheet==.Closed && editing(w.app)
+        article_event(mut w,key_event(27,0))
+        assert !editing(w.app) && has_edits(w.app)
+        assert std.sys.Fs.read_text(path)?==original
+        reader_capture(mut w,"draft")
+        press_inline_button(mut w,bar.child("save"))
+        assert !has_edits(w.app)
+        assert std.sys.Fs.read_text(path)?==original.replace("有时我","读完一篇文章，有时我")
+        reader_capture(mut w,"saved")
+    }
+}
+
+test "A Latin wrap never splits an arrow when the preceding space fits" {
+    let row = ArticleRow {}
+    for i in 0..4 { row.glyphs.push(Glyph { start:i.to_u32(), flags:0, w:8.0 }) }
+    let bytes: [u8] = "a ->"
+    assert word_break(row,bytes,0,3)==2
+}

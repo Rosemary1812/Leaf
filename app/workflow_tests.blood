@@ -73,13 +73,15 @@ test "Workflow opens a file and a collection, cancels, follows links and returns
         assert w.app.docs[w.app.doc].path=="工具箱/阅读指南.md"
         let chosen = if std.os.windows() { file.replace("/","\\") } else { file.clone() }
         ui.desktop.MemoryDesktopCtrl.push_open_reply(.Some([chosen]))
-        w.click(toolbar_id().child("open"))
+        w.click(toolbar_id().child("more"))
+        w.click(sheet_id().child("open"))
         assert w.app.root==file && w.app.file_only && w.app.docs.len()==1
         ui.desktop.MemoryDesktopCtrl.push_open_reply(.None)
         w.key(111,3)
         assert w.app.root==file && w.app.notice.is_empty()
         ui.desktop.MemoryDesktopCtrl.push_open_reply(.Some([shelf.clone()]))
-        w.click(toolbar_id().child("folder"))
+        w.click(toolbar_id().child("more"))
+        w.click(sheet_id().child("folder"))
         assert w.app.root==shelf && !w.app.file_only && w.app.docs.len()==2
         let calls = ui.desktop.MemoryDesktopCtrl.open_calls()
         assert calls.len()==3
@@ -199,7 +201,8 @@ test "Workflow reopens a starred document with progress and typography from a pr
         w.key(100)
         w.key(63235)
         assert w.app.doc==1
-        w.click(toolbar_id().child("favorite"))
+        w.click(toolbar_id().child("more"))
+        w.click(sheet_id().child("favorite"))
         assert w.app.stars.len()==2
         set_pref(store,"plum",1)
         w.click(toolbar_id().child("type"))
@@ -215,6 +218,7 @@ test "Workflow reopens a starred document with progress and typography from a pr
         w.click(panes_id().child("outline").child("toc").index(2))
         let progress = w.app.pct
         assert progress>0 && progress<10000
+        w.click(toolbar_id().child("sidebar"))
         w.click(shelf_id().child("sections").child("recent"))
         assert w.app.section==.Recent && w.app.saved.len()==2
         assert position(store,shelf,"b.md")==progress
@@ -385,6 +389,9 @@ test "Keyboard search ignores empty Enter and keeps the sidebar preference" {
         let store = init_store(":memory:")
         defer close_library(store)
         let w = workflow(store,"")
+        assert !w.app.shelf && !w.app.outline
+        w.key(98)
+        assert w.app.shelf
         w.key(98)
         assert !w.app.shelf && !w.app.want_shelf
         w.key(107)

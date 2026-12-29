@@ -1,7 +1,16 @@
 namespace leaf
 
-priv fn save_dialog(name: str) -> Option<str> needs { ui.desktop.Host, std.sys.Process } {
+priv fn save_folder(s: App) -> str needs { Files, std.os.Libc } {
+    if untitled(s) && s.writer.folder is .Some(folder) {
+        if same_directory(.Some(folder.stamp),monitor_sample(folder.path)) { return folder.path.clone() }
+    }
+    if !s.file_only { return s.root.clone() }
+    ""
+}
+
+priv fn save_dialog(name: str, folder: str) -> Option<str> needs { ui.desktop.Host, std.sys.Process } {
     let opts = ui.desktop.SaveFileOptions { title:.Some("另存为 Markdown"), default_name:.Some(name.clone()),
+        directory:if folder.is_empty() { .None } else { .Some(folder.clone()) },
         allowed_extensions:["md","markdown"] }
     match try ui.desktop.save_file(opts) {
         .Ok(.Some(path)) => .Some(path.clone())
@@ -47,15 +56,20 @@ priv fn persist_written(mut s: App, mut win: ui.Window, separate: bool) -> bool
         return false
     }
     if separate {
-        let .Some(target) = save_dialog(basename(name)) else { s.notice = "无法打开保存对话框。"; return false }
+        let folder = save_folder(s)
+        let .Some(target) = save_dialog(basename(name),folder) else { s.notice = "无法打开保存对话框。"; return false }
         if target.is_empty() { return false }
         let path = absolute_path(target)
-        if !s.root.is_empty() && !s.file_only && in_collection(s.root,path) {
+        let inside = !folder.is_empty() && in_collection(folder,path) && folder==save_folder(s)
+        let relative = ""
+        if inside {
             if monitor_sample(path).is_some() {
                 s.notice = save_problem(.Conflict,true)
                 return false
             }
-            if projected_bytes(mut s,basename(path),text,.None) is .None { return false }
+            let parts = path.split("/")
+            relative = std.text.join(parts.slice(folder.split("/").len(),parts.len()),"/")
+            if projected_bytes(mut s,relative,text,.None,folder) is .None { return false }
         }
         let result = reader.create_document(path,text)
         if result!=.Saved { s.notice = save_problem(result,true); return false }
@@ -65,11 +79,14 @@ priv fn persist_written(mut s: App, mut win: ui.Window, separate: bool) -> bool
             action is .Follow(_) || (action is .Travel(_) && !untitled(s))) {
             discard_written(mut s,mut win)
         } else {
+            let restore = inside && untitled(s) && folder==save_folder(s)
             let writer = move s.writer
             s.writer = Writing {}
-            let opened = open_scoped_selection(mut s,mut win,path,"",false,.Some(true),text)
+            let opened = restore && open_scoped_selection(mut s,mut win,folder,relative,false,.Some(false),text)
+            if !opened { opened = open_scoped_selection(mut s,mut win,path,"",false,.Some(true),text) }
             s.writer = move writer
             if !opened { s.notice = "副本已保存，当前文档保持打开。"; return false }
+            s.writer.folder = .None
             if s.writer.ready { draft_saved(mut s.writer.draft) }
             s.writer.dirty = false
         }
@@ -107,7 +124,7 @@ fn discard_written(mut s: App, mut win: ui.Window)
         s.writer.draft = draft_start(move source)
         s.writer.dirty = false
         rebuild_written(mut s,mut win)
-        s.writer = Writing {}
+        s.writer = Writing { folder:s.writer.folder.clone() }
     }
 }
 

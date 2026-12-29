@@ -153,6 +153,7 @@ test "Inline Enter before another block keeps the existing text and restores for
         inline_type(mut w,"丙")
         article_event(mut w,key_event(27,0))
         assert w.app.docs[0].blocks[1].text=="丙"
+        enable_edit(mut w)
         article_event(mut w,key_event(122,1))
         assert w.app.article.focus.block==1 && w.app.article.focus.byte==0
         article_event(mut w,key_event(122,1))

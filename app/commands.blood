@@ -25,18 +25,15 @@ fn on(mut s: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
 }
 
 fn toggle_panel(mut s: App, left: bool) {
-    if left {
-        s.shelf = !s.shelf
-        if !s.full && s.width >= 880.0 {
-            if s.file_only { s.single_shelf = s.shelf } else { s.want_shelf = s.shelf }
-        }
-        if s.shelf && s.width < 970.0 { s.outline = false }
+    s.shelf = left && !s.shelf
+    s.outline = !left && !s.outline
+    if s.full || s.width < 880.0 { return }
+    if s.file_only {
+        s.single_shelf = s.shelf
+        s.single_outline = s.outline
     } else {
-        s.outline = !s.outline
-        if !s.full && s.width >= 880.0 {
-            if s.file_only { s.single_outline = s.outline } else { s.want_outline = s.outline }
-        }
-        if s.outline && s.width < 970.0 { s.shelf = false }
+        s.want_shelf = s.shelf
+        s.want_outline = s.outline
     }
 }
 
@@ -46,14 +43,18 @@ fn put_clipboard(mut s: App, win: ui.Window, text: str) needs { ui.WindowHost } 
 
 fn perform(mut s: App, mut win: ui.Window, move msg: Msg)
     needs { Sqlite, Files, std.sys.Fs, std.os.Libc, ui.WindowHost, ui.desktop.Host, std.sys.Process } {
+    if s.sheet==.More && !(msg is .MoreSheet || msg is .Escape || msg is .Focus(_)) { s.sheet = .Closed }
     if pause_for_edits(mut s,mut win,msg) { return }
-    if s.writer.focused && !(msg is .ArticleDrag(_,_) || msg is .Scrollbar(_) || msg is .Page(_) ||
+    if msg is .ArticleDrag(_,_) || msg is .SelectAll { s.writer.paused = .None }
+    if editing(s) && !(msg is .Escape && s.sheet!=.Closed) && !(msg is .MoreSheet || msg is .ToggleEdit || msg is .ArticleDrag(_,_) || msg is .Scrollbar(_) || msg is .Page(_) ||
+        msg is .Format(_) || msg is .FormatSheet || msg is .ToggleFull || msg is .ToggleShelf || msg is .ToggleOutline ||
         msg is .Scroll(_) || msg is .Copy || msg is .CopyCode(_) || msg is .SelectAll || msg is .Save ||
         msg is .SaveAs || msg is .Dismiss || msg is .Discard || msg is .SaveLeave || msg is .Quit) {
         finish_writing(mut s,mut win)
     }
     let save = msg is .SaveLeave
     match move msg {
+        .ToggleEdit => toggle_edit(mut s,mut win)
         .New => new_note(mut s,mut win)
         .OpenPath(path) => open_selection(mut s,mut win,path,"",false)
         .Save => { let _ = save_written(mut s,mut win,false) }
@@ -135,6 +136,7 @@ fn perform(mut s: App, mut win: ui.Window, move msg: Msg)
             else if metrics(s).page == 0.0 { read_page(mut s); reshape(mut s, mut win) }
             else { clear_selection(mut s.article) }
         }
+        .MoreSheet => s.sheet = if s.sheet == .More { Sheet.Closed } else { Sheet.More }
         .FormatSheet => s.sheet = if s.sheet == .Type { Sheet.Closed } else { Sheet.Type }
         .Format(change) => {
             adjust(mut s, change)
@@ -157,7 +159,7 @@ fn perform(mut s: App, mut win: ui.Window, move msg: Msg)
             if article_drag(mut s.article, i, ev) {
                 let target = s.docs[s.doc].blocks[s.article.focus.block].link.clone()
                 perform(mut s,mut win,.Follow(target))
-            } else if ev.kind is .End && (!same_position(s.article.focus,s.article.anchor) ||
+            } else if editing(s) && ev.kind is .End && (!same_position(s.article.focus,s.article.anchor) ||
                 (!s.article.drag_scrolled && std.f32.abs(ev.x-ev.start_x)<=3.0 && std.f32.abs(ev.y-ev.start_y)<=3.0)) {
                 begin_inline(mut s,mut win)
             }

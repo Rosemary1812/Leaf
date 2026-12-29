@@ -16,13 +16,13 @@ test "Inline toolbar New and Save remain clickable through compact and wide layo
         let w = workflow(store,"")
         defer { release_article(mut w.app.article,mut w.win); w.win.close() }
         let bar = toolbar_id()
-        press_inline_button(mut w,bar.child("new"))
+        press_inline_button(mut w,bar.child("more"))
+        press_inline_button(mut w,sheet_id().child("new"))
         inline_type(mut w,"春风")
         for width in [340i32,405,470,520,540,619,620,700,740,820,900,992,1100] {
             article_event(mut w,article_pointer(ui.engine.EV_RESIZE,width.to_f32(),420.0))
             let last = 0.0
-            for key in ["sidebar","back","forward","new","open","folder","filename","find",
-                        "favorite","type","night","full","outline","divider","save"] {
+            for key in ["sidebar","outline","back","forward","filename","find","type","save","edit","more"] {
                 if w.scene.rect_of(bar.child(key)) is .Some(r) {
                     assert r.x>=last && r.x+r.w<=w.app.width
                     last = r.x+r.w
@@ -30,7 +30,8 @@ test "Inline toolbar New and Save remain clickable through compact and wide layo
             }
             let label = w.scene.rect_of(bar.child("filename")) ?? ui.Rect.zero()
             assert label.w>40.0 && (label.x*2.0+label.w-w.app.width).abs()<=4.0
-            press_inline_button(mut w,bar.child("new"))
+            press_inline_button(mut w,bar.child("more"))
+            press_inline_button(mut w,sheet_id().child("new"))
             assert w.app.sheet==.Unsaved
             press_inline_button(mut w,sheet_id().child("choices").child("cancel"))
             let calls = ui.desktop.MemoryDesktopCtrl.save_calls().len()

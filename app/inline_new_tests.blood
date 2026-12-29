@@ -44,7 +44,7 @@ test "Inline New accepts typing immediately and leaves no draft path in Recent" 
     }
 }
 
-test "Inline toolbar New confirms before replacing edited text and supports returning to the original" {
+test "Inline New confirms before replacing edited text and supports returning to the original" {
     provide { std.sys.Host, std.os.Libc, ui.WindowHost, ui.desktop.Host.Memory, Sqlite, Files } {
         let root = visible_fixture()?
         defer { std.os.remove_all(root) ?? () }
@@ -56,7 +56,7 @@ test "Inline toolbar New confirms before replacing edited text and supports retu
         defer { release_article(mut w.app.article,mut w.win); w.win.close() }
         place_in_text(mut w,0,0)
         inline_type(mut w,"青")
-        press_inline_button(mut w,toolbar_id().child("new"))
+        article_event(mut w,key_event(110,1))
         assert w.app.sheet==.Unsaved && w.app.root==path && has_edits(w.app)
         assert text_pointer(w.app,w.scene,400.0,120.0) is .Default
         article_event(mut w,key_event(27,0))

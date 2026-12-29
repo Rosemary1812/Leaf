@@ -1,6 +1,12 @@
 namespace leaf
 
 // Resolve the click through the same measured text runs used for selection.
+priv fn enable_edit(mut w: Workflow)
+    needs { ui.WindowHost, ui.desktop.Host, Sqlite, Files, std.sys.Fs, std.sys.Process, std.os.Libc } {
+    if !editing(w.app) { article_event(mut w,key_event(101,1)) }
+    assert editing(w.app)
+}
+
 priv fn place_in_text(mut w: Workflow, index: u64, byte: u64)
     needs { ui.WindowHost, ui.desktop.Host, Sqlite, Files, std.sys.Fs, std.sys.Process, std.os.Libc } {
     let rect = w.scene.rect_of(page_id().index(index)) ?? ui.Rect.zero()
@@ -14,6 +20,7 @@ priv fn place_in_text(mut w: Workflow, index: u64, byte: u64)
             let y = ((rect.y+line.y+row.step*0.5)*16.0).to_i32()
             article_event(mut w,article_pointer(ui.engine.EV_DOWN,x.to_f32()/16.0,y.to_f32()/16.0))
             article_event(mut w,article_pointer(ui.engine.EV_UP,x.to_f32()/16.0,y.to_f32()/16.0))
+            enable_edit(mut w)
             return
         }
     }

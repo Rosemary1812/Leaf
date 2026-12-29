@@ -4,7 +4,7 @@ namespace leaf
 enum Section { Documents, Recent, Stars }
 
 @derive(Copy, Eq)
-enum Sheet { Closed, Type, Confirm, Unsaved }
+enum Sheet { Closed, Type, More, Confirm, Unsaved }
 
 @derive(Copy, Eq)
 enum Format {
@@ -17,6 +17,7 @@ enum Format {
 
 @derive(Eq)
 enum Msg {
+    ToggleEdit
     New
     Open(bool)
     Refresh
@@ -46,6 +47,7 @@ enum Msg {
     EndFind
     Escape
     FormatSheet
+    MoreSheet
     Format(Format)
     Page(i32)
     Scroll(f32)
@@ -120,6 +122,8 @@ struct App {
     offscreen: bool = false
     pct: u64 = 0
     actions: Vec<Msg> = []
+    hint_at: u64 = 0
+    hint_visible: bool = false
     mouse_x: f32 = 0.0
     mouse_y: f32 = 0.0
     win_zoom: WindowsZoom = WindowsZoom {}
@@ -153,10 +157,11 @@ fn article_style(s: App) -> ArticleStyle {
 }
 
 fn adapt_panels(mut s: App) {
-    let left = if s.file_only { s.single_shelf } else { s.want_shelf }
-    let right = if s.file_only { s.single_outline } else { s.want_outline }
-    s.shelf = !s.full && left && s.width >= 880.0
-    s.outline = !s.full && right && s.width >= (if s.shelf { 970.0 } else { 880.0 })
+    let files = if s.file_only { s.single_shelf } else { s.want_shelf }
+    let contents = if s.file_only { s.single_outline } else { s.want_outline }
+    let visible = !s.full && s.width>=880.0
+    s.outline = visible && contents
+    s.shelf = visible && files && !contents
 }
 
 fn load_settings(mut s: App) needs { Sqlite } {

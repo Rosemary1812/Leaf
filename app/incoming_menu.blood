@@ -62,6 +62,7 @@ priv fn install_reader_menu(host: u64) -> u64 needs { Incoming } {
         menu_action(files,delegate,38,c"新建文稿",c"n")
         menu_action(files,delegate,2,c"打开 Markdown…",c"o")
         menu_action(files,delegate,3,c"打开文件夹…",c"O")
+        menu_action(files,delegate,42,c"切换正文编辑",c"e")
         menu_action(files,delegate,36,c"保存",c"s")
         menu_action(files,delegate,37,c"另存为…",c"S")
         menu_action(files,delegate,41,c"重新加载",c"r")
@@ -116,7 +117,7 @@ pub fn menu_command_cb(delegate: DropObject, _cmd: u64, item: DropObject) {
             let queue = pending_commands(delegate)
             if queue.word == 0 { return }
             let tag = Incoming.tag(item)
-            if tag > 0 && tag <= 41 && (Incoming.count(queue) != 0 || !post_menu_command(delegate,tag)) {
+            if tag > 0 && tag <= 42 && (Incoming.count(queue) != 0 || !post_menu_command(delegate,tag)) {
                 Incoming.append(queue,Incoming.number(mac_class(c"NSNumber"),tag.to_u64()))
             }
         }
