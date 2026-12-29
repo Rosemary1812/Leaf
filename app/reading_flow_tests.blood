@@ -116,3 +116,22 @@ test "The preview resumes the same Markdown block and ignores stale positions" {
         }
     }
 }
+
+test "Preview expansion never opens a directory that replaced the file" {
+    provide { std.sys.Host, std.os.Libc, ui.WindowHost, Sqlite, Files } {
+        let root = visible_fixture()?
+        defer { std.os.remove_all(root) ?? () }
+        let path = "$root/替换.md"
+        std.os.mkdir(path,448)?
+        std.sys.Fs.write("$path/另文.md",std.bytes.of_str("文集内容"))?
+        let store = init_store(":memory:")
+        defer close_library(store)
+        let s = new_app(store)
+        s.offscreen = true
+        let win = ui.Window.headless(.Light)
+        defer { release_article(mut s.article,mut win); win.close() }
+        initial_document(mut s,mut win,path,.Some(0))
+        assert s.root.is_empty() && s.docs[s.doc].path=="工具箱/阅读指南.md"
+        assert !s.notice.is_empty()
+    }
+}

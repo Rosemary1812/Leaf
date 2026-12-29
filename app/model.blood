@@ -15,17 +15,16 @@ fn documents(files: Vec<reader.File>) -> Vec<Document> {
     for f in files {
         let blocks = book.parse(f.source)
         // Keep the native view bounded even for Markdown with many tiny rows.
-        let widgets = blocks.len()
+        let widgets = book.layout_items(blocks)
+        total += widgets
+        if widgets > book.READER_ITEMS || total > 65536 || blocks.is_empty() { return [] }
         let plain = ""
         let chars: u64 = 0
         for b in blocks {
-            widgets += b.cells.len()
             plain.push(b.text)
             plain.push("\n")
             for c in b.text.chars() { if c > 32 { chars += 1 } }
         }
-        total += widgets
-        if widgets > 4096 || total > 65536 || blocks.is_empty() { return [] }
         output.push(Document { path: f.path.clone(), source:f.source.clone(), stamp:f.stamp, blocks: move blocks, chars, index: std.text.lower(plain) })
     }
     output

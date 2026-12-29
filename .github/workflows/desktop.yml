@@ -200,7 +200,10 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: verify-macos
-          path: dist/verify-macos
+          path: |
+            dist/verify-macos
+            dist/verify-quicklook
+            dist/preview-helper-tests
           retention-days: 1
           if-no-files-found: error
 
@@ -226,6 +229,11 @@ jobs:
         run: |
           chmod +x dist/verify-macos
           dist/verify-macos verify
+      - name: Recheck both native preview hosts on macOS 26
+        run: |
+          chmod +x dist/verify-quicklook dist/preview-helper-tests
+          dist/verify-quicklook --headless
+          dist/preview-helper-tests
       - name: Exercise LaunchServices on macOS 26
         timeout-minutes: 3
         run: dist/verify-macos mac-open
@@ -233,5 +241,8 @@ jobs:
         if: always()
         with:
           name: screenshots-macos-26
-          path: dist/中文 路径/*.png
+          path: |
+            dist/中文 路径/*.png
+            dist/quicklook-*.png
+            dist/finder-*.png
           if-no-files-found: ignore

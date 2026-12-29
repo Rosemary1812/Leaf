@@ -106,7 +106,7 @@ import ApplicationServices
         _ = item("Bloodslide · 访达快捷预览")
         if !AXIsProcessTrusted() {
             _ = item("请为 Bloodslide Preview 打开辅助功能权限")
-            _ = item("前往辅助功能设置…", #selector(permission))
+            _ = item("请求辅助功能权限…", #selector(permission))
             _ = item("已授权，重新检测", #selector(retry))
         } else if enabled && globalMonitor == nil {
             _ = item("未能启用，重试", #selector(retry))

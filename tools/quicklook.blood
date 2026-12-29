@@ -31,7 +31,7 @@ fn verify_quicklook()
     run(["xcrun","swiftc","-target","arm64-apple-macosx15.0","-parse-as-library",
          "-import-objc-header",PREVIEW_HEADER,PREVIEW_LIB,
          "$PREVIEW_SRC/MarkdownPreview.swift","$PREVIEW_SRC/PreviewController.swift",
-         "$PREVIEW_SRC/PreviewTests.swift","-o",exe.clone()])?
+         "macos/PreviewGeometry.swift","$PREVIEW_SRC/PreviewTests.swift","-o",exe.clone()])?
     run([exe,"--headless"])?
     for name in ["light","dark"] {
         let png = std.sys.Fs.read("dist/quicklook-$name.png")?

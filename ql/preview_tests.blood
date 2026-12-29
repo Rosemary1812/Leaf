@@ -4,7 +4,7 @@ test "Preview bridges UTF-8 styles to UTF-16 including surrogate pairs" {
     let text = Vec.filled<u8>(128,0)
     let runs = Vec.filled<PreviewRun>(12,PreviewRun {})
     let size = preview("# 读😀\n\n**重点**与`x`\n\n> 引用\n",mut text.slice_mut(0,128),mut runs.slice_mut(0,12))
-    assert size.runs==5
+    assert size.runs==5 && size.expandable
     assert std.text.from_utf8_slice(text.view_of()[0..size.bytes.to_u64()])?=="读😀\n重点与x\n引用"
     assert runs[0].heading==1 && runs[0].block==0 && runs[0].end_utf16==4
     assert runs[1].block==1 && runs[1].bold && runs[1].end_utf16==6
@@ -29,4 +29,18 @@ test "Insufficient preview buffers request plain text instead of partial output"
     assert preview("ab",mut text.slice_mut(0,1),mut runs.slice_mut(0,2)).runs==0
     assert preview("a\n\nb",mut text.slice_mut(0,16),mut runs.slice_mut(0,1)).runs==0
     assert preview(b"\xff",mut text.slice_mut(0,16),mut runs.slice_mut(0,2)).runs==0
+}
+
+test "A preview can render text beyond the full reader layout budget without promising expansion" {
+    let text = Vec.filled<u8>(20000,0)
+    let runs = Vec.filled<PreviewRun>(5000,PreviewRun {})
+    let body = std.text.repeat("# x\n\n",4096)
+    let fit = preview(body,mut text.slice_mut(0,20000),mut runs.slice_mut(0,5000))
+    assert fit.expandable && fit.runs==4096
+    let large = preview("$body# y",mut text.slice_mut(0,20000),mut runs.slice_mut(0,5000))
+    assert !large.expandable && large.runs==4097
+    let table = std.text.repeat("x\n\n",4093)
+    table.push("| a | b |\n| --- | --- |\n| x | y |\n")
+    let dense = preview(table,mut text.slice_mut(0,20000),mut runs.slice_mut(0,5000))
+    assert !dense.expandable && dense.runs>0
 }

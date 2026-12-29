@@ -49,6 +49,7 @@ private struct PreviewDocument {
     let text: String
     let runs: [ql_PreviewRun]
     let breaks: [Int]
+    let expandable: Bool
 
     init(data: Data) throws {
         guard !data.contains(0), let source = String(data: data, encoding: .utf8),
@@ -64,7 +65,8 @@ private struct PreviewDocument {
             bloodslide_preview(bytes.bindMemory(to: UInt8.self).baseAddress, bytes.count,
                                &output, output.count, &buffer, buffer.count)
         }
-        if blood_last_trap_code() != 0 || size.runs == 0 {
+        expandable = blood_last_trap_code() == 0 && size.expandable
+        if !expandable || size.runs == 0 {
             text = source
             var plain = ql_PreviewRun()
             plain.end_utf16 = UInt32(source.utf16.count)
@@ -186,8 +188,13 @@ final class MarkdownPreview: NSScrollView {
         textView.isHorizontallyResizable = false
         textView.autoresizingMask = [.width]
         textView.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
+        textView.textContainer?.containerSize = NSSize(width: max(1, frame.width),
+                                                       height: CGFloat.greatestFiniteMagnitude)
+        textView.textContainer?.heightTracksTextView = false
         textView.textContainer?.widthTracksTextView = true
-        textView.layoutManager?.allowsNonContiguousLayout = true
+        // On macOS 15 disjoint TextKit fragments can overlap after measuring
+        // an offscreen view. Use the same contiguous layout in both hosts.
+        textView.layoutManager?.allowsNonContiguousLayout = false
         documentView = textView
         tile()
     }
@@ -198,9 +205,11 @@ final class MarkdownPreview: NSScrollView {
         super.tile()
         let width = contentSize.width
         let margin = max(min(0.07 * width, 52), (width - 700) / 2)
-        textView.textContainerInset = NSSize(width: margin, height: 24)
+        guard width > 0 else { return }
+        let inset = NSSize(width: margin, height: 24)
+        if textView.textContainerInset != inset { textView.textContainerInset = inset }
         if textView.frame.width != width {
-            textView.setFrameSize(NSSize(width: width, height: textView.frame.height))
+            textView.setFrameSize(NSSize(width: width, height: max(1, textView.frame.height)))
         }
     }
 
@@ -268,7 +277,7 @@ final class MarkdownPreview: NSScrollView {
         }
         let first = firstVisibleCharacter
         let top = anchor(first)
-        let deltaY = textView.visibleRect.minY - lineY(at: first)
+        let deltaY = contentView.bounds.minY - lineY(at: first)
         let selection = textView.selectedRange()
         return ReadingPosition(top: top, deltaY: deltaY,
                                selection: selection.length > 0 ? anchor(selection.location) : nil,
@@ -369,7 +378,16 @@ final class MarkdownPreview: NSScrollView {
             content.replaceCharacters(in: NSRange(location: index, length: 0), with: "\n")
         }
         content.endEditing()
+        layoutSubtreeIfNeeded()
         textView.textStorage?.setAttributedString(content)
+        // A newly created panel may not have been drawn yet. Settle short
+        // documents before a heading jump needs a real scroll extent.
+        if content.length <= 16_384, let manager = textView.layoutManager,
+           let container = textView.textContainer, container.size.width > 0 {
+            manager.ensureLayout(for: container)
+            let height = ceil(manager.usedRect(for: container).maxY + 2 * textView.textContainerInset.height)
+            textView.setFrameSize(NSSize(width: textView.frame.width, height: max(contentSize.height, height)))
+        }
     }
 
     private var firstVisibleCharacter: Int {
@@ -377,12 +395,14 @@ final class MarkdownPreview: NSScrollView {
             let origin = textView.textContainerOrigin
             return textView.characterIndexForInsertion(at: NSPoint(x: origin.x + 6, y: y + origin.y + 8))
         }
-        let y = textView.visibleRect.minY
+        let y = contentView.bounds.minY
         var index = character(at: y)
         // A hit test can settle lazy layout and shift the clip view after a reload.
-        if textView.visibleRect.minY != y { index = character(at: textView.visibleRect.minY) }
+        if contentView.bounds.minY != y { index = character(at: contentView.bounds.minY) }
         return min(index, max(0, (textView.textStorage?.length ?? 0) - 1))
     }
+
+    var canExpand: Bool { textView.document?.expandable == true }
 
     var firstVisibleBlock: Int {
         guard !offsets.isEmpty else { return 0 }

@@ -207,8 +207,13 @@ import AppKit
 
     @objc private func exitPreview() { dismiss() }
 
-    @objc private func expand() {
-        guard let file = document, ready, FinderFile.canPreview(file) else { return }
+    @objc func expand() {
+        guard let file = document, ready else { return }
+        guard reader.canExpand else {
+            filename.stringValue = "文档超出阅读器排版上限，可继续预览"
+            return
+        }
+        guard FinderFile.canPreview(file) else { refreshFailed(); return }
         let outer = Bundle.main.bundleURL.deletingLastPathComponent()
             .deletingLastPathComponent().deletingLastPathComponent()
         guard Bundle(url: outer)?.bundleIdentifier == "org.rosemary1812.Bloodslide" else { return }

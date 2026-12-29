@@ -26,6 +26,7 @@ struct PreviewTests {
         let image = rep.representation(using: .png, properties: [:])!
         precondition(image.count > 10_000)
         try image.write(to: URL(fileURLWithPath: "dist/quicklook-\(name).png"))
+        verifyExampleLayout(preview)
         return image
     }
 
@@ -57,12 +58,12 @@ struct PreviewTests {
         try long.write(to: file, atomically: true, encoding: .utf8)
         let code = await prepare(controller, file)
         precondition(code == nil && view.find("文档样本 199"))
-        let y = view.textView.visibleRect.minY
+        let y = view.contentView.bounds.minY
         precondition(y > 3000 && view.firstVisibleBlock == 1)
         try (long + "\n\n新增小结").write(to: file, atomically: true, encoding: .utf8)
         let appended = await refresh(view, file)
         precondition(appended == nil && view.textView.selectedText == "文档样本 199")
-        precondition(abs(view.textView.visibleRect.minY - y) < 1)
+        precondition(abs(view.contentView.bounds.minY - y) < 1)
         let changed = long.replacingOccurrences(of: "文档样本 199", with: "改写")
         try changed.write(to: file, atomically: true, encoding: .utf8)
         let replaced = await refresh(view, file)
@@ -132,7 +133,14 @@ struct PreviewTests {
         }
         precondition(stale is CancellationError && view.textView.string.isEmpty)
 
+        // Keep an unusually dense document readable as a plain preview. Its
+        // expansion must not open an empty reader or dismiss the preview.
         let dense = folder.appendingPathComponent("dense.md")
+        let overBudget = String(repeating: "# 本地标题\n\n", count: 5000)
+        try overBudget.write(to: dense, atomically: true, encoding: .utf8)
+        let plain = await prepare(controller, dense)
+        precondition(plain == nil && !view.canExpand && view.headings.isEmpty && view.textView.string == overBudget)
+
         try Data(repeating: 65, count: 1_048_576).write(to: dense)
         let accepted = await prepare(controller, dense)
         precondition(accepted == nil)
@@ -173,7 +181,7 @@ struct PreviewTests {
         }
         precondition(different != nil && !view.textView.string.contains("精简"))
         let again = await prepare(controller, file)
-        precondition(again == nil && view.headings.first?.block == 0)
+        precondition(again == nil && view.canExpand && view.headings.first?.block == 0)
         try await testNavigation(controller, file: file)
         print("Quick Look passed (Blood parser, AppKit light/dark, selection, scope, cancellation, long lines, reload, incremental search)")
     }

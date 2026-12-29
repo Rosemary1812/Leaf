@@ -44,6 +44,16 @@ pub struct Block {
     pub source_end: u64 = 0
 }
 
+// The reader and the Mac preview handoff must agree on the maximum
+// number of rendered blocks plus cells, including empty cells.
+pub const READER_ITEMS: u64 = 4096
+
+pub fn layout_items(blocks: Vec<Block>) -> u64 {
+    let n = blocks.len()
+    for b in blocks { n+=b.cells.len() }
+    n
+}
+
 priv struct Line {
     priv block: Block
     priv images: u64 = 0

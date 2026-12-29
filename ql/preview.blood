@@ -21,6 +21,7 @@ pub struct PreviewRun {
 pub struct PreviewSize {
     pub bytes: u32 = 0
     pub runs: u32 = 0
+    pub expandable: bool = false
 }
 
 priv fn run(b: book.Block, block: u64, end: u32, flags: u32) -> PreviewRun {
@@ -46,17 +47,18 @@ pub fn preview(bytes: [u8], mut text: [u8], mut runs: [PreviewRun]) -> PreviewSi
     if bytes.len > 1_048_576 { return PreviewSize {} }
     let source = std.text.from_utf8_slice(bytes) ?? return PreviewSize {}
     let blocks = book.parse(source)
+    let expandable = !blocks.is_empty() && book.layout_items(blocks)<=book.READER_ITEMS
     let at: u64 = 0
     let unit: u32 = 0
     let count: u64 = 0
     for i in 0..blocks.len() {
         let b = blocks[i]
         let s = if b.kind == "rule" { "────────" } else { b.text.clone() }
-        if at + s.len() + 1 > text.len { return PreviewSize {} }
+        if at + s.len() + 1 > text.len { return PreviewSize { expandable } }
         let pos: u64 = 0
         let j: u64 = 0
         while pos < s.len() {
-            if count == runs.len { return PreviewSize {} }
+            if count == runs.len { return PreviewSize { expandable } }
             let end = s.len()
             let flags: u32 = 0
             if j < b.spans.len() {
@@ -81,11 +83,11 @@ pub fn preview(bytes: [u8], mut text: [u8], mut runs: [PreviewRun]) -> PreviewSi
             unit += 1
             at += 1
             if s.is_empty() {
-                if count == runs.len { return PreviewSize {} }
+                if count == runs.len { return PreviewSize { expandable } }
                 runs[count] = run(b,i,unit,0)
                 count += 1
             } else { runs[count-1].end_utf16 = unit }
         }
     }
-    PreviewSize { bytes: at.to_u32(), runs: count.to_u32() }
+    PreviewSize { bytes: at.to_u32(), runs: count.to_u32(), expandable }
 }

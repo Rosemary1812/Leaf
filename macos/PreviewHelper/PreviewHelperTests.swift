@@ -147,6 +147,14 @@ import AppKit
         panel.watchPinnedFile()
         panel.orderOut(nil)
         precondition(!panel.ready && panel.document == nil && text.string.isEmpty && dismissals == 2)
+        try Data(String(repeating: "# 极密标题\n\n", count: 5000).utf8).write(to: file, options: .atomic)
+        panel.prepare(file, at: panel.frame)
+        waitFor("preview beyond the reader budget") { panel.ready }
+        precondition(!panel.reader.canExpand)
+        panel.expand()
+        precondition(panel.filename.stringValue.contains("可继续预览") && panel.document == file)
+        precondition(!text.string.isEmpty && dismissals == 2)
+        panel.reset()
     }
 
     @MainActor static func refresh(_ panel: PreviewPanel) throws {
@@ -218,6 +226,7 @@ import AppKit
         let item = NSMenuItem()
         panel.theme(item)
         try capture(panel, "preview")
+        verifyExampleLayout(panel.reader)
         precondition(panel.reader.textView.string.contains("在本地搜索 Markdown"))
         precondition(panel.reader.headings.count >= 4)
         precondition(panel.reader.frame.width > 600 && panel.reader.frame.height > 430)
@@ -232,7 +241,9 @@ import AppKit
         try capture(panel, "dark")
         item.tag = panel.reader.headings[3].block
         panel.jump(item)
-        precondition(panel.reader.firstVisibleBlock > 0)
+        let y = panel.reader.contentView.bounds.minY
+        let block = panel.reader.firstVisibleBlock
+        precondition(y > 0 && block > 0, "jump: y=\(y), block=\(block), frame=\(panel.reader.textView.frame)")
         try capture(panel, "jump")
         panel.reset()
         precondition(panel.document == nil && panel.reader.textView.string.isEmpty)
