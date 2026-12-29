@@ -186,18 +186,3 @@ fn text_button(mut v: ui.View<Msg>, p: Palette, key: str, text: str, primary: bo
         pressed_opacity: .Some(0.68), text_align: .Some(.Center) })
     v.button_box(key,text,.Fill,.Fixed(33.0),style,move msg)
 }
-
-fn palette_choice(mut v: ui.View<Msg>, s: App, p: Palette, plum: bool) {
-    let key = if plum { "plum" } else { "mono" }
-    let name = if plum { "紫红" } else { "黑白" }
-    let active = s.plum==plum
-    let ink = if active { p.emphasis } else { p.detail }
-    let st = v.style(ui.Style { radius: 5.0, hover_bg: .Some(p.hover), pressed_bg: .Some(p.selected) })
-    v.row(key,ui.Box { w: .Fixed(53.0), h: .Fixed(30.0), align: .Center, justify: .Center,
-            gap: 2.0, style: st }) { mut v =>
-        if active { icon(mut v,.Check,ink) }
-        v.text("name",name,label_style(mut v,ink,12.0,active))
-    }
-    v.on_click(.Format(.Plum(plum)))
-    v.describe(0,if active { "当前配色  ·  $name" } else { "切换配色  ·  $name" })
-}

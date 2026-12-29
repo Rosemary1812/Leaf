@@ -6,7 +6,6 @@ struct ArticleStyle {
     size: u64 = 17
     spacing: u64 = 2
     dark: bool = false
-    plum: bool = false
     chars: u64 = 0
 }
 

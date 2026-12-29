@@ -104,12 +104,8 @@ fn shelf_view(mut v: ui.View<Msg>, s: App, p: Palette, g: Geometry) {
                 else { saved_rows(mut v,s,p) }
             }
         }
-        let status = if !s.offscreen && !library_persistent(s.store) { "仅本次会话" }
-            else if untitled(s) { "未保存" } else if s.root.is_empty() { "示例" } else { "自动刷新" }
-        v.row("palettes",ui.Box { h: .Fixed(30.0), align: .Center, pad: ui.Insets { left: 8.0 } }) { mut v =>
-            v.text_box("status",status,.Fill,.Fixed(17.0),label_style(mut v,p.detail,12.0,false))
-            palette_choice(mut v,s,p,false)
-            palette_choice(mut v,s,p,true)
+        if !s.offscreen && !library_persistent(s.store) {
+            v.text("session","仅本次会话",label_style(mut v,p.detail,12.0,false))
         }
     }
 }
@@ -200,7 +196,7 @@ fn article_view(mut v: ui.View<Msg>, s: App, p: Palette, g: Geometry) {
 
 fn draw(s: App, mut v: ui.View<Msg>) {
     let g = metrics(s)
-    let p = palette(s.plum,s.dark)
+    let p = palette(s.dark)
     v.stack("reader",ui.Box { h: .Fill, style: surface(mut v,p.paper) }) { mut v =>
         v.col("shell",ui.Box.fill()) { mut v =>
             toolbar(mut v,s,p)

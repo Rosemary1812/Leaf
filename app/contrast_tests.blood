@@ -12,32 +12,31 @@ priv fn contrast_ratio(a: ui.Color, b: ui.Color) -> f64 {
     if x>y { x/y } else { y/x }
 }
 
-priv fn check_theme_color(c: ui.Color, plum: bool) {
+priv fn check_theme_color(c: ui.Color) {
     assert c.a==1.0
-    assert c.g<=std.num.max(c.r,c.b)
-    if !plum { assert c.r==c.g && c.g==c.b }
+    assert c.r==c.g && c.g==c.b
 }
 
-priv fn check_contrast(plum: bool, dark: bool) {
-    let p = palette(plum,dark)
-    let style = ArticleStyle { plum, dark }
+priv fn check_contrast(dark: bool) {
+    let p = palette(dark)
+    let style = ArticleStyle { dark }
     let surfaces = [p.paper,p.side,p.toolbar,p.selected,p.hover,p.rule,p.band]
     let text = [p.fg,p.ink,p.detail,p.emphasis]
     assert (relative_luminance(p.fg)>relative_luminance(p.paper))==dark
     for bg in surfaces {
-        check_theme_color(bg,plum)
+        check_theme_color(bg)
         for fg in text {
-            check_theme_color(fg,plum)
+            check_theme_color(fg)
             assert contrast_ratio(fg,bg)>=4.5
         }
     }
-    check_theme_color(p.hit,plum)
-    check_theme_color(p.hit_text,plum)
+    check_theme_color(p.hit)
+    check_theme_color(p.hit_text)
     assert contrast_ratio(p.hit_text,p.hit)>=4.5
 
     for flags in [book.KEYWORD,book.STRING,book.NUMBER,book.COMMENT] {
         let token = code_color(flags,style,p)
-        check_theme_color(token,plum)
+        check_theme_color(token)
         assert contrast_ratio(token,p.band)>=4.5
         assert contrast_ratio(token,p.selected)>=4.5
     }
@@ -58,11 +57,8 @@ test "WCAG contrast reference colors" {
     assert contrast_ratio(gray,white)==contrast_ratio(white,gray)
 }
 
-test "WCAG contrast mono light" { check_contrast(false,false) }
-test "WCAG contrast mono dark" { check_contrast(false,true) }
-test "WCAG contrast plum light" { check_contrast(true,false) }
-test "WCAG contrast plum dark" { check_contrast(true,true) }
-
+test "WCAG contrast mono light" { check_contrast(false) }
+test "WCAG contrast mono dark" { check_contrast(true) }
 // Compare the rounded contributions of each channel over white. The white
 // background contributes the same 255-alpha term to all three channels.
 priv fn composited_channel(channel: u8, alpha: u8) -> u32 {

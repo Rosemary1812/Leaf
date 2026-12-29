@@ -53,17 +53,10 @@ priv fn paint_words(mut v: ui.View<Msg>, words: str, at: ui.Rect, font: ui.Font,
 priv fn code_color(flags: u32, style: ArticleStyle, p: Palette) -> ui.Color {
     if flags == 0 { return p.ink }
     let night = style.dark
-    let ink: u32 = if style.plum {
-        if flags == book.KEYWORD { if night { 0xffb3d2 } else { 0x762453 } }
-        else if flags == book.STRING { if night { 0xe5c6fb } else { 0x5e3875 } }
-        else if flags == book.NUMBER { if night { 0xf0b6c1 } else { 0x852f44 } }
-        else { if night { 0xd3b8cb } else { 0x6a4a5e } }
-    } else {
-        if flags == book.KEYWORD { if night { 0xf8f8f8 } else { 0x222222 } }
+    let ink: u32 = if flags == book.KEYWORD { if night { 0xf8f8f8 } else { 0x222222 } }
         else if flags == book.STRING { if night { 0xdedede } else { 0x454545 } }
         else if flags == book.NUMBER { if night { 0xefefef } else { 0x343434 } }
         else { if night { 0xc1c1c1 } else { 0x595959 } }
-    }
     ui.Color.from_rgb(ink,1.0)
 }
 
@@ -271,7 +264,7 @@ priv fn article_block(mut v: ui.View<Msg>, a: Article, b: book.Block, i: u64, qu
     if i >= a.rows.len() { return }
     let row = a.rows[i]
     let width = a.style.width
-    let p = palette(a.style.plum,a.style.dark)
+    let p = palette(a.style.dark)
     v.col_ix(i,ui.Box { w:.Fixed { pt:width }, h:.Fixed { pt:row.height }, align:.Center,
         style:v.style(ui.Style { clip_children:true }) }) { mut v =>
         if b.kind == "rule" {

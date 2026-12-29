@@ -103,7 +103,7 @@ Save a copy for built-in samples or if Bloodslide detects that another program c
 | 换页与跳转 | Page Up、Page Down 翻页。Ctrl+Home、Ctrl+End 到首尾。Ctrl+←、Ctrl+→ 切换文档。右栏按标题跳转。Alt+←、Alt+→ 在本次会话中后退、前进 |
 | 收藏与最近 | Ctrl+D 添加或移除收藏。Ctrl+1、Ctrl+2、Ctrl+3 切换文档、最近、收藏。点击记录重新打开相应文集和文章 |
 | 调整排版 | Aa 或 Ctrl+T 打开面板。字号 14–26 px，行距倍率 1.00–1.50，最大栏宽 500–900 px。Ctrl 加滚轮、Ctrl+- 或 Ctrl+= 缩放正文，Ctrl+0 恢复 17 px、1.20 和 700 px |
-| 阅读视图 | 左下角选黑白灰或紫红色，月亮与太阳切换深浅。Ctrl+B 收起文档栏，右上角切换目录。F11 切换全屏阅读，Esc 可以退出 |
+| 阅读视图 | 点 Aa，在阅读设置中用月亮或太阳切换浅色与深色。Ctrl+B 收起文档栏，右上角切换目录。F11 切换全屏阅读，Esc 可以退出 |
 | 复制 | 拖选正文后按 Ctrl+C，可跨段并滚轮翻页。Ctrl+A 选中全文。代码块右上角的按钮复制原始代码 |
 | 更新与退出 | Ctrl+R 重新加载，Ctrl+Q 正常退出 |
 

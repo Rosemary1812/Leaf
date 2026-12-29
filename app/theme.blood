@@ -17,61 +17,29 @@ struct Palette {
     hit_text: ui.Color
 }
 
-priv fn palette(plum: bool, night: bool) -> Palette {
-    if plum && night {
+priv fn palette(night: bool) -> Palette {
+    if night {
         Palette {
-            paper: ui.Color.from_rgb(0x25191f, 1.0),
-            side: ui.Color.from_rgb(0x301f29, 1.0),
-            toolbar: ui.Color.from_rgb(0x25191f, 1.0),
-            fg: ui.Color.from_rgb(0xeddee6, 1.0),
-            ink: ui.Color.from_rgb(0xfff2f8, 1.0),
-            detail: ui.Color.from_rgb(0xdcbbcf, 1.0),
-            emphasis: ui.Color.from_rgb(0xffb3d2, 1.0),
-            selected: ui.Color.from_rgb(0x5b3249, 1.0),
-            hover: ui.Color.from_rgb(0x432c3a, 1.0),
-            rule: ui.Color.from_rgb(0x543848, 1.0),
-            band: ui.Color.from_rgb(0x36242f, 1.0),
-            hit: ui.Color.from_rgb(0xf6bad6, 1.0),
-            hit_text: ui.Color.from_rgb(0x481c36, 1.0)
-        }
-    } else if night {
-        Palette {
-            paper: ui.Color.from_rgb(0x1c1c1c, 1.0),
+            paper: ui.Color.from_rgb(0x171717, 1.0),
             side: ui.Color.from_rgb(0x252525, 1.0),
-            toolbar: ui.Color.from_rgb(0x1c1c1c, 1.0),
+            toolbar: ui.Color.from_rgb(0x171717, 1.0),
             fg: ui.Color.from_rgb(0xe3e3e3, 1.0),
             ink: ui.Color.from_rgb(0xfafafa, 1.0),
             detail: ui.Color.from_rgb(0xc6c6c6, 1.0),
             emphasis: ui.Color.from_rgb(0xf6f6f6, 1.0),
             selected: ui.Color.from_rgb(0x454545, 1.0),
             hover: ui.Color.from_rgb(0x373737, 1.0),
-            rule: ui.Color.from_rgb(0x424242, 1.0),
-            band: ui.Color.from_rgb(0x2c2c2c, 1.0),
+            rule: ui.Color.from_rgb(0x313131, 1.0),
+            band: ui.Color.from_rgb(0x242424, 1.0),
             hit: ui.Color.from_rgb(0xeeeeee, 1.0),
             hit_text: ui.Color.from_rgb(0x181818, 1.0)
-        }
-    } else if plum {
-        Palette {
-            paper: ui.Color.from_rgb(0xfdf9fb, 1.0),
-            side: ui.Color.from_rgb(0xf8f3f6, 1.0),
-            toolbar: ui.Color.from_rgb(0xfdf9fb, 1.0),
-            fg: ui.Color.from_rgb(0x482c3e, 1.0),
-            ink: ui.Color.from_rgb(0x4e2139, 1.0),
-            detail: ui.Color.from_rgb(0x68485b, 1.0),
-            emphasis: ui.Color.from_rgb(0x79254f, 1.0),
-            selected: ui.Color.from_rgb(0xefdee6, 1.0),
-            hover: ui.Color.from_rgb(0xefdee8, 1.0),
-            rule: ui.Color.from_rgb(0xe5d4df, 1.0),
-            band: ui.Color.from_rgb(0xf5eaf1, 1.0),
-            hit: ui.Color.from_rgb(0x79254f, 1.0),
-            hit_text: ui.Color.from_rgb(0xfffafa, 1.0)
         }
     } else {
         Palette {
             paper: ui.Color.from_rgb(0xffffff, 1.0),
             side: ui.Color.from_rgb(0xf7f7f7, 1.0),
             toolbar: ui.Color.from_rgb(0xffffff, 1.0),
-            fg: ui.Color.from_rgb(0x303030, 1.0),
+            fg: ui.Color.from_rgb(0x252525, 1.0),
             ink: ui.Color.from_rgb(0x1c1c1c, 1.0),
             detail: ui.Color.from_rgb(0x555555, 1.0),
             emphasis: ui.Color.from_rgb(0x242424, 1.0),
@@ -79,7 +47,7 @@ priv fn palette(plum: bool, night: bool) -> Palette {
             hover: ui.Color.from_rgb(0xeaeaea, 1.0),
             rule: ui.Color.from_rgb(0xe7e7e7, 1.0),
             band: ui.Color.from_rgb(0xf5f5f5, 1.0),
-            hit: ui.Color.from_rgb(0x303030, 1.0),
+            hit: ui.Color.from_rgb(0x252525, 1.0),
             hit_text: ui.Color.from_rgb(0xffffff, 1.0)
         }
     }

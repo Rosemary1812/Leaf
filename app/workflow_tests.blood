@@ -201,18 +201,11 @@ test "Workflow reopens a starred document with progress and typography from a pr
         assert w.app.doc==1
         w.click(toolbar_id().child("favorite"))
         assert w.app.stars.len()==2
-        w.click(shelf_id().child("palettes").child("plum"))
-        w.click(toolbar_id().child("night"))
-        assert w.app.plum && w.app.dark
-        w.click(shelf_id().child("palettes").child("mono"))
-        assert !w.app.plum && w.app.dark
-        w.click(toolbar_id().child("night"))
-        assert !w.app.plum && !w.app.dark
-        w.click(shelf_id().child("palettes").child("plum"))
-        assert w.app.plum && !w.app.dark
-        w.click(toolbar_id().child("night"))
+        set_pref(store,"plum",1)
         w.click(toolbar_id().child("type"))
         assert w.app.sheet==.Type
+        w.click(sheet_id().child("top").child("night"))
+        assert w.app.dark
         w.click(sheet_id().child("字号").child("more"))
         w.click(sheet_id().child("行距").child("more"))
         w.click(sheet_id().child("栏宽").child("less"))
@@ -232,7 +225,7 @@ test "Workflow reopens a starred document with progress and typography from a pr
         let next = workflow(reopened,"")
         assert next.app.section==.Recent && next.app.root.is_empty()
         assert next.app.size==18 && next.app.spacing==3 && next.app.column==650
-        assert next.app.dark && next.app.plum
+        assert next.app.dark
         next.key(51)
         assert next.app.section==.Stars && next.app.saved.len()==2
         let i = if next.app.saved[0].path=="b.md" { 0u64 } else { 1u64 }

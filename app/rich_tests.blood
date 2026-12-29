@@ -76,7 +76,7 @@ test "pointer routing distinguishes a copy button from a drag across article blo
 priv fn draw_dense_flow(graph: Flow, mut v: ui.View<Msg>) {
     let group = v.open_col("flow",ui.Box {})
     v.canvas_static("wires",ui.Size { w:900.0, h:graph.height }) { mut ctx =>
-        graph_edges(mut ctx,graph,palette(false,false))
+        graph_edges(mut ctx,graph,palette(false))
     }
     v.end(move group)
 }

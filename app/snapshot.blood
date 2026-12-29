@@ -3,7 +3,7 @@ namespace leaf
 fn render_sample(path: str, sample: str) -> u8
     needs { ui.WindowHost, Sqlite, Files, std.sys.Fs, std.os.Libc, std.sys.Stdio } {
     if path.is_empty() || !(sample == "reading" || sample == "search" || sample == "dark" ||
-        sample == "plum" || sample == "compact" || sample == "type" || sample == "guide") { return 2 }
+        sample == "compact" || sample == "type" || sample == "guide") { return 2 }
     let store = init_store(":memory:")
     defer close_library(store)
     let s = new_app(store)
@@ -11,7 +11,6 @@ fn render_sample(path: str, sample: str) -> u8
     s.width = if sample=="compact" { 405.0 } else { 992.0 }
     s.height = 621.0
     s.dark = sample == "dark"
-    s.plum = sample == "plum"
     adapt_panels(mut s)
     let win = ui.Window.open(s.width, s.height, "Bloodslide", if s.dark { .Dark } else { .Light },
                              .Headless { scale: .Scale1x })

@@ -17,6 +17,7 @@ priv fn type_settings(mut v: ui.View<Msg>, s: App, p: Palette) {
     v.row("top",ui.Box { h: .Fixed(33.0), align: .Center }) { mut v =>
         v.text("title","阅读设置",label_style(mut v,p.ink,16.0,true))
         v.space()
+        tool(mut v,p,"night",if s.dark { .Sun } else { .Moon },if s.dark { "切换到浅色" } else { "切换到深色" },.Format(.Night),"",true,32.0)
         tool(mut v,p,"close",.Close,"关闭",.Dismiss,"",true,28.0)
     }
     stepper(mut v,p,"字号","${s.size} px",.Size(-1),.Size(1),s.size>14,s.size<26)
