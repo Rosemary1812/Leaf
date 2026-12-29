@@ -48,6 +48,7 @@ private actor PreviewLoader {
 private struct PreviewDocument {
     let text: String
     let runs: [ql_PreviewRun]
+    let breaks: [Int]
 
     init(data: Data) throws {
         guard !data.contains(0), let source = String(data: data, encoding: .utf8),
@@ -72,11 +73,63 @@ private struct PreviewDocument {
             text = String(decoding: output.prefix(Int(size.bytes)), as: UTF8.self)
             runs = Array(buffer.prefix(Int(size.runs)))
         }
+        breaks = Self.layoutBreaks(in: text as NSString)
+    }
+
+    // TextKit shapes an entire paragraph before drawing even its first glyph.
+    // Split only long lines, at grapheme boundaries. All offsets are UTF-16.
+    private static func layoutBreaks(in text: NSString) -> [Int] {
+        var points: [Int] = []
+        var start = 0, end = 0, last = 0
+        while text.length - start > 4096 {
+            text.getLineStart(nil, end: &end, contentsEnd: &last, for: NSRange(location: start, length: 0))
+            while last - start > 4096 {
+                let cluster = text.rangeOfComposedCharacterSequence(at: start + 4096)
+                start = cluster.location == start ? NSMaxRange(cluster) : cluster.location
+                if start < last { points.append(start) }
+            }
+            start = end
+        }
+        return points
+    }
+
+    func displayIndex(_ index: Int) -> Int {
+        index + breaks.prefix(while: { $0 <= index }).count
+    }
+
+    func originalRange(_ range: NSRange) -> NSRange {
+        func original(_ index: Int) -> Int {
+            var source = index
+            for point in breaks {
+                if point >= source { break }
+                source -= 1
+            }
+            return source
+        }
+        let start = original(range.location)
+        return NSRange(location: start, length: original(NSMaxRange(range)) - start)
     }
 }
 
-private final class PreviewText: NSTextView {
+final class PreviewText: NSTextView {
     static let fence = NSAttributedString.Key("BloodslideFence")
+    fileprivate var document: PreviewDocument?
+
+    var selectedText: String {
+        guard let document else { return (string as NSString).substring(with: selectedRange()) }
+        return (document.text as NSString).substring(with: document.originalRange(selectedRange()))
+    }
+
+    override var writablePasteboardTypes: [NSPasteboard.PasteboardType] {
+        document?.breaks.isEmpty == false ? [.string] : super.writablePasteboardTypes
+    }
+
+    override func writeSelection(to board: NSPasteboard, type: NSPasteboard.PasteboardType) -> Bool {
+        if document?.breaks.isEmpty == false && type == .string {
+            return board.setString(selectedText, forType: .string)
+        }
+        return super.writeSelection(to: board, type: type)
+    }
 
     override func drawBackground(in rect: NSRect) {
         super.drawBackground(in: rect)
@@ -99,10 +152,9 @@ private final class PreviewText: NSTextView {
 
 @MainActor
 final class MarkdownPreview: NSScrollView {
-    let textView: NSTextView = PreviewText(frame: .zero)
+    let textView = PreviewText(frame: .zero)
     private let loader = PreviewLoader()
     private var pending: Task<Void, Never>?
-    private var document: PreviewDocument?
     private var points = 17
     private var offsets: [Int] = []
     private(set) var headings: [(block: Int, title: String)] = []
@@ -154,7 +206,7 @@ final class MarkdownPreview: NSScrollView {
     func cancel() {
         pending?.cancel()
         pending = nil
-        document = nil
+        textView.document = nil
         headings = []
         offsets = []
         textView.string = ""
@@ -166,7 +218,7 @@ final class MarkdownPreview: NSScrollView {
             do {
                 let next = try await loader.load(url)
                 try Task.checkCancellation()
-                self?.document = next
+                self?.textView.document = next
                 self?.render()
                 self?.scroll(toBlock: 0)
                 completion(nil)
@@ -182,7 +234,7 @@ final class MarkdownPreview: NSScrollView {
     }
 
     private func render() {
-        guard let document else { return }
+        guard let document = textView.document else { return }
         let content = NSMutableAttributedString(string: document.text)
         let text = document.text as NSString
         let normal = NSMutableParagraphStyle()
@@ -208,7 +260,7 @@ final class MarkdownPreview: NSScrollView {
         for run in document.runs {
             let end = Int(run.end_utf16)
             if Int(run.block) == offsets.count {
-                offsets.append(start)
+                offsets.append(document.displayIndex(start))
                 if run.heading != 0 {
                     let line = text.lineRange(for: NSRange(location: start, length: 0))
                     let title = text.substring(with: line).trimmingCharacters(in: .newlines)
@@ -233,9 +285,11 @@ final class MarkdownPreview: NSScrollView {
             content.setAttributes(style, range: NSRange(location: start, length: end - start))
             start = end
         }
+        for index in document.breaks.reversed() {
+            content.replaceCharacters(in: NSRange(location: index, length: 0), with: "\n")
+        }
         content.endEditing()
         textView.textStorage?.setAttributedString(content)
-
     }
 
     var firstVisibleBlock: Int {
@@ -275,17 +329,20 @@ final class MarkdownPreview: NSScrollView {
 
     @discardableResult
     func find(_ query: String, backwards: Bool = false) -> Bool {
-        let text = textView.string as NSString
-        guard !query.isEmpty else { return false }
-        let start = textView.selectedRange()
+        guard !query.isEmpty, let document = textView.document else { return false }
+        let text = document.text as NSString
+        let start = document.originalRange(textView.selectedRange())
         let part = backwards ? NSRange(location: 0, length: start.location)
                              : NSRange(location: NSMaxRange(start), length: text.length - NSMaxRange(start))
         let options: NSString.CompareOptions = backwards ? [.caseInsensitive, .backwards] : [.caseInsensitive]
         var hit = text.range(of: query, options: options, range: part)
         if hit.location == NSNotFound { hit = text.range(of: query, options: options) }
-        guard hit.location != NSNotFound else { return false }
-        textView.setSelectedRange(hit)
-        textView.scrollRangeToVisible(hit)
+        guard hit.location != NSNotFound, hit.length > 0 else { return false }
+        let lower = document.displayIndex(hit.location)
+        let upper = document.displayIndex(NSMaxRange(hit) - 1) + 1
+        let selection = NSRange(location: lower, length: upper - lower)
+        textView.setSelectedRange(selection)
+        textView.scrollRangeToVisible(selection)
         return true
     }
 }

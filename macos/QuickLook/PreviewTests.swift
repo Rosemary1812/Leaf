@@ -83,6 +83,26 @@ struct PreviewTests {
             view.cancel()
         }
         precondition(stale is CancellationError && view.textView.string.isEmpty)
+
+        let dense = folder.appendingPathComponent("dense.md")
+        try Data(repeating: 65, count: 1_048_576).write(to: dense)
+        let accepted = await prepare(controller, dense)
+        precondition(accepted == nil)
+        let lines = view.textView.string.split(separator: "\n")
+        precondition(lines.count == 256 && lines.allSatisfy { $0.utf16.count == 4096 })
+
+        // A display break must not split a surrogate pair or leak into copied text.
+        let boundary = String(repeating: "a", count: 4095) + "😀极光"
+        let long = boundary + "\n\n## 后文\n\n" + String(repeating: "正文\n\n", count: 50)
+        try long.write(to: dense, atomically: true, encoding: .utf8)
+        let loaded = await prepare(controller, dense)
+        precondition(loaded == nil && view.textView.string.contains("a\n😀极"))
+        precondition(view.find("a😀极") && view.textView.selectedText == "a😀极")
+        precondition(view.find("a😀极", backwards: true) && view.textView.selectedText == "a😀极")
+        precondition(view.textView.writablePasteboardTypes == [.string])
+        precondition(view.headings.first?.block == 1 && view.headings.first?.title == "后文")
+        view.scroll(toBlock: 1)
+        precondition(view.firstVisibleBlock == 1)
         let again = await prepare(controller, file)
         precondition(again == nil && view.headings.first?.block == 0)
         print("Quick Look passed (Blood parser, AppKit light/dark, selection, scope, cancellation)")
