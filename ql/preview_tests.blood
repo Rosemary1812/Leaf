@@ -1,5 +1,18 @@
 namespace ql
 
+test "Preview distinguishes tables from lists without inserting display padding" {
+    let text = Vec.filled<u8>(128,0)
+    let runs = Vec.filled<PreviewRun>(12,PreviewRun {})
+    let size = preview("| 名称 | 时间 |\n| --- | --- |\n| **首屏** | 37 ms |\n\n- 其他",
+                       mut text.slice_mut(0,128),mut runs.slice_mut(0,12))
+    assert size.runs>=4 && size.expandable
+    assert std.text.from_utf8_slice(text.view_of()[0..size.bytes.to_u64()])?=="名称\t时间\n首屏\t37 ms\n• 其他"
+    for i in 0..size.runs.to_u64() {
+        assert runs[i].table==(runs[i].block<2)
+        assert runs[i].table_header==(runs[i].block==0)
+    }
+}
+
 test "Preview bridges UTF-8 styles to UTF-16 including surrogate pairs" {
     let text = Vec.filled<u8>(128,0)
     let runs = Vec.filled<PreviewRun>(12,PreviewRun {})

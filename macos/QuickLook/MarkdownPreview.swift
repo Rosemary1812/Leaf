@@ -1,4 +1,5 @@
 import AppKit
+import CoreText
 
 private enum PreviewError: LocalizedError {
     case file, size, text, changed
@@ -322,6 +323,52 @@ final class MarkdownPreview: NSScrollView {
         return nearest
     }
 
+    // Fixed tab intervals let a long label move only its own values one
+    // column to the right. Set stops per table, keeping the selectable text
+    // and every UTF-16 offset unchanged.
+    private func alignTable(_ range: NSRange, in content: NSMutableAttributedString,
+                            text: NSString, style: NSParagraphStyle,
+                            widthsByCell: inout [NSAttributedString: CGFloat]) {
+        let separators = CharacterSet(charactersIn: "\t\n")
+        var widths: [CGFloat] = []
+        var column = 0
+        var start = range.location
+        while start < NSMaxRange(range) {
+            let next = text.rangeOfCharacter(from: separators, options: [],
+                range: NSRange(location: start, length: NSMaxRange(range) - start))
+            if next.location == NSNotFound { break }
+            if text.character(at: next.location) == 9 {
+                let cell = NSRange(location: start, length: next.location - start)
+                // Do not shape unbounded paragraphs or build a long list of
+                // tab stops for tables wider than any preview can display.
+                guard cell.length <= 512 && column < 32 else { return }
+                let value = content.attributedSubstring(from: cell)
+                let width: CGFloat
+                if let measured = widthsByCell[value] {
+                    width = measured
+                } else {
+                    let line = CTLineCreateWithAttributedString(value)
+                    width = CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil))
+                    if widthsByCell.count < 128 { widthsByCell[value] = width }
+                }
+                if widths.count == column { widths.append(0) }
+                widths[column] = max(widths[column], width)
+                column += 1
+            } else {
+                column = 0
+            }
+            start = NSMaxRange(next)
+        }
+        guard !widths.isEmpty else { return }
+        let row = style.mutableCopy() as! NSMutableParagraphStyle
+        var x: CGFloat = 0
+        row.tabStops = widths.map { width in
+            x += ceil(width + CGFloat(points) * 0.65)
+            return NSTextTab(textAlignment: .left, location: x, options: [:])
+        }
+        content.addAttribute(.paragraphStyle, value: row, range: range)
+    }
+
     private func render() {
         guard let document = textView.document else { return }
         let content = NSMutableAttributedString(string: document.text)
@@ -344,18 +391,21 @@ final class MarkdownPreview: NSScrollView {
 
         offsets = []
         headings = []
+        var tables: [NSRange] = []
         var start = 0
         content.beginEditing()
         for run in document.runs {
             let end = Int(run.end_utf16)
             if Int(run.block) == offsets.count {
                 offsets.append(document.displayIndex(start))
+                if run.table_header { tables.append(NSRange(location: start, length: 0)) }
                 if run.heading != 0 {
                     let line = text.lineRange(for: NSRange(location: start, length: 0))
                     let title = text.substring(with: line).trimmingCharacters(in: .newlines)
                     headings.append((Int(run.block), title))
                 }
             }
+            if run.table && !tables.isEmpty { tables[tables.count - 1].length += end - start }
             let scale = run.baseline == 0 ? 1.0 : 0.76
             let delta = run.heading == 1 ? 14 : run.heading == 2 ? 6 : run.heading > 2 ? 3 : run.mono ? -2 : 0
             let pt = CGFloat(points + delta) * scale
@@ -373,6 +423,12 @@ final class MarkdownPreview: NSScrollView {
             if run.baseline != 0 { style[.baselineOffset] = CGFloat(run.baseline) * pt * 0.3 }
             content.setAttributes(style, range: NSRange(location: start, length: end - start))
             start = end
+        }
+        // Reuse measurements across rows with the same text and styling only
+        // while rendering this document at this font size.
+        var widthsByCell: [NSAttributedString: CGFloat] = [:]
+        for table in tables {
+            alignTable(table, in: content, text: text, style: compact, widthsByCell: &widthsByCell)
         }
         for index in document.breaks.reversed() {
             content.replaceCharacters(in: NSRange(location: index, length: 0), with: "\n")

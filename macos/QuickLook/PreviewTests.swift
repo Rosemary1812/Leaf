@@ -30,6 +30,57 @@ struct PreviewTests {
         return image
     }
 
+    static func testTableColumns(_ controller: PreviewController, file: URL) async throws {
+        let tables = [
+            ["指标\t优化前\t优化后", "整组测试峰值内存\t170 MiB\t133 MiB", "平均耗时\t1.43 ms\t0.31 ms"],
+            ["项目\t验证范围\t状态", "A 1\t中文和 ASCII 数字 123\t通过", "B 2\t标题\t完成"]
+        ]
+        let markdown = tables.map { rows in
+            var lines = rows.map { "| " + $0.replacingOccurrences(of: "\t", with: " | ") + " |" }
+            lines.insert("| --- | --- | --- |", at: 1)
+            return lines.joined(separator: "\n")
+        }.joined(separator: "\n\n## 另一组\n\n")
+        try markdown.write(to: file, atomically: true, encoding: .utf8)
+        let error = await prepare(controller, file)
+        precondition(error == nil)
+        let view = controller.view as! MarkdownPreview
+        let text = view.textView
+        let layout = text.layoutManager!
+        for points in [17, 20, 16] {
+            let compact = points == 16
+            if compact { view.frame.size.width = 360 }
+            view.setFontSize(points)
+            view.layoutSubtreeIfNeeded()
+            layout.ensureLayout(for: text.textContainer!)
+            for rows in tables.prefix(compact ? 1 : tables.count) {
+                let expected = rows.joined(separator: "\n")
+                let range = (text.string as NSString).range(of: expected)
+                precondition(range.location != NSNotFound)
+                text.setSelectedRange(range)
+                precondition(text.selectedText == expected)
+                if compact {
+                    let glyphs = layout.glyphRange(forCharacterRange: range, actualCharacterRange: nil)
+                    var lines = 0
+                    layout.enumerateLineFragments(forGlyphRange: glyphs) { _, _, _, _, _ in lines += 1 }
+                    precondition(lines == rows.count, "Unexpected table wrapping in a narrow preview")
+                }
+                var offset = range.location
+                let starts = rows.map { row in
+                    row.components(separatedBy: "\t").map { cell -> CGFloat in
+                        let glyph = layout.glyphIndexForCharacter(at: offset)
+                        offset += cell.utf16.count + 1
+                        return layout.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil).minX
+                            + layout.location(forGlyphAt: glyph).x
+                    }
+                }
+                for row in starts {
+                    precondition(row[0] < row[1] && row[1] < row[2])
+                    precondition(zip(starts[0], row).allSatisfy { abs($0 - $1) < 1 }, "\(points) pt: \(starts)")
+                }
+            }
+        }
+    }
+
     static func testNavigation(_ controller: PreviewController, file: URL) async throws {
         let view = controller.view as! MarkdownPreview
         let body = (1...99).map { "本地搜索 第 \($0) 段的关键词" }.joined(separator: "\n\n")
@@ -183,6 +234,7 @@ struct PreviewTests {
         let again = await prepare(controller, file)
         precondition(again == nil && view.canExpand && view.headings.first?.block == 0)
         try await testNavigation(controller, file: file)
-        print("Quick Look passed (Blood parser, AppKit light/dark, selection, scope, cancellation, long lines, reload, incremental search)")
+        try await testTableColumns(controller, file: file)
+        print("Quick Look passed (Blood parser, AppKit light/dark, selection, scope, cancellation, long lines, reload, incremental search, table alignment)")
     }
 }
