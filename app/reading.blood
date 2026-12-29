@@ -200,6 +200,8 @@ fn resize_window(mut s: App, mut win: ui.Window, width: f32, height: f32) needs 
     s.width = width
     s.height = height
     if !s.full && switch_width { adapt_panels(mut s) }
+    // A side-by-side panel can otherwise cover an active editor on resize.
+    if editing(s) { read_page(mut s) }
     reshape(mut s, mut win)
 }
 

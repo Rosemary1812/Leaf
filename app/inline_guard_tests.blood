@@ -1,0 +1,176 @@
+namespace leaf
+
+test "Inline guard stops typing behind a compact panel and preserves the existing draft" {
+    provide { std.sys.Host, std.os.Libc, ui.WindowHost, ui.desktop.Host.Memory, Sqlite, Files } {
+        let root = visible_fixture()?
+        defer { std.os.remove_all(root) ?? () }
+        let store = init_store(":memory:")
+        defer close_library(store)
+        for panel in ["sidebar","outline"] {
+            let path = "$root/$panel.md"
+            std.sys.Fs.write(path,std.bytes.of_str("书山"))?
+            let w = workflow(store,path)
+            defer { release_article(mut w.app.article,mut w.win); w.win.close() }
+            article_event(mut w,article_pointer(ui.engine.EV_RESIZE,340.0,352.0))
+            if panel=="outline" { send(mut w.app,mut w.win,mut w.scene,.ToggleFull) }
+            place_in_text(mut w,0,0)
+            inline_type(mut w,"读")
+            press_inline_button(mut w,toolbar_id().child(panel))
+            assert metrics(w.app).page==0.0 && w.scene.rect_of(article_id()).is_none()
+            assert !editing(w.app) && has_edits(w.app) && caret_on_page(w.app).is_none()
+            inline_type(mut w,"误触")
+            article_event(mut w,key_event(127,0))
+            article_event(mut w,key_event(122,1))
+            written_input(mut w.app,mut w.win,.Commit { text:"字",composed:true })
+            assert draft_text(w.app.writer.draft)=="读书山"
+            assert std.sys.Fs.read_text(path)?=="书山"
+            article_event(mut w,key_event(115,1))
+            assert std.sys.Fs.read_text(path)?=="读书山"
+            article_event(mut w,key_event(27,0))
+            assert w.scene.rect_of(article_id()).is_some() && !editing(w.app)
+            assert w.app.full==(panel=="outline")
+        }
+    }
+}
+
+test "Inline guard keeps a composing editor visible during resize and compact panel requests" {
+    provide { std.sys.Host, std.os.Libc, ui.WindowHost, ui.desktop.Host.Memory, Sqlite, Files } {
+        let root = visible_fixture()?
+        defer { std.os.remove_all(root) ?? () }
+        let file = "$root/文.md"
+        std.sys.Fs.write(file,std.bytes.of_str("山"))?
+        let store = init_store(":memory:")
+        defer close_library(store)
+        let w = workflow(store,file)
+        defer { release_article(mut w.app.article,mut w.win); w.win.close() }
+        article_event(mut w,article_pointer(ui.engine.EV_RESIZE,700.0,480.0))
+        place_in_text(mut w,0,0)
+        inline_type(mut w,"看")
+        press_inline_button(mut w,toolbar_id().child("outline"))
+        assert editing(w.app) && w.app.outline && w.scene.rect_of(article_id()).is_some()
+        written_input(mut w.app,mut w.win,.Preedit { text:"qing",cursor_start:4,cursor_end:4 })
+        article_event(mut w,article_pointer(ui.engine.EV_RESIZE,340.0,352.0))
+        assert editing(w.app) && !w.app.outline && w.scene.rect_of(article_id()).is_some()
+        for panel in ["sidebar","outline"] {
+            press_inline_button(mut w,toolbar_id().child(panel))
+            assert w.app.article.preedit=="qing" && editing(w.app)
+            assert w.scene.rect_of(article_id()).is_some() && caret_on_page(w.app).is_some()
+        }
+        assert draft_text(w.app.writer.draft)=="看山"
+        written_input(mut w.app,mut w.win,.Commit { text:"青",composed:true })
+        article_event(mut w,key_event(115,1))
+        assert std.sys.Fs.read_text(file)?=="看青山"
+    }
+}
+
+test "Inline guard avoids replacing a previously copied offscreen selection when entering edit" {
+    provide { std.sys.Host, std.os.Libc, ui.WindowHost, ui.desktop.Host.Memory, Sqlite, Files } {
+        let root = visible_fixture()?
+        defer { std.os.remove_all(root) ?? () }
+        let path = "$root/a.md"
+        let tail = std.text.repeat("能在下方看到的一段话。\n\n",80)
+        std.sys.Fs.write(path,std.bytes.of_str("书山\n\n$tail"))?
+        let store = init_store(":memory:")
+        defer close_library(store)
+        let w = workflow(store,path)
+        defer { release_article(mut w.app.article,mut w.win); w.win.close() }
+        let box = w.scene.rect_of(page_id().index(0)) ?? ui.Rect.zero()
+        let x = box.x+1.0
+        let y = box.y+w.app.article.rows[0].top+6.0
+        article_event(mut w,article_pointer(ui.engine.EV_DOWN,x,y))
+        article_event(mut w,article_pointer(ui.engine.EV_MOVE,x+120.0,y))
+        article_event(mut w,article_pointer(ui.engine.EV_UP,x+120.0,y))
+        assert article_selection(w.app.article,w.app.docs[0].blocks)=="书山"
+        article_event(mut w,key_event(99,1))
+        article_event(mut w,key_event(32,0))
+        assert w.scene.rect_of(page_id().index(0)).is_none()
+        article_event(mut w,key_event(101,1))
+        assert w.app.article.focus.block>0 && same_position(w.app.article.anchor,w.app.article.focus)
+        inline_type(mut w,"意外")
+        article_event(mut w,key_event(115,1))
+        let saved = std.sys.Fs.read_text(path)?
+        assert saved.starts_with("书山") && saved.contains("意外")
+    }
+}
+
+test "Inline guard keeps a click on a partially visible first line" {
+    provide { std.sys.Host, std.os.Libc, ui.WindowHost, ui.desktop.Host.Memory, Sqlite, Files } {
+        let root = visible_fixture()?
+        defer { std.os.remove_all(root) ?? () }
+        let path = "$root/a.md"
+        let tail = std.text.repeat("后续正文\n\n",80)
+        std.sys.Fs.write(path,std.bytes.of_str("山野的风\n\n$tail"))?
+        let store = init_store(":memory:")
+        defer close_library(store)
+        let w = workflow(store,path)
+        defer { release_article(mut w.app.article,mut w.win); w.win.close() }
+        let initial = w.app.article.rows[0]
+        let yshift = initial.lines[0].y+initial.step*0.35
+        scroll_by(mut w.app,w.win,ui.engine.units(yshift))
+        w.scene.invalidate()
+        frame(w.app,mut w.win,mut w.scene)
+        let rect = w.scene.rect_of(page_id().index(0)) ?? ui.Rect.zero()
+        let glyph = w.app.article.rows[0].glyphs[2]
+        let x = rect.x+glyph.x+glyph.w*0.2
+        let y = BAR+4.0
+        article_event(mut w,article_pointer(ui.engine.EV_DOWN,x,y))
+        article_event(mut w,article_pointer(ui.engine.EV_UP,x,y))
+        let clicked = w.app.article.focus.byte
+        assert w.app.article.focus.block==0 && clicked==6
+        article_event(mut w,key_event(101,1))
+        inline_type(mut w,"青")
+        let draft = draft_text(w.app.writer.draft).to_owned()
+        assert draft.starts_with("山野青的风")
+    }
+}
+
+test "Inline guard excludes a selection ending at the first visible soft wrap" {
+    provide { std.sys.Host, std.os.Libc, ui.WindowHost, ui.desktop.Host.Memory, Sqlite, Files } {
+        let root = visible_fixture()?
+        defer { std.os.remove_all(root) ?? () }
+        let file = "$root/长段.md"
+        let source = std.text.repeat("春日山野",620)
+        std.sys.Fs.write(file,std.bytes.of_str(source))?
+        let store = init_store(":memory:")
+        defer close_library(store)
+        let w = workflow(store,file)
+        defer { release_article(mut w.app.article,mut w.win); w.win.close() }
+        let row = w.app.article.rows[0]
+        let end = line_start(row,row.lines[4])
+        w.app.article.anchor = Position { block:0,byte:end }
+        w.app.article.focus = Position {}
+        scroll_by(mut w.app,w.win,ui.engine.units(row.lines[4].y+2.0))
+        article_event(mut w,key_event(101,1))
+        assert w.app.article.focus.byte>=end && same_position(w.app.article.anchor,w.app.article.focus)
+        inline_type(mut w,"新")
+        let text = draft_text(w.app.writer.draft)
+        assert text.starts_with(source[0..end]) && text.len()==source.len()+3
+    }
+}
+
+test "Inline guard keeps a drag spanning the viewport and preserves explicit Select All" {
+    provide { std.sys.Host, std.os.Libc, ui.WindowHost, ui.desktop.Host.Memory, Sqlite, Files } {
+        let root = visible_fixture()?
+        defer { std.os.remove_all(root) ?? () }
+        let file = "$root/长文.md"
+        let source = std.text.repeat("段落。\n\n",640)
+        std.sys.Fs.write(file,std.bytes.of_str(source))?
+        let store = init_store(":memory:")
+        defer close_library(store)
+        let w = workflow(store,file)
+        defer { release_article(mut w.app.article,mut w.win); w.win.close() }
+        reveal(mut w.app,w.win,300)
+        w.app.article.anchor = Position { block:560,byte:3 }
+        w.app.article.focus = Position { block:120,byte:6 }
+        article_event(mut w,key_event(101,1))
+        assert editing(w.app) && !w.app.article.whole
+        assert w.app.article.focus.block==120 && w.app.article.anchor.block==560
+        assert w.app.article.rows[120].pending && w.app.article.rows[560].pending
+        article_event(mut w,key_event(27,0))
+        article_event(mut w,key_event(97,1))
+        article_event(mut w,key_event(101,1))
+        assert editing(w.app) && w.app.article.whole
+        inline_type(mut w,"改")
+        assert draft_text(w.app.writer.draft).trim()=="改"
+    }
+}

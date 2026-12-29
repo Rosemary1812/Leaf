@@ -53,18 +53,12 @@ priv fn toggle_edit(mut s: App, mut win: ui.Window)
         resume_writing(mut s,mut win,cursor)
         return
     }
-    let pos = s.article.focus
-    if !s.article.whole && same_position(pos,s.article.anchor) {
-        let row = s.article.rows[pos.block]
-        let top = ui.engine.points(s.page.rows.top(pos.block)-s.page.offset())
-        let y = top+caret_box(row,pos.byte,s.article.style.width).y
-        if row.pending || y<0.0 || y>=metrics(s).body {
-            let hit = s.page.rows.seek(s.page.offset()+ui.engine.units(24.0))
-            let offset = ui.engine.points(s.page.offset()-hit.top)+24.0
-            let (byte,_) = hit_row(s.article.rows[hit.row],s.article.style.width,0.0,offset)
-            s.article.focus = Position { block:hit.row, byte }
-            s.article.anchor = s.article.focus
-        }
+    if !edit_target_visible(s) {
+        let hit = s.page.rows.seek(s.page.offset()+ui.engine.units(24.0))
+        let offset = ui.engine.points(s.page.offset()-hit.top)+24.0
+        let (byte,_) = hit_row(s.article.rows[hit.row],s.article.style.width,0.0,offset)
+        s.article.focus = Position { block:hit.row, byte }
+        s.article.anchor = s.article.focus
     }
     begin_inline(mut s,mut win)
 }

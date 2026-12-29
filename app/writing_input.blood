@@ -10,7 +10,7 @@ priv fn end_composition(mut s: App, mut win: ui.Window) needs { ui.WindowHost } 
 
 fn written_input(mut s: App, mut win: ui.Window, move input: ui.Input)
     needs { ui.WindowHost, std.sys.Fs, std.os.Libc, Files, Sqlite } {
-    if !editing(s) { return }
+    if !editing(s) || metrics(s).page==0.0 { return }
     match move input {
         .Preedit { text, .. } => {
             s.article.preedit = move text
@@ -79,7 +79,7 @@ priv fn body_key(mut s: App, mut win: ui.Window, key: ui.KeyIn, mods: ui.Mods) -
 
 fn editing_event(mut s: App, mut win: ui.Window, ev: ui.engine.HostEvent) -> bool
     needs { ui.WindowHost, std.sys.Fs, std.os.Libc, Files, Sqlite } {
-    if s.sheet!=.Closed || !editing(s) { return false }
+    if s.sheet!=.Closed || !editing(s) || metrics(s).page==0.0 { return false }
     if ev.kind==ui.engine.EV_KEY {
         return body_key(mut s,mut win,ui.engine.mac_key(ev.a),ui.engine.mac_mods(ev.mods))
     }

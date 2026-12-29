@@ -12,8 +12,10 @@ priv fn caret_line(row: ArticleRow, byte: u64) -> u64 {
     i
 }
 
+priv fn caret_height(row: ArticleRow) -> f32 { std.f32.min(row.step,row.pt*1.28) }
+
 priv fn caret_box(row: ArticleRow, byte: u64, width: f32) -> ui.Rect {
-    let h = std.f32.min(row.step,row.pt*1.28)
+    let h = caret_height(row)
     let x = 0.0
     let y = row.top
     if !row.lines.is_empty() {
@@ -27,6 +29,37 @@ priv fn caret_box(row: ArticleRow, byte: u64, width: f32) -> ui.Rect {
         }
     }
     ui.Rect.new(std.f32.max(0.0,std.f32.min(x,width-1.6)),y+(row.step-h)*0.5,1.6,h)
+}
+
+// A drag may span both edges of the viewport, or only a few lines of a
+// single long block. Check the painted lines without laying out unseen rows.
+priv fn edit_target_visible(s: App) -> bool {
+    if s.article.whole { return true }
+    let (lo,hi) = ordered_selection(s.article)
+    let body = metrics(s).body
+    if same_position(lo,hi) {
+        let row = s.article.rows[lo.block]
+        let top = ui.engine.points(s.page.rows.top(lo.block)-s.page.offset())
+        if row.pending || top>=body || top+row.height<=0.0 { return false }
+        let box = caret_box(row,lo.byte,s.article.style.width)
+        return top+box.y+box.h>0.0 && top+box.y<body
+    }
+    let shown = s.page.shown()
+    for i in shown.first..shown.end {
+        if i<lo.block || i>hi.block { continue }
+        let row = s.article.rows[i]
+        let top = ui.engine.points(s.page.offset()-s.page.rows.top(i))
+        let inset = (row.step-caret_height(row))*0.5
+        for column in 0..std.num.max(1u64,row.column_ends.len()) {
+            let (first,end) = visible_lines(row,column,top+inset,top+body-inset)
+            for j in first..end {
+                let line = row.lines[j]
+                if line.first<line.limit && (i>lo.block || lo.byte<line.end) &&
+                    (i<hi.block || line_start(row,line)<hi.byte) { return true }
+            }
+        }
+    }
+    false
 }
 
 // Composition replaces the selection at its leading edge. Keep the
