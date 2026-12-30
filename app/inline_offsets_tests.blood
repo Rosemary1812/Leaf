@@ -49,6 +49,7 @@ test "Inline clicks and caret follow native offsets before CJK and Latin punctua
             let y = rect.y+w.app.article.rows[i].top+8.0
             article_event(mut w,article_pointer(ui.engine.EV_DOWN,x,y))
             article_event(mut w,article_pointer(ui.engine.EV_UP,x,y))
+            enable_edit(mut w)
             assert w.app.writer.focused && w.app.article.focus.byte==at
             let typed = if i==0 { "和月亮" } else if i==1 { " too" } else { " é👩‍💻" }
             inline_type(mut w,typed)

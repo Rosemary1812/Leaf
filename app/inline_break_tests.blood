@@ -119,11 +119,11 @@ test "Inline single files and collections remember independent panel preferences
         set_pref(store,"window-width",992)
         let w = workflow(store,file)
         defer { release_article(mut w.app.article,mut w.win); w.win.close() }
-        assert !w.app.shelf && !w.app.outline && metrics(w.app).column==700.0
+        assert !w.app.shelf && !w.app.outline && metrics(w.app).column==640.0
         perform(mut w.app,mut w.win,.ToggleOutline)
         assert !w.app.shelf && w.app.outline
         open_selection(mut w.app,mut w.win,root,"",false)
-        assert w.app.shelf && !w.app.outline && metrics(w.app).column==700.0
+        assert w.app.shelf && !w.app.outline && metrics(w.app).column==640.0
         resize_window(mut w.app,mut w.win,560.0,580.0)
         assert !w.app.shelf && !w.app.outline
         resize_window(mut w.app,mut w.win,992.0,580.0)
@@ -153,6 +153,7 @@ test "Inline Enter before another block keeps the existing text and restores for
         inline_type(mut w,"丙")
         article_event(mut w,key_event(27,0))
         assert w.app.docs[0].blocks[1].text=="丙"
+        enable_edit(mut w)
         article_event(mut w,key_event(122,1))
         assert w.app.article.focus.block==1 && w.app.article.focus.byte==0
         article_event(mut w,key_event(122,1))

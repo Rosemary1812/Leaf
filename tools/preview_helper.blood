@@ -1,0 +1,42 @@
+namespace tools
+
+// Use the Quick Look build of the Blood Markdown parser for both hosts.
+priv fn build_preview_helper(entry: str, dest: str)
+    needs { std.sys.Process, std.sys.Stdio } fails { std.sys.IoError } {
+    let src = "macos/PreviewHelper"
+    let args: Vec<str> = ["xcrun", "swiftc", "-target", "arm64-apple-macosx15.0",
+         "-parse-as-library", "-import-objc-header", "dist/BloodslidePreview.h", "dist/libBloodslidePreview.a",
+         "macos/QuickLook/MarkdownPreview.swift", "$src/FinderFile.swift", "$src/Gestures.swift",
+         "$src/PinnedWatch.swift", "$src/PreviewPanel.swift", "$src/$entry.swift", "-o", dest.clone()]
+    if entry=="PreviewHelperTests" { args.push("macos/PreviewGeometry.swift") }
+    else { args.push("-O"); args.push("-whole-module-optimization") }
+    run(args)?
+}
+
+fn package_preview_helper(staging: str)
+    needs { std.sys.Process, std.sys.Stdio, std.sys.Fs } fails { std.sys.IoError } {
+    let app = "$staging/Contents/Helpers/Bloodslide Preview.app"
+    let contents = "$app/Contents"
+    let binary = "$contents/MacOS/BloodslidePreviewHelper"
+    let info = "$contents/Info.plist"
+    unused(app)?
+    std.sys.Fs.make_dir_all("$contents/MacOS")?
+    let _ = std.sys.Fs.copy_file("macos/PreviewHelper/Info.plist", info)?
+    run(["plutil", "-lint", info])?
+    build_preview_helper("PreviewHelper", binary)?
+    let _ = deployment(output(["otool", "-arch", "arm64", "-l", binary])?)?
+    run(["codesign", "--force", "--sign", "-", "--timestamp=none", app.clone()])?
+    run(["codesign", "--verify", "--strict", app])?
+}
+
+fn verify_preview_helper()
+    needs { std.sys.Process, std.sys.Stdio, std.sys.Fs } fails { std.sys.IoError } {
+    let checks = "dist/preview-helper-tests"
+    build_preview_helper("PreviewHelperTests", checks)?
+    run([checks])?
+    for name in ["preview", "find", "dark", "jump", "stale", "compact"] {
+        let path = "dist/finder-$name.png"
+        let data = std.sys.Fs.read(path)?
+        if !is_png(data.view_of()) { fail std.sys.io(.Invalid, path) }
+    }
+}

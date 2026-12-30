@@ -73,13 +73,15 @@ test "Workflow opens a file and a collection, cancels, follows links and returns
         assert w.app.docs[w.app.doc].path=="工具箱/阅读指南.md"
         let chosen = if std.os.windows() { file.replace("/","\\") } else { file.clone() }
         ui.desktop.MemoryDesktopCtrl.push_open_reply(.Some([chosen]))
-        w.click(toolbar_id().child("open"))
+        w.click(toolbar_id().child("more"))
+        w.click(sheet_id().child("open"))
         assert w.app.root==file && w.app.file_only && w.app.docs.len()==1
         ui.desktop.MemoryDesktopCtrl.push_open_reply(.None)
         w.key(111,3)
         assert w.app.root==file && w.app.notice.is_empty()
         ui.desktop.MemoryDesktopCtrl.push_open_reply(.Some([shelf.clone()]))
-        w.click(toolbar_id().child("folder"))
+        w.click(toolbar_id().child("more"))
+        w.click(sheet_id().child("folder"))
         assert w.app.root==shelf && !w.app.file_only && w.app.docs.len()==2
         let calls = ui.desktop.MemoryDesktopCtrl.open_calls()
         assert calls.len()==3
@@ -144,6 +146,12 @@ test "Workflow distinguishes duplicate headings and navigates Chinese matches in
         assert box.w>0.0 && box.h>0.0
         let x = box.x+box.w*0.5
         let y = box.y+box.h*0.5
+        // Enter the code body away from the icon, then leave it again.
+        assert hovered_code(w.app,metrics(w.app)).is_none()
+        w.event(ui.engine.EV_MOVE,((x-96.0)*16.0).to_i32(),(y*16.0).to_i32())
+        assert hovered_code(w.app,metrics(w.app))==copy
+        w.event(ui.engine.EV_MOVE,0,0)
+        assert hovered_code(w.app,metrics(w.app)).is_none()
         w.scene.input_with(mut w.app,.Down { x,y },draw,on)
         w.scene.input_with(mut w.app,.Up { x,y },draw,on)
         assert w.app.actions==[Msg.CopyCode(1)]
@@ -171,9 +179,9 @@ test "Workflow distinguishes duplicate headings and navigates Chinese matches in
         w.key(27,0)
         assert w.app.query.is_empty()
         w.key(61)
-        assert w.app.size==18
-        w.key(45)
         assert w.app.size==17
+        w.key(45)
+        assert w.app.size==16
         w.event(ui.engine.EV_RESIZE,710*16,770*16)
         w.key(107)
         assert w.app.shelf && w.scene.focused()==search_id()
@@ -199,22 +207,16 @@ test "Workflow reopens a starred document with progress and typography from a pr
         w.key(100)
         w.key(63235)
         assert w.app.doc==1
-        w.click(toolbar_id().child("favorite"))
+        w.click(toolbar_id().child("more"))
+        w.click(sheet_id().child("favorite"))
         assert w.app.stars.len()==2
-        w.click(shelf_id().child("palettes").child("plum"))
-        w.click(toolbar_id().child("night"))
-        assert w.app.plum && w.app.dark
-        w.click(shelf_id().child("palettes").child("mono"))
-        assert !w.app.plum && w.app.dark
-        w.click(toolbar_id().child("night"))
-        assert !w.app.plum && !w.app.dark
-        w.click(shelf_id().child("palettes").child("plum"))
-        assert w.app.plum && !w.app.dark
-        w.click(toolbar_id().child("night"))
+        set_pref(store,"plum",1)
         w.click(toolbar_id().child("type"))
         assert w.app.sheet==.Type
+        w.click(sheet_id().child("top").child("night"))
+        assert w.app.dark
         w.click(sheet_id().child("字号").child("more"))
-        w.click(sheet_id().child("行距").child("more"))
+        w.click(sheet_id().child("行高").child("more"))
         w.click(sheet_id().child("栏宽").child("less"))
         w.click(sheet_id().child("top").child("close"))
         assert w.app.sheet==.Closed
@@ -222,6 +224,7 @@ test "Workflow reopens a starred document with progress and typography from a pr
         w.click(panes_id().child("outline").child("toc").index(2))
         let progress = w.app.pct
         assert progress>0 && progress<10000
+        w.click(toolbar_id().child("sidebar"))
         w.click(shelf_id().child("sections").child("recent"))
         assert w.app.section==.Recent && w.app.saved.len()==2
         assert position(store,shelf,"b.md")==progress
@@ -231,8 +234,8 @@ test "Workflow reopens a starred document with progress and typography from a pr
         defer close_library(reopened)
         let next = workflow(reopened,"")
         assert next.app.section==.Recent && next.app.root.is_empty()
-        assert next.app.size==18 && next.app.spacing==3 && next.app.column==650
-        assert next.app.dark && next.app.plum
+        assert next.app.size==17 && next.app.spacing==3 && next.app.column==590
+        assert next.app.dark
         next.key(51)
         assert next.app.section==.Stars && next.app.saved.len()==2
         let i = if next.app.saved[0].path=="b.md" { 0u64 } else { 1u64 }
@@ -240,7 +243,7 @@ test "Workflow reopens a starred document with progress and typography from a pr
         assert next.app.root==shelf && next.app.doc==1 && next.app.page.offset()>0
         assert next.app.pct==progress
         next.key(48)
-        assert next.app.size==17 && next.app.spacing==2 && next.app.column==700
+        assert next.app.size==16 && next.app.spacing==2 && next.app.column==640
     }
 }
 
@@ -392,6 +395,9 @@ test "Keyboard search ignores empty Enter and keeps the sidebar preference" {
         let store = init_store(":memory:")
         defer close_library(store)
         let w = workflow(store,"")
+        assert !w.app.shelf && !w.app.outline
+        w.key(98)
+        assert w.app.shelf
         w.key(98)
         assert !w.app.shelf && !w.app.want_shelf
         w.key(107)
@@ -574,5 +580,26 @@ test "Minimum thumb and hidden column preserve exact long article jumps" {
         w.key(27,0)
         assert w.app.pinned==.Some(397) && w.app.article.style.width==432.0
         assert w.app.page.rows.top(397)-w.app.page.offset()==ui.engine.units(20.0)
+    }
+}
+
+test "Find takes keyboard focus and hides the code copy affordance" {
+    provide { std.sys.Host, std.os.Libc, ui.WindowHost, ui.desktop.Host.Memory, Sqlite, Files } {
+        let root = visible_fixture()?
+        defer { std.os.remove_all(root) ?? () }
+        let path = "$root/手记.md"
+        std.sys.Fs.write(path,std.bytes.of_str(workflow_article()))?
+        let store = init_store(":memory:")
+        defer close_library(store)
+        let w = workflow(store,path)
+        defer { release_article(mut w.app.article,mut w.win); w.win.close() }
+        let copy = page_id().index(1).child("header").child("copy")
+        for _ in 0..40 {
+            w.key(9,0)
+            if w.scene.focused()==copy { break }
+        }
+        assert w.scene.focused()==copy && w.app.copy_focus==copy
+        w.key(102)
+        assert w.scene.focused()==find_id() && w.app.copy_focus.is_none()
     }
 }

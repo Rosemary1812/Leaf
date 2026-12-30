@@ -162,3 +162,10 @@ test "Finder selector reaches the host delegate before NSApplication startup" {
         }
     }
 }
+
+test "The Linux picker offers the original collection only for an absolute directory" {
+    assert picker_default("/home/阅读 笔记","未命名.md")=="/home/阅读 笔记/未命名.md"
+    assert picker_default("","未命名.md").is_empty()
+    assert picker_default("relative","a.md").is_empty()
+    assert picker_default("/notes","../a.md").is_empty()
+}

@@ -11,16 +11,57 @@ struct EditRow {
     prose: bool
 }
 
+priv struct DraftFolder {
+    path: str
+    stamp: std.sys.Stat
+}
+
 struct Writing {
+    folder: Option<DraftFolder> = .None
     ready: bool = false
     focused: bool = false
     row: Option<EditRow> = .None
     draft: Draft = Draft {}
     dirty: bool = false
+    paused: Option<u64> = .None
     preferred_x: Option<f32> = .None
 }
 
 fn has_edits(s: App) -> bool { s.writer.dirty }
+
+fn editing(s: App) -> bool { s.writer.focused }
+
+// A click in reading mode can place a future insertion point. After scrolling,
+// only reuse it if it is still visible. Never jump to the start of a long file.
+priv fn toggle_edit(mut s: App, mut win: ui.Window)
+    needs { ui.WindowHost, std.sys.Fs, std.os.Libc, Files, Sqlite } {
+    if !s.loaded { return }
+    s.sheet = .Closed
+    if editing(s) {
+        // Esc hides the raw Markdown. Keep a precise source offset until
+        // the reader clicks elsewhere or moves away from this viewport.
+        let at = writing_point(s)
+        let caret = projected_caret(s,s.article.focus)
+        finish_writing(mut s,mut win)
+        if caret is .Some(box) && box.y+box.h>0.0 && box.y<metrics(s).body { s.writer.paused = at }
+        return
+    }
+    if metrics(s).page==0.0 { read_page(mut s); reshape(mut s,mut win) }
+    end_find(mut s,mut win)
+    if s.writer.paused is .Some(cursor) {
+        s.writer.paused = .None
+        resume_writing(mut s,mut win,cursor)
+        return
+    }
+    if !edit_target_visible(s) {
+        let hit = s.page.rows.seek(s.page.offset()+ui.engine.units(24.0))
+        let offset = ui.engine.points(s.page.offset()-hit.top)+24.0
+        let (byte,_) = hit_row(s.article.rows[hit.row],s.article.style.width,0.0,offset)
+        s.article.focus = Position { block:hit.row, byte }
+        s.article.anchor = s.article.focus
+    }
+    begin_inline(mut s,mut win)
+}
 
 priv fn start_writing(mut s: App) {
     if !s.writer.ready {
@@ -165,7 +206,26 @@ priv fn move_writer(mut s: App, win: ui.Window, i: u64, byte: u64, selecting: bo
     ensure_caret_visible(mut s,win)
 }
 
-priv fn refresh_row(mut s: App, win: ui.Window, range: EditRow, cursor: u64, unchanged: u64 = 0)
+// ATX headings need at most three spaces, six hashes and the next byte.
+// Let the reader handle Setext underlines and nested heading markers.
+// None means a heading split a soft-wrapped paragraph into distinct blocks.
+priv fn live_level(text: view str, previous: u64) -> Option<u64> {
+    if text.len()<=8192 && (text.contains("\n") || text.contains("\r") ||
+        (previous>0 && !text.starts_with("#") && text.contains("#"))) {
+        let blocks = book.parse(text.to_owned())
+        if blocks.len()>1 && (blocks.any { b => b.kind=="heading" }) { return .None }
+        if blocks.len()==1 && blocks[0].kind=="heading" { return .Some(blocks[0].level) }
+        return .Some(0)
+    }
+    let start: u64 = 0
+    while start<3 && start<text.len() && text.byte(start)==32 { start+=1 }
+    let end = start
+    while end<text.len() && end-start<6 && text.byte(end)==35 { end+=1 }
+    if end<text.len() && text.byte(end)!=32 && text.byte(end)!=9 { return .Some(0) }
+    .Some(end-start)
+}
+
+priv fn refresh_row(mut s: App, win: ui.Window, range: EditRow, cursor: u64, level: u64, unchanged: u64 = 0)
     needs { ui.WindowHost } {
     let i = range.index
     let text = draft_text(s.writer.draft)[range.start..range.end].clone()
@@ -173,10 +233,12 @@ priv fn refresh_row(mut s: App, win: ui.Window, range: EditRow, cursor: u64, unc
     let prefix = if unchanged>0 && unchanged<=old.text.len() && unchanged<=text.len()
         && old.text.is_char_boundary(unchanged) && text.is_char_boundary(unchanged)
         && old.text[0..unchanged]==text[0..unchanged] { unchanged } else { 0u64 }
-    // Keep the heading's type ramp and the original byte coordinates.
-    // A block with a non-text representation edits its source in place.
-    let kind = if old.kind=="heading" { "heading" } else { "para" }
-    let block = book.Block { kind, level:old.level, text:move text,
+    // Style the source in place. Caret, selection and IME offsets stay in
+    // draft bytes until the user leaves this row.
+    let kind = if level>0 { "heading" } else { "para" }
+    let spans = if range.prose { book.edit_spans(text) } else { [] }
+    if level!=old.level { prefix = 0 }
+    let block = book.Block { kind, level, text:move text, spans:move spans,
         source_start:old.source_start, source_end:old.source_end }
     s.docs[s.doc].blocks[i] = move block
     s.writer.row = .Some(range)
@@ -197,7 +259,7 @@ priv fn enter_source(mut s: App, win: ui.Window, index: u64, cursor: u64)
     if start>end || end>draft_text(s.writer.draft).len() { return }
     let prose = prose_block(b)
     let r = EditRow { index,start,end,before:end,prose }
-    refresh_row(mut s,win,r,cursor)
+    refresh_row(mut s,win,r,cursor,if b.kind=="heading" { b.level } else { 0u64 })
 }
 
 priv fn return_to_text(mut s: App, mut win: ui.Window, cursor: u64)
@@ -339,8 +401,13 @@ priv fn write_range(mut s: App, mut win: ui.Window, a: u64, b: u64, text: str, p
         if cursor>=r.start && cursor<=next && next<=draft_text(s.writer.draft).len() {
             let row = r
             row.end = next
-            refresh_row(mut s,win,row,cursor,start-r.start)
-            return
+            let level: Option<u64> = if row.prose {
+                live_level(draft_text(s.writer.draft)[row.start..next],s.docs[s.doc].blocks[row.index].level)
+            } else { .Some(0u64) }
+            if level is .Some(n) {
+                refresh_row(mut s,win,row,cursor,n,start-r.start)
+                return
+            }
         }
     }
     return_to_text(mut s,mut win,cursor)

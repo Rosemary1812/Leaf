@@ -104,12 +104,8 @@ fn shelf_view(mut v: ui.View<Msg>, s: App, p: Palette, g: Geometry) {
                 else { saved_rows(mut v,s,p) }
             }
         }
-        let status = if !s.offscreen && !library_persistent(s.store) { "仅本次会话" }
-            else if untitled(s) { "未保存" } else if s.root.is_empty() { "示例" } else { "自动刷新" }
-        v.row("palettes",ui.Box { h: .Fixed(30.0), align: .Center, pad: ui.Insets { left: 8.0 } }) { mut v =>
-            v.text_box("status",status,.Fill,.Fixed(17.0),label_style(mut v,p.detail,12.0,false))
-            palette_choice(mut v,s,p,false)
-            palette_choice(mut v,s,p,true)
+        if !s.offscreen && !library_persistent(s.store) {
+            v.text("session","仅本次会话",label_style(mut v,p.detail,12.0,false))
         }
     }
 }
@@ -126,12 +122,13 @@ fn outline_view(mut v: ui.View<Msg>, s: App, p: Palette, g: Geometry) {
     let pct = if extent(s) == 0 { 100u64 } else { (s.pct+50)/100 }
     let plain = label_style(mut v,p.detail,13.0,false)
     let bold = label_style(mut v,p.emphasis,13.0,true)
-    let row = v.style(ui.Style { hover_bg: .Some(p.hover), clip_children: true })
-    v.col("outline",ui.Box { w: .Fixed(g.right), h: .Fill, style: surface(mut v,p.paper),
+    let row = v.style(ui.Style { hover_bg: .Some(p.hover), clip_children: true, radius: 6.0 })
+    let chosen = v.style(ui.Style { bg: .Some(p.band), clip_children: true, radius: 6.0 })
+    v.col("outline",ui.Box { w: .Fixed(g.left), h: .Fill, style: surface(mut v,p.paper),
         pad: ui.Insets { left: 14.0, right: 16.0, top: 24.0, bottom: 15.0 } }) { mut v =>
-        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0,0.0,1.0,g.height), fill:p.rule })
+        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(g.left-1.0,0.0,1.0,g.height), fill:p.rule })
         v.row("label",ui.Box { h: .Fixed(46.0), align: .Center }) { mut v =>
-            v.text("caption","本文目录",bold)
+            v.text("caption","本文目录",plain)
         }
         if s.headings.is_empty() { v.text("empty","本文没有标题",plain) }
         let visible = ui.ListAt { first, end: last, anchor: first, top: first.to_f32()*34.0-y,
@@ -141,24 +138,41 @@ fn outline_view(mut v: ui.View<Msg>, s: App, p: Palette, g: Geometry) {
                 let i = s.headings[j]
                 let b = s.docs[s.doc].blocks[i]
                 let here = s.active == j
-                v.row_ix(j,ui.Box { h: .Fixed(34.0), align: .Center, style: row,
-                    gap: if b.level > 2 { 33.0 } else { 14.0 } }) { mut v =>
-                    v.rect("rail",ui.Box { w: .Fixed(2.0), h: .Fill, style: surface(mut v,if here { p.emphasis } else { p.rule }) })
+                v.row_ix(j,ui.Box { h: .Fixed(34.0), align: .Center, style: if here { chosen } else { row },
+                    pad: ui.Insets { left: if b.level>2 { 24.0 } else { 9.0 },right:6.0 } }) { mut v =>
                     v.text_box("title",if b.text.is_empty() { "无标题" } else { b.text },.Fill,.Fixed(16.0),if here { bold } else { plain })
                 }
                 v.on_click(.Jump(i))
                 v.describe(0,b.text)
             }
         }
-        rule(mut v,"separator",p.rule)
         v.row("status",ui.Box { h: .Fixed(40.0), align: .Center }) { mut v =>
-            let chars = s.docs[s.doc].chars
-            let minutes = (chars+349)/350
             let small = label_style(mut v,p.detail,12.0,false)
-            v.text_box("length","$chars 字  ·  $minutes 分钟",.Fill,.Fixed(18.0),small)
             v.text("progress","$pct%",small)
         }
     }
+}
+
+priv fn copy_id(i: u64) -> ui.Id {
+    article_id().index(i).child("header").child("copy")
+}
+
+// The article owns drag capture. Observe the pointer without adding a
+// second control over selectable code or rebuilding on every mouse move.
+priv fn hovered_code(s: App, g: Geometry) -> ui.Id {
+    if !s.loaded || s.sheet != .Closed || g.page <= 0.0 { return ui.Id.none() }
+    let left = g.left+(g.page-g.column)*0.5
+    let top = g.height-g.body
+    if s.mouse_x<left || s.mouse_x>=left+g.column || s.mouse_y<top || s.mouse_y>=g.height { return ui.Id.none() }
+    let at = s.page.offset()+ui.engine.units(s.mouse_y-top)
+    if at>=s.page.rows.total() { return ui.Id.none() }
+    let hit = s.page.rows.seek(at)
+    let i = hit.row
+    if i>=s.article.rows.len() || s.docs[s.doc].blocks[i].kind!="code" { return ui.Id.none() }
+    let row = s.article.rows[i]
+    let y = ui.engine.points(at-hit.top)
+    if y<row.top-14.0 || y>row.bottom+14.0 || !row.graph.nodes.is_empty() { return ui.Id.none() }
+    copy_id(i)
 }
 
 fn article_view(mut v: ui.View<Msg>, s: App, p: Palette, g: Geometry) {
@@ -167,6 +181,7 @@ fn article_view(mut v: ui.View<Msg>, s: App, p: Palette, g: Geometry) {
     let query = term(s)
     let offset = s.page.offset()
     let inset = (g.page-g.column)*0.5
+    let hovered = hovered_code(s,g)
     v.col("center",ui.Box { w: .Fixed(g.page), h: .Fill, style: surface(mut v,p.paper) }) { mut v =>
         if s.within { results_bar(mut v,s,p) }
         v.row("body",ui.Box { h: .Fixed(g.body), pad: ui.Insets { left: inset } }) { mut v =>
@@ -176,7 +191,8 @@ fn article_view(mut v: ui.View<Msg>, s: App, p: Palette, g: Geometry) {
                     let linked = !b.link.is_empty() && linked_document(s.docs,s.doc,b.link) < s.docs.len()
                     let active = s.hit < s.found.len() && s.found[s.hit] == i
                     let top = ui.engine.points(offset-s.page.rows.top(i))
-                    article_block(mut v,s.article,b,i,query,active,linked,std.num.max(0.0,top),top+g.body)
+                    let copy = b.kind=="code" && (hovered==copy_id(i) || s.copy_focus==copy_id(i))
+                    article_block(mut v,s.article,b,i,query,active,linked,std.num.max(0.0,top),top+g.body,copy)
                 }
             }
             // A row can be recycled before pointer-up. Keep capture on the
@@ -200,16 +216,23 @@ fn article_view(mut v: ui.View<Msg>, s: App, p: Palette, g: Geometry) {
 
 fn draw(s: App, mut v: ui.View<Msg>) {
     let g = metrics(s)
-    let p = palette(s.plum,s.dark)
+    let p = palette(s.dark)
     v.stack("reader",ui.Box { h: .Fill, style: surface(mut v,p.paper) }) { mut v =>
         v.col("shell",ui.Box.fill()) { mut v =>
             toolbar(mut v,s,p)
             v.row("panes",ui.Box.fill()) { mut v =>
-                if g.left > 0.0 { shelf_view(mut v,s,p,g) }
+                if s.outline { outline_view(mut v,s,p,g) }
+                else if s.shelf { shelf_view(mut v,s,p,g) }
                 if g.page > 0.0 && s.loaded { article_view(mut v,s,p,g) }
-                if g.right > 0.0 { outline_view(mut v,s,p,g) }
             }
         }
+        if s.loaded && g.page>0.0 && s.pct>0 && extent(s)>0 {
+            // A separate layer keeps the rule above the opaque article.
+            v.col("progress",ui.Box { pad:ui.Insets { left:g.left,top:s.height-2.0 } }) { mut v =>
+                v.rect("read",ui.Box { w:.Fixed(g.page*s.pct.to_f32()/10000.0),h:.Fixed(2.0),style:surface(mut v,p.detail) })
+            }
+        }
+        if s.hint_visible && s.sheet==.Closed { toolbar_hint(mut v,s,p) }
         if s.sheet != .Closed { show_sheet(mut v,s,p) }
         else if !s.notice.is_empty() { show_notice(mut v,s,p) }
     }

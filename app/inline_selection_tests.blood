@@ -134,6 +134,7 @@ test "Inline typing replaces a drag selection extended with the scroll wheel" {
         let delta = ui.engine.points(w.app.page.rows.top(6)-w.app.page.rows.top(2))
         article_event(mut w,article_pointer(ui.engine.EV_SCROLL,0.0,-delta))
         article_event(mut w,article_pointer(ui.engine.EV_UP,to,y))
+        enable_edit(mut w)
         let text = article_selection(w.app.article,w.app.docs[0].blocks)
         assert text=="林风。\n林风。\n林风。\n林风。\n林风。"
         assert w.app.article.anchor.block==2 && w.app.article.focus.block==6

@@ -63,7 +63,7 @@ test "Windows DPI resize keeps the active heading mounted as the logical viewpor
         let .Some(box) = w.scene.rect_of(last) else { assert false; return }
         assert box.y>=0.0 && box.y+box.h<=490.0
         // Deliberately scroll to an earlier heading, then resize again.
-        route(mut w.app,mut w.win,mut w.scene,ui.engine.HostEvent { kind:ui.engine.EV_MOVE,a:920*16,b:200*16,mods:0,t_ns:4_000_000 })
+        route(mut w.app,mut w.win,mut w.scene,ui.engine.HostEvent { kind:ui.engine.EV_MOVE,a:100*16,b:200*16,mods:0,t_ns:4_000_000 })
         route(mut w.app,mut w.win,mut w.scene,ui.engine.HostEvent { kind:ui.engine.EV_SCROLL,a:0,b:180*16,mods:0,t_ns:5_000_000 })
         let offset = w.app.outline_y
         assert offset<outline_limit(w.app)

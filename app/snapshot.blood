@@ -3,24 +3,23 @@ namespace leaf
 fn render_sample(path: str, sample: str) -> u8
     needs { ui.WindowHost, Sqlite, Files, std.sys.Fs, std.os.Libc, std.sys.Stdio } {
     if path.is_empty() || !(sample == "reading" || sample == "search" || sample == "dark" ||
-        sample == "plum" || sample == "compact" || sample == "type" || sample == "guide") { return 2 }
+        sample == "compact" || sample == "type" || sample == "outline" || sample == "more" || sample == "night" || sample == "guide") { return 2 }
     let store = init_store(":memory:")
     defer close_library(store)
     let s = new_app(store)
     s.offscreen = true
     s.width = if sample=="compact" { 405.0 } else { 992.0 }
     s.height = 621.0
-    s.dark = sample == "dark"
-    s.plum = sample == "plum"
+    s.dark = sample == "dark" || sample == "night"
     adapt_panels(mut s)
     let win = ui.Window.open(s.width, s.height, "Bloodslide", if s.dark { .Dark } else { .Light },
                              .Headless { scale: .Scale1x })
     if !win.is_open() { std.sys.Stdio.eprintln("No offscreen surface available"); return 1 }
     defer win.close()
-    if sample != "guide" {
+    if sample == "guide" { initial_document(mut s, mut win, "") } else {
         open_selection(mut s, mut win, "examples/技术手记/本地搜索.md", "", false)
     }
-    if !s.loaded { display(mut s, mut win, 1, false, true) }
+    if !s.loaded { initial_document(mut s,mut win,"") }
     defer release_article(mut s.article, mut win)
     if sample == "search" {
         begin_find(mut s, mut win)
@@ -33,6 +32,8 @@ fn render_sample(path: str, sample: str) -> u8
         toggle_scoped(s.store,shelf_key(s),s.docs[s.doc].path,s.file_only)
         update_shelf(mut s)
     }
+    if sample == "outline" { toggle_panel(mut s,false); reshape(mut s,mut win) }
+    if sample == "more" { s.sheet = .More }
     if sample == "type" { s.sheet = .Type }
     let scene = ui.Scene.open<Msg>(512, s.width, s.height)
     let kind = scene.step_host_with(s, mut win, draw)

@@ -94,7 +94,7 @@ test "X11 window state" {
             let scene = ui.Scene.open<Msg>(512,s.width,s.height)
             paint(mut s,mut win,mut scene)
             assert exercise_window(mut s,mut win,mut scene,handle,"",false)
-            assert !s.full && s.shelf && s.outline
+            assert !s.full && !s.shelf && s.outline
 
             let index = 0i32
             let c = Incoming.connect(0,mut index)
@@ -142,13 +142,13 @@ test "X11 window state" {
             assert bounds.width==800.0 && bounds.height==600.0
 
             assert exercise_window(mut s,mut win,mut scene,handle,"Escape",false)
-            assert !s.full && s.shelf && s.outline
+            assert !s.full && !s.shelf && s.outline
             assert state_request("Escape",c,target,state,2,full,0)
             let empty = 0u32
             let _ = Incoming.change(c,0,target,state,4,32,0,mut empty)
             let _ = xatom(c,c"_NET_WM_STATE")
             assert exercise_window(mut s,mut win,mut scene,handle,"",false)
-            assert !s.full && s.shelf && s.outline
+            assert !s.full && !s.shelf && s.outline
 
             xset(c,target,state,4,horz)
             let _ = Incoming.change(c,2,target,state,4,32,1,mut vert)

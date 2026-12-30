@@ -1,10 +1,14 @@
 namespace leaf
 
+priv const READING_SIZE: u64 = 16
+priv const READING_WIDTH: u64 = 640
+priv const READING_SPACING: u64 = 2
+
 @derive(Copy, Eq)
 enum Section { Documents, Recent, Stars }
 
 @derive(Copy, Eq)
-enum Sheet { Closed, Type, Confirm, Unsaved }
+enum Sheet { Closed, Type, More, Confirm, Unsaved }
 
 @derive(Copy, Eq)
 enum Format {
@@ -13,11 +17,11 @@ enum Format {
     Spacing(i32)
     Reset
     Night
-    Plum(bool)
 }
 
 @derive(Eq)
 enum Msg {
+    ToggleEdit
     New
     Open(bool)
     Refresh
@@ -47,6 +51,7 @@ enum Msg {
     EndFind
     Escape
     FormatSheet
+    MoreSheet
     Format(Format)
     Page(i32)
     Scroll(f32)
@@ -105,11 +110,10 @@ struct App {
     outline: bool = false
     width: f32 = 1180.0
     height: f32 = 760.0
-    size: u64 = 17
-    spacing: u64 = 2
-    column: u64 = 700
+    size: u64 = READING_SIZE
+    spacing: u64 = READING_SPACING
+    column: u64 = READING_WIDTH
     dark: bool = false
-    plum: bool = false
     sheet: Sheet = .Closed
     notice: str = ""
     article: Article = Article {}
@@ -122,6 +126,9 @@ struct App {
     offscreen: bool = false
     pct: u64 = 0
     actions: Vec<Msg> = []
+    hint_at: u64 = 0
+    hint_visible: bool = false
+    copy_focus: ui.Id = ui.Id.none()
     mouse_x: f32 = 0.0
     mouse_y: f32 = 0.0
     win_zoom: WindowsZoom = WindowsZoom {}
@@ -132,7 +139,7 @@ struct App {
 }
 
 fn new_app(store: Store) -> App {
-    App { store, docs: documents(samples()), stars: Set.new<str>(),
+    App { store, docs: [], stars: Set.new<str>(),
           page: ui.VList.from(0, 0, [], [], 1.0, 0.0) }
 }
 
@@ -151,14 +158,15 @@ fn shelf_key(s: App) -> str {
 
 fn article_style(s: App) -> ArticleStyle {
     ArticleStyle { width: metrics(s).column, size: s.size, spacing: s.spacing,
-                   dark: s.dark, plum: s.plum, chars: s.docs[s.doc].chars }
+                   dark: s.dark, chars: s.docs[s.doc].chars }
 }
 
 fn adapt_panels(mut s: App) {
-    let left = if s.file_only { s.single_shelf } else { s.want_shelf }
-    let right = if s.file_only { s.single_outline } else { s.want_outline }
-    s.shelf = !s.full && left && s.width >= 880.0
-    s.outline = !s.full && right && s.width >= (if s.shelf { 970.0 } else { 880.0 })
+    let files = if s.file_only { s.single_shelf } else { s.want_shelf }
+    let contents = if s.file_only { s.single_outline } else { s.want_outline }
+    let visible = !s.full && s.width>=880.0
+    s.outline = visible && contents
+    s.shelf = visible && files && !contents
 }
 
 fn load_settings(mut s: App) needs { Sqlite } {
@@ -168,11 +176,10 @@ fn load_settings(mut s: App) needs { Sqlite } {
     s.want_outline = setting(s.store, "outline", 0) != 0
     s.single_shelf = setting(s.store,"single-sidebar",0)!=0
     s.single_outline = setting(s.store,"single-outline",0)!=0
-    s.plum = setting(s.store, "plum", 0) == 1
     s.dark = setting(s.store, "dark", 0) == 1
-    s.size = std.num.clamp(setting(s.store, "font-size", 17), 14, 26)
-    s.column = std.num.clamp(setting(s.store, "column-width", 700), 500, 900)
-    s.spacing = std.num.min(5, setting(s.store, "line-spacing", 2))
+    s.size = std.num.clamp(setting(s.store, "font-size", READING_SIZE), 14, 26)
+    s.column = std.num.clamp(setting(s.store, "column-width", READING_WIDTH), 500, 900)
+    s.spacing = std.num.min(5, setting(s.store, "line-spacing", READING_SPACING))
     adapt_panels(mut s)
 }
 
@@ -200,14 +207,10 @@ fn adjust(mut s: App, change: Format) needs { Sqlite } {
         .Size(n) => s.size = std.num.clamp(s.size.to_i32() + n, 14, 26).to_u64()
         .Width(n) => s.column = std.num.clamp(s.column.to_i32() + n * 50, 500, 900).to_u64()
         .Spacing(n) => s.spacing = std.num.clamp(s.spacing.to_i32() + n, 0, 5).to_u64()
-        .Reset => { s.win_zoom = WindowsZoom {}; s.size = 17; s.spacing = 2; s.column = 700 }
+        .Reset => { s.win_zoom = WindowsZoom {}; s.size = READING_SIZE; s.spacing = READING_SPACING; s.column = READING_WIDTH }
         .Night => {
             s.dark = !s.dark
             set_pref(s.store, "dark", if s.dark { 1 } else { 0 })
-        }
-        .Plum(on) => {
-            s.plum = on
-            set_pref(s.store, "plum", if on { 1 } else { 0 })
         }
     }
     if size != s.size { set_pref(s.store, "font-size", s.size) }

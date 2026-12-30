@@ -25,6 +25,7 @@ fn menu_message(code: u32) -> Option<Msg> {
         36 => .Some(.Save)
         37 => .Some(.SaveAs)
         41 => .Some(.Refresh)
+        42 => .Some(.ToggleEdit)
         _ => .None
     }
 }
@@ -65,6 +66,7 @@ fn shortcut(key: ui.KeyIn, mods: ui.Mods, editing: bool) -> Option<Msg> {
         93 => .Some(.Travel(false))
         98 => .Some(.ToggleShelf)
         100 => .Some(.ToggleStar)
+        101 => .Some(.ToggleEdit)
         102 => if mods.ctrl { .Some(.ToggleFull) } else { .Some(.Find) }
         103 => .Some(.Next(mods.shift))
         107 => .Some(.Search)
@@ -79,6 +81,11 @@ fn shortcut(key: ui.KeyIn, mods: ui.Mods, editing: bool) -> Option<Msg> {
 }
 
 priv fn visible_outline_height(s: App) -> f32 { std.num.max(34.0,s.height-BAR-126.0) }
+
+fn follows_heading(s: App) -> bool {
+    let row = s.active.to_f32()*34.0-s.outline_y
+    !s.outline || (row>=0.0 && row+34.0<=visible_outline_height(s))
+}
 
 fn keep_heading_visible(mut s: App) {
     let top = s.active.to_f32()*34.0
@@ -97,7 +104,7 @@ fn apply_actions(mut s: App, mut win: ui.Window, mut scene: ui.Scene<Msg>)
         let start_find = action is .Next(_) && !s.within && s.query.trim().is_empty()
         let focus: Option<ui.Id> = if action is .Search { .Some(search_id()) }
             else if action is .Find || start_find { .Some(find_id()) }
-            else if action is .EndFind || action is .Escape || action is .Show(_) || action is .Jump(_) { .Some(ui.Id.none()) }
+            else if action is .EndFind || action is .ToggleEdit || action is .Escape || action is .Show(_) || action is .Jump(_) { .Some(ui.Id.none()) }
             else { Option<ui.Id>.None }
         let previous = s.active
         if start_find {
@@ -105,7 +112,7 @@ fn apply_actions(mut s: App, mut win: ui.Window, mut scene: ui.Scene<Msg>)
         } else {
             perform(mut s, mut win, action.clone())
         }
-        if s.active != previous || action is .Show(_) { keep_heading_visible(mut s) }
+        if s.active != previous || action is .Show(_) || action is .ToggleOutline { keep_heading_visible(mut s) }
         scene.invalidate()
         // A field accepts its next edit only after seeing the new value.
         // Several edits may arrive in a single native event batch.
@@ -115,6 +122,7 @@ fn apply_actions(mut s: App, mut win: ui.Window, mut scene: ui.Scene<Msg>)
             focus = .Some(ui.Id.none())
         }
         if focus is .Some(id) {
+            s.copy_focus = ui.Id.none()
             ui.dispatch_with(mut scene, mut s, .Focus(id), draw, on)
             if id.is_none() { continue }
             // Mount the field before the next event, even when empty. The
@@ -175,9 +183,9 @@ fn apply_zoom(mut s: App, mut win: ui.Window, mut scene: ui.Scene<Msg>, now: u64
 fn wheel(mut s: App, mut win: ui.Window, mut scene: ui.Scene<Msg>, ev: ui.engine.HostEvent) -> bool
     needs { ui.WindowHost, Sqlite } {
     let g = metrics(s)
-    if s.mouse_x < g.left || s.mouse_y < BAR || s.sheet != .Closed { return false }
+    if (s.mouse_x < g.left && !s.outline) || s.mouse_y < BAR || s.sheet != .Closed { return false }
     let dy = 0.0 - ev.b.to_f32()/16.0
-    if s.mouse_x >= s.width-g.right {
+    if s.outline && s.mouse_x < g.left {
         s.outline_y = std.num.clamp(s.outline_y+dy,0.0,outline_limit(s))
     } else if (ev.mods & 1u32) != 0 {
         let delta = if ev.t_ns > s.zoom_ns + 250000000 { 0.0 } else { s.zoom_delta }
@@ -221,7 +229,7 @@ priv fn text_pointer(s: App, scene: ui.Scene<Msg>, x: f32, y: f32) -> ui.Pointer
     if i>=s.article.rows.len() { return .Default }
     let block = s.docs[s.doc].blocks[i]
     if block.kind=="code" {
-        let copy = article_id().index(i).child("header").child("copy")
+        let copy = copy_id(i)
         if scene.rect_of(copy) is .Some(rect) && rect.contains(x,y) { return .Pointer }
     }
     if !block.link.is_empty() {
@@ -234,6 +242,10 @@ priv fn text_pointer(s: App, scene: ui.Scene<Msg>, x: f32, y: f32) -> ui.Pointer
 fn route(mut s: App, mut win: ui.Window, mut scene: ui.Scene<Msg>, ev: ui.engine.HostEvent,
          windows: bool = std.os.windows())
     needs { ui.WindowHost, ui.desktop.Host, Sqlite, Files, std.sys.Fs, std.sys.Process, std.os.Libc } {
+    if ev.kind==ui.engine.EV_MOVE || ev.kind==ui.engine.EV_DOWN || ev.kind==ui.engine.EV_KEY || ev.kind==ui.engine.EV_SCROLL {
+        s.hint_at = 0
+        if s.hint_visible { s.hint_visible = false; scene.invalidate() }
+    }
     if ev.kind == ui.engine.EV_QUIT { send(mut s,mut win,mut scene,.Quit); return }
     if s.sheet==.Unsaved && ev.kind==ui.engine.EV_KEY {
         if ev.a==27 { send(mut s,mut win,mut scene,.Dismiss) }
@@ -245,8 +257,11 @@ fn route(mut s: App, mut win: ui.Window, mut scene: ui.Scene<Msg>, ev: ui.engine
         return
     }
     if ev.kind == ui.engine.EV_MOVE || ev.kind == ui.engine.EV_DOWN || ev.kind == ui.engine.EV_UP {
+        let g = metrics(s)
+        let before = hovered_code(s,g)
         s.mouse_x = ev.a.to_f32()/16.0
         s.mouse_y = ev.b.to_f32()/16.0
+        if before != hovered_code(s,g) { scene.invalidate() }
         if !s.offscreen && ev.kind==ui.engine.EV_MOVE {
             let _ = win.set_cursor(text_pointer(s,scene,s.mouse_x,s.mouse_y))
         }
@@ -254,8 +269,7 @@ fn route(mut s: App, mut win: ui.Window, mut scene: ui.Scene<Msg>, ev: ui.engine
     if ev.kind == ui.engine.EV_RESIZE {
         // Keep the current heading on screen when changing monitor DPI or
         // shrinking the window. Respect a manually scrolled-away outline.
-        let row = s.active.to_f32()*34.0-s.outline_y
-        let following = !s.outline || (row>=0.0 && row+34.0<=visible_outline_height(s))
+        let following = follows_heading(s)
         resize_window(mut s, mut win, ev.a.to_f32()/16.0, ev.b.to_f32()/16.0)
         if s.outline && following { keep_heading_visible(mut s) }
         else { s.outline_y = std.num.min(s.outline_y,outline_limit(s)) }
@@ -287,6 +301,10 @@ fn route(mut s: App, mut win: ui.Window, mut scene: ui.Scene<Msg>, ev: ui.engine
         }
     }
     if !win.route_event_with(ev, mut scene, mut s, draw, on) { send(mut s,mut win,mut scene,.Quit); return }
+    if ev.kind==ui.engine.EV_KEY || ev.kind==ui.engine.EV_DOWN {
+        let focus = if ev.kind==ui.engine.EV_KEY { scene.focused() } else { ui.Id.none() }
+        if s.copy_focus!=focus { s.copy_focus=focus; scene.invalidate() }
+    }
     // A field can receive focus on mouse-down without emitting an Input.
     if s.writer.focused && (scene.focused()==search_id() || scene.focused()==find_id()) {
         finish_writing(mut s,mut win)

@@ -1,0 +1,40 @@
+namespace tools
+
+const PREVIEW_SRC: str = "macos/QuickLook"
+const PREVIEW_LIB: str = "dist/libBloodslidePreview.a"
+const PREVIEW_HEADER: str = "dist/BloodslidePreview.h"
+
+fn package_quicklook(staging: str)
+    needs { std.sys.Process, std.sys.Stdio, std.sys.Fs } fails { std.sys.IoError } {
+    let bundle = "$staging/Contents/PlugIns/BloodslidePreview.appex"
+    let contents = "$bundle/Contents"
+    let executable = "$contents/MacOS/BloodslidePreview"
+    let info = "$contents/Info.plist"
+    unused(bundle)?
+    std.sys.Fs.make_dir_all("$contents/MacOS")?
+    let _ = std.sys.Fs.copy_file("$PREVIEW_SRC/Info.plist",info)?
+    run(["plutil","-lint",info,"$PREVIEW_SRC/Preview.entitlements"])?
+    run(["blood","build","ql","--emit","staticlib","--emit-header",PREVIEW_HEADER,"-o",PREVIEW_LIB])?
+    run(["xcrun","swiftc","-target","arm64-apple-macosx15.0","-O","-parse-as-library",
+         "-application-extension","-import-objc-header",PREVIEW_HEADER,PREVIEW_LIB,
+         "$PREVIEW_SRC/MarkdownPreview.swift","$PREVIEW_SRC/PreviewController.swift",
+         "-Xlinker","-e","-Xlinker","_NSExtensionMain","-o",executable.clone()])?
+    let _ = deployment(output(["otool","-arch","arm64","-l",executable])?)?
+    run(["codesign","--force","--sign","-","--timestamp=none","--entitlements",
+         "$PREVIEW_SRC/Preview.entitlements",bundle.clone()])?
+    run(["codesign","--verify","--strict",bundle])?
+}
+
+fn verify_quicklook()
+    needs { std.sys.Process, std.sys.Stdio, std.sys.Fs } fails { std.sys.IoError } {
+    let exe = "dist/verify-quicklook"
+    run(["xcrun","swiftc","-target","arm64-apple-macosx15.0","-parse-as-library",
+         "-import-objc-header",PREVIEW_HEADER,PREVIEW_LIB,
+         "$PREVIEW_SRC/MarkdownPreview.swift","$PREVIEW_SRC/PreviewController.swift",
+         "macos/PreviewGeometry.swift","$PREVIEW_SRC/PreviewTests.swift","-o",exe.clone()])?
+    run([exe,"--headless"])?
+    for name in ["light","dark"] {
+        let png = std.sys.Fs.read("dist/quicklook-$name.png")?
+        if !is_png(png.view_of()) { fail std.sys.io(.Invalid,"Quick Look $name") }
+    }
+}

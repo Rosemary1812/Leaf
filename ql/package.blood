@@ -1,0 +1,6 @@
+Package {
+    name: "ql"
+    deps: [Dep { name: "book" }]
+    caps: []
+    ffi: Ffi { symbols: ["bloodslide_preview"] }
+}

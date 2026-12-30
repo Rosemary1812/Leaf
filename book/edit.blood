@@ -1,0 +1,39 @@
+namespace book
+
+// The active row keeps every source byte, including delimiters. Resolve the
+// inside of each styled run using the same mapping as a reader selection.
+// Offset lookup replays inline tokens, so bound both input and lookup count.
+pub fn edit_spans(text: str) -> Vec<Span> {
+    if text.len()>8192 || !(text.contains("*") || text.contains("_") || text.contains("~") || text.contains("`")) { return [] }
+    let out: Vec<Span> = []
+    md.parse_events(text,.Gfm,|batch, mut inlines| {
+        if batch.events.len==1 && batch.events[0] is .Heading { .. } | .Para { .. } {
+            let rows: Vec<Block> = []
+            blocks(text,batch,mut inlines,mut rows)
+            if rows.len()==1 && rows[0].source_start==0 && rows[0].source_end==text.len() {
+                out = source_styles(text,rows[0],batch,mut inlines)
+            }
+        }
+    })
+    out
+}
+
+priv fn source_styles(text: str, b: Block, batch: md.Batch, mut inlines: md.Inlines) -> Vec<Span> {
+    if b.spans.len()>16 { return [] }
+    let out: Vec<Span> = []
+    for run in b.spans {
+        let flags = run.flags & (BOLD | EMPHASIS | STRIKE | MONO)
+        if flags==0 { continue }
+        let .Some(first) = block_caret(b,batch,0,mut inlines,run.start,.Start) else { continue }
+        let .Some(last) = block_caret(b,batch,0,mut inlines,run.end,.End) else { continue }
+        let start = first.at
+        let end = last.at
+        // Decoded entities, folded whitespace and merged sibling wrappers
+        // need not have a contiguous, literal counterpart in the source.
+        if start<end && end<=text.len() && text.is_char_boundary(start) && text.is_char_boundary(end)
+            && text[start..end]==b.text[run.start..run.end] {
+            out.push(Span { start,end,flags })
+        }
+    }
+    out
+}

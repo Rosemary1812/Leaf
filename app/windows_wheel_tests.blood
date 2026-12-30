@@ -25,10 +25,10 @@ test "Windows wheel preserves whole notches and each exact subdivision" {
         // No prior mouse move. Scroll events do not carry pointer coordinates.
         win_tick(mut w,240)
         flush_notches(mut w)
-        assert w.app.size==19
+        assert w.app.size==18
         win_tick(mut w,-240)
         flush_notches(mut w)
-        assert w.app.size==17
+        assert w.app.size==16
         route(mut w.app,mut w.win,mut w.scene,ui.engine.HostEvent { kind:ui.engine.EV_MOVE,a:590*16,b:380*16,mods:0,t_ns:w.tick })
         for part in [120i32,60,40,30,24,20,15,12,10,8,6,5,4,3,2,1] {
             for sign in [1i32,-1] {
@@ -36,14 +36,14 @@ test "Windows wheel preserves whole notches and each exact subdivision" {
                 assert w.app.win_zoom.steps==0
                 win_tick(mut w,part*sign)
                 flush_notches(mut w)
-                assert w.app.size==if sign==1 { 18u64 } else { 17u64 }
+                assert w.app.size==if sign==1 { 17u64 } else { 16u64 }
                 assert w.app.win_zoom.units==0
             }
         }
-        assert setting(store,"font-size",0)==17
+        assert setting(store,"font-size",0)==16
         win_tick(mut w,-120,0)
         flush_notches(mut w)
-        assert w.app.size==17
+        assert w.app.size==16
     }
 }
 
@@ -56,25 +56,25 @@ test "Windows wheel keeps partial notches until direction changes or reset" {
         win_tick(mut w,40)
         win_tick(mut w,40)
         flush_notches(mut w)
-        assert w.app.size==17
+        assert w.app.size==16
         w.tick += 500_000_000
         win_tick(mut w,100)
         flush_notches(mut w)
-        assert w.app.size==18 && w.app.win_zoom.units==60
+        assert w.app.size==17 && w.app.win_zoom.units==60
         win_tick(mut w,60)
         flush_notches(mut w)
-        assert w.app.size==19
+        assert w.app.size==18
         win_tick(mut w,80)
         win_tick(mut w,-60)
         win_tick(mut w,-60)
         flush_notches(mut w)
-        assert w.app.size==18
+        assert w.app.size==17
         win_tick(mut w,-180)
         assert zoom_wait(mut w.app.win_zoom,w.tick,80)==30
         route(mut w.app,mut w.win,mut w.scene,key_event(48,1))
         win_tick(mut w,-60)
         flush_notches(mut w)
-        assert w.app.size==17
+        assert w.app.size==16
     }
 }
 
@@ -92,15 +92,15 @@ test "Windows wheel merges a burst once after 30 ms without changing compact geo
         win_tick(mut w,-120)
         assert zoom_wait(mut w.app.win_zoom,start+29_000_000,80)==1
         apply_zoom(mut w.app,mut w.win,mut w.scene,start+29_999_999)
-        assert w.app.size==17
+        assert w.app.size==16
         apply_zoom(mut w.app,mut w.win,mut w.scene,start+30_000_000)
         frame(w.app,mut w.win,mut w.scene)
-        assert w.app.size==19 && w.app.article.style.size==19
+        assert w.app.size==18 && w.app.article.style.size==18
         assert w.app.width==390.0 && w.app.height==500.0
         assert zoom_wait(mut w.app.win_zoom,start+31_000_000,80)==80
         win_tick(mut w,120)
         win_tick(mut w,-120)
         flush_notches(mut w)
-        assert w.app.size==19
+        assert w.app.size==18
     }
 }

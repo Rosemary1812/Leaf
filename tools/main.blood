@@ -108,6 +108,11 @@ fn verify() needs { std.sys.Process, std.sys.Stdio, std.sys.Fs } fails { std.sys
         std.sys.Fs.make_dir_all(dir)?
         run(["ditto", "-x", "-k", archive(), dir.clone()])?
         run(["codesign", "--verify", "--deep", "--strict", "${dir}/Bloodslide.app"])?
+        let contents = "${dir}/Bloodslide.app/Contents"
+        for nested in ["PlugIns/BloodslidePreview.appex", "Helpers/Bloodslide Preview.app"] {
+            run(["codesign", "--verify", "--strict", "$contents/$nested"])?
+            run(["plutil", "-lint", "$contents/$nested/Contents/Info.plist"])?
+        }
     } else {
         std.sys.Fs.make_dir_all(dir)?
         run(["tar","-xf",archive(),"-C",dir.clone()])?
@@ -147,9 +152,14 @@ fn execute(args: Vec<str>) needs { std.sys.Clock, Resources, MacSession, Windows
         if args[0] == "windows-open" { windows_open()?; return }
         if args[0] == "mac-open" { mac_open()?; return }
         if args[0] == "verify" { verify()?; return }
+        if args[0] == "verify-previews" && std.os.macos() {
+            verify_quicklook()?
+            verify_preview_helper()?
+            return
+        }
         if args[0] == "benchmark" { benchmark()?; return }
     }
-    fail std.sys.io(.Invalid, "usage: blood run tools.main -- build | package | verify | benchmark | mac-open | windows-open | linux-open")
+    fail std.sys.io(.Invalid, "usage: blood run tools.main -- build | package | verify | verify-previews | benchmark | mac-open | windows-open | linux-open")
 }
 
 pub fn main() -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } {

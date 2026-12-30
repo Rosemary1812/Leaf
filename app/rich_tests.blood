@@ -50,15 +50,14 @@ test "pointer routing distinguishes a copy button from a drag across article blo
     provide { ui.WindowHost } {
         let blocks = book.parse("甲[链接](a.md)乙\n\n~~~blood\nlet one = 1\n~~~")
         let article = test_article(blocks,400.0)
-        let header = article.rows[0].height+article.rows[1].top-18.0
         let second = article.rows[0].height+article.rows[1].top+5.0
         let fixture = ArticleFixture { article:move article, blocks:move blocks }
         let sh = ui.Window.headless(.Light)
         let scene = ui.Scene.open<Msg>(64,400.0,500.0)
         scene.prefer(.Instant)
         let _ = scene.step_host_with(fixture,mut sh,draw_fixture)
-        scene.input_with(mut fixture,.Down { x:376.0, y:header },draw_fixture,fixture_on)
-        scene.input_with(mut fixture,.Up { x:376.0, y:header },draw_fixture,fixture_on)
+        scene.input_with(mut fixture,.Down { x:376.0, y:second },draw_fixture,fixture_on)
+        scene.input_with(mut fixture,.Up { x:376.0, y:second },draw_fixture,fixture_on)
         assert fixture.copied == 1
         let _ = scene.step_host_with(fixture,mut sh,draw_fixture)
         scene.input_with(mut fixture,.Down { x:20.0, y:45.0 },draw_fixture,fixture_on)
@@ -76,7 +75,7 @@ test "pointer routing distinguishes a copy button from a drag across article blo
 priv fn draw_dense_flow(graph: Flow, mut v: ui.View<Msg>) {
     let group = v.open_col("flow",ui.Box {})
     v.canvas_static("wires",ui.Size { w:900.0, h:graph.height }) { mut ctx =>
-        graph_edges(mut ctx,graph,palette(false,false))
+        graph_edges(mut ctx,graph,palette(false))
     }
     v.end(move group)
 }

@@ -1,0 +1,71 @@
+namespace ql
+
+test "Preview distinguishes tables from lists without inserting display padding" {
+    let text = Vec.filled<u8>(128,0)
+    let runs = Vec.filled<PreviewRun>(12,PreviewRun {})
+    let size = preview("| 名称 | 时间 |\n| --- | --- |\n| **首屏** | 37 ms |\n\n- 其他",
+                       mut text.slice_mut(0,128),mut runs.slice_mut(0,12))
+    assert size.runs>=4 && size.expandable
+    assert std.text.from_utf8_slice(text.view_of()[0..size.bytes.to_u64()])?=="名称\t时间\n首屏\t37 ms\n• 其他"
+    for i in 0..size.runs.to_u64() {
+        assert runs[i].table==(runs[i].block<2)
+        assert runs[i].table_header==(runs[i].block==0)
+    }
+}
+
+test "Preview forwards author alignment and inferred numeric columns without padding" {
+    let text = Vec.filled<u8>(128,0)
+    let runs = Vec.filled<PreviewRun>(12,PreviewRun {})
+    let size = preview("| a | b | c | d | e |\n| ---: | :--- | :---: | ---: | --- |\n| X | 1 | 22 | Y | 3 |",
+                       mut text.slice_mut(0,128),mut runs.slice_mut(0,12))
+    assert size.runs>=2 && size.expandable
+    assert std.text.from_utf8_slice(text.view_of()[0..size.bytes.to_u64()])?=="a\tb\tc\td\te\nX\t1\t22\tY\t3"
+    for i in 0..size.runs.to_u64() {
+        assert runs[i].right_columns==25 && runs[i].center_columns==4
+    }
+}
+
+test "Preview bridges UTF-8 styles to UTF-16 including surrogate pairs" {
+    let text = Vec.filled<u8>(128,0)
+    let runs = Vec.filled<PreviewRun>(12,PreviewRun {})
+    let size = preview("# 读😀\n\n**重点**与`x`\n\n> 引用\n",mut text.slice_mut(0,128),mut runs.slice_mut(0,12))
+    assert size.runs==5 && size.expandable
+    assert std.text.from_utf8_slice(text.view_of()[0..size.bytes.to_u64()])?=="读😀\n重点与x\n引用"
+    assert runs[0].heading==1 && runs[0].block==0 && runs[0].end_utf16==4
+    assert runs[1].block==1 && runs[1].bold && runs[1].end_utf16==6
+    assert !runs[2].bold && runs[2].end_utf16==7
+    assert runs[3].mono && runs[3].end_utf16==9
+    assert runs[4].muted && runs[4].quote && !runs[4].italic && runs[4].end_utf16==11
+}
+
+test "Preview never resolves document destinations" {
+    let text = Vec.filled<u8>(128,0)
+    let runs = Vec.filled<PreviewRun>(12,PreviewRun {})
+    let size = preview("[文档](other.md)\n\n![配图](https://example.org/remote.png)\n\n~~~swift\nlet x = 1\n~~~",
+                       mut text.slice_mut(0,128),mut runs.slice_mut(0,12))
+    assert size.runs>=3
+    assert std.text.from_utf8_slice(text.view_of()[0..size.bytes.to_u64()])?=="文档\n配图\nlet x = 1"
+    assert runs[size.runs.to_u64()-1].code
+}
+
+test "Insufficient preview buffers request plain text instead of partial output" {
+    let text = Vec.filled<u8>(16,0)
+    let runs = Vec.filled<PreviewRun>(2,PreviewRun {})
+    assert preview("ab",mut text.slice_mut(0,1),mut runs.slice_mut(0,2)).runs==0
+    assert preview("a\n\nb",mut text.slice_mut(0,16),mut runs.slice_mut(0,1)).runs==0
+    assert preview(b"\xff",mut text.slice_mut(0,16),mut runs.slice_mut(0,2)).runs==0
+}
+
+test "A preview can render text beyond the full reader layout budget without promising expansion" {
+    let text = Vec.filled<u8>(20000,0)
+    let runs = Vec.filled<PreviewRun>(5000,PreviewRun {})
+    let body = std.text.repeat("# x\n\n",4096)
+    let fit = preview(body,mut text.slice_mut(0,20000),mut runs.slice_mut(0,5000))
+    assert fit.expandable && fit.runs==4096
+    let large = preview("$body# y",mut text.slice_mut(0,20000),mut runs.slice_mut(0,5000))
+    assert !large.expandable && large.runs==4097
+    let table = std.text.repeat("x\n\n",4093)
+    table.push("| a | b |\n| --- | --- |\n| x | y |\n")
+    let dense = preview(table,mut text.slice_mut(0,20000),mut runs.slice_mut(0,5000))
+    assert !dense.expandable && dense.runs>0
+}

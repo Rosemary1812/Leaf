@@ -7,6 +7,19 @@ priv fn mac_text(value: std.ffi.CStr) -> DropObject needs { Incoming } {
     DropObject {}
 }
 
+// Only an explicit menu command may launch this optional menu-bar app.
+priv fn open_preview_helper() -> bool needs { Incoming } {
+    if std.os.target() is .MacOs {
+        let pool = Incoming.push()
+        defer Incoming.pop(pool)
+        let app = Incoming.main_bundle(mac_class(c"NSBundle"))
+        let path = mac_text(c"Contents/Helpers/Bloodslide Preview.app")
+        let url = Incoming.appending(Incoming.bundle_url(app),path)
+        return Incoming.open_url(Incoming.workspace(mac_class(c"NSWorkspace")),url)!=0
+    }
+    false
+}
+
 priv fn reader_menu(bar: DropObject, index: i64, name: std.ffi.CStr) -> DropObject needs { Incoming } {
     if std.os.target() is .MacOs {
         let title = mac_text(name)
@@ -62,6 +75,7 @@ priv fn install_reader_menu(host: u64) -> u64 needs { Incoming } {
         menu_action(files,delegate,38,c"新建文稿",c"n")
         menu_action(files,delegate,2,c"打开 Markdown…",c"o")
         menu_action(files,delegate,3,c"打开文件夹…",c"O")
+        menu_action(files,delegate,42,c"切换正文编辑",c"e")
         menu_action(files,delegate,36,c"保存",c"s")
         menu_action(files,delegate,37,c"另存为…",c"S")
         menu_action(files,delegate,41,c"重新加载",c"r")
@@ -76,6 +90,7 @@ priv fn install_reader_menu(host: u64) -> u64 needs { Incoming } {
         menu_action(read,delegate,19,c"文档",c"1")
         menu_action(read,delegate,20,c"最近",c"2")
         menu_action(read,delegate,21,c"收藏",c"3")
+        menu_action(read,delegate,43,c"访达快捷预览…",c"")
         let view = reader_menu(bar,4,c"排版")
         menu_action(view,delegate,23,c"阅读设置",c"t")
         menu_action(view,delegate,10,c"放大文字",c"=")
@@ -116,7 +131,7 @@ pub fn menu_command_cb(delegate: DropObject, _cmd: u64, item: DropObject) {
             let queue = pending_commands(delegate)
             if queue.word == 0 { return }
             let tag = Incoming.tag(item)
-            if tag > 0 && tag <= 41 && (Incoming.count(queue) != 0 || !post_menu_command(delegate,tag)) {
+            if tag > 0 && tag <= 43 && (Incoming.count(queue) != 0 || !post_menu_command(delegate,tag)) {
                 Incoming.append(queue,Incoming.number(mac_class(c"NSNumber"),tag.to_u64()))
             }
         }

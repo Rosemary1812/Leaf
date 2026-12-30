@@ -135,6 +135,11 @@ extern service Incoming {
 
     @c_symbol("bloodslide_menu_command")
     fn menu_cb() -> std.ffi.CFn<fn(DropObject,u64,DropObject) -> ()>
+    @objc("mainBundle") fn main_bundle(cls: DropObject) -> DropObject
+    @objc("bundleURL") fn bundle_url(bundle: DropObject) -> DropObject
+    @objc("URLByAppendingPathComponent:") fn appending(url: DropObject, part: DropObject) -> DropObject
+    @objc("sharedWorkspace") fn workspace(cls: DropObject) -> DropObject
+    @objc("openURL:") fn open_url(workspace: DropObject, url: DropObject) -> u8
     @objc("mainMenu") fn main_menu(app: DropObject) -> Option<DropObject>
     @objc("delegate") fn delegate(app: DropObject) -> Option<DropObject>
     @objc("styleMask") fn style(window: DropObject) -> u64

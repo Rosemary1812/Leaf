@@ -2,7 +2,7 @@ namespace leaf
 
 fn usage() needs { std.sys.Stdio } {
     std.sys.Stdio.eprintln(shortcuts("Bloodslide [FILE.md | DIRECTORY]  ·  Ctrl+O file  ·  Ctrl+Shift+O folder  ·  Ctrl+K search"))
-    std.sys.Stdio.eprintln("Bloodslide --headless-render OUTPUT.png [reading|search|dark|plum|compact|type|guide]")
+    std.sys.Stdio.eprintln("Bloodslide --headless-render OUTPUT.png [reading|search|dark|compact|type|guide|outline|more|night]")
     std.sys.Stdio.eprintln("Bloodslide --benchmark")
 }
 
@@ -18,6 +18,12 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Fs, std.sys.Proc
             if !benchmark_reader() || !benchmark_collection() { return 1 }
             if std.perf.peak_rss_bytes() is .Some(bytes) { std.sys.Stdio.eprintln("memory peak_bytes=$bytes") }
             return 0
+        }
+        // Internal handoff from the read-only Finder panel. The reader and
+        // preview share Blood block indices. A stale index is harmless.
+        if args.len()==3 && args[0]=="--reveal-block" {
+            let block: Option<u32> = try std.num.parse_u32(args[1])
+            if block is .Some(i) && !args[2].is_empty() { return desktop(args[2],.Some(i.to_u64())) }
         }
         if args.len() > 1 { usage(); return 2 }
         desktop(if args.len()==1 { args[0] } else { "" })

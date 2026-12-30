@@ -10,6 +10,7 @@ priv fn end_composition(mut s: App, mut win: ui.Window) needs { ui.WindowHost } 
 
 fn written_input(mut s: App, mut win: ui.Window, move input: ui.Input)
     needs { ui.WindowHost, std.sys.Fs, std.os.Libc, Files, Sqlite } {
+    if !editing(s) || metrics(s).page==0.0 { return }
     match move input {
         .Preedit { text, .. } => {
             s.article.preedit = move text
@@ -72,20 +73,13 @@ priv fn body_key(mut s: App, mut win: ui.Window, key: ui.KeyIn, mods: ui.Mods) -
         return true
     }
     if key is .Space && !mods.cmd { insert_written(mut s,mut win," "); return true }
-    if key is .Escape { finish_writing(mut s,mut win); return true }
+    if key is .Escape { toggle_edit(mut s,mut win); return true }
     false
 }
 
 fn editing_event(mut s: App, mut win: ui.Window, ev: ui.engine.HostEvent) -> bool
     needs { ui.WindowHost, std.sys.Fs, std.os.Libc, Files, Sqlite } {
-    if s.sheet!=.Closed { return false }
-    if !s.writer.focused {
-        if s.writer.ready && ev.kind==ui.engine.EV_KEY && ui.engine.mac_mods(ev.mods).cmd &&
-            (ev.a==122 || ev.a==121 || ev.a==90 || ev.a==89) {
-            return body_key(mut s,mut win,ui.engine.mac_key(ev.a),ui.engine.mac_mods(ev.mods))
-        }
-        return false
-    }
+    if s.sheet!=.Closed || !editing(s) || metrics(s).page==0.0 { return false }
     if ev.kind==ui.engine.EV_KEY {
         return body_key(mut s,mut win,ui.engine.mac_key(ev.a),ui.engine.mac_mods(ev.mods))
     }

@@ -79,8 +79,8 @@ jobs:
       - name: Check sources
         run: |
           blood --version
-          blood check app reader book tools
-          blood lint app reader book tools
+          blood check app reader book tools ql
+          blood lint app reader book tools ql
       - name: Build native reader
         id: build
         run: blood run tools.main -- build
@@ -88,7 +88,7 @@ jobs:
         env:
           BLOODSLIDE_MEDIA_TEST: '1'
           BLOODSLIDE_MEDIA_CAPTURE: '1'
-        run: blood test leaf reader book tools --engine native --show-output --timeout 60
+        run: blood test leaf reader book tools ql --engine native --show-output --timeout 60
       - name: Verify X11 selection, fullscreen and window state under Xvfb
         if: ${{ !cancelled() && steps.build.outcome == 'success' && runner.os == 'Linux' }}
         env:
@@ -143,6 +143,9 @@ jobs:
         id: relocation
         if: ${{ !cancelled() && steps.package.outcome == 'success' }}
         run: blood run tools.main -- verify
+      - name: Test the shared Markdown preview and Finder panel offscreen
+        if: ${{ !cancelled() && steps.package.outcome == 'success' && runner.os == 'macOS' }}
+        run: blood run tools.main -- verify-previews
       - name: Verify the Linux archive in an isolated X11 session
         if: ${{ !cancelled() && steps.relocation.outcome == 'success' && runner.os == 'Linux' }}
         timeout-minutes: 3
@@ -169,6 +172,9 @@ jobs:
           path: |
             dist/中文 路径/*.png
             dist/narrow.png
+            dist/reader-*.png
+            dist/quicklook-*.png
+            dist/finder-*.png
             dist/anchor-*.png
             dist/math-*.png
             dist/branches-*.png
@@ -194,7 +200,10 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: verify-macos
-          path: dist/verify-macos
+          path: |
+            dist/verify-macos
+            dist/verify-quicklook
+            dist/preview-helper-tests
           retention-days: 1
           if-no-files-found: error
 
@@ -220,6 +229,11 @@ jobs:
         run: |
           chmod +x dist/verify-macos
           dist/verify-macos verify
+      - name: Recheck both native preview hosts on macOS 26
+        run: |
+          chmod +x dist/verify-quicklook dist/preview-helper-tests
+          dist/verify-quicklook --headless
+          dist/preview-helper-tests
       - name: Exercise LaunchServices on macOS 26
         timeout-minutes: 3
         run: dist/verify-macos mac-open
@@ -227,5 +241,8 @@ jobs:
         if: always()
         with:
           name: screenshots-macos-26
-          path: dist/中文 路径/*.png
+          path: |
+            dist/中文 路径/*.png
+            dist/quicklook-*.png
+            dist/finder-*.png
           if-no-files-found: ignore
