@@ -7,9 +7,9 @@
 *Every page leaves a trace.*<br>
 每一页，都留下痕迹。
 
-一款用 [Blood](https://github.com/anomalyco/blood/tree/v0.0.22) 编写的本地 Markdown 阅读与编辑工具。
+一款用 [Blood](https://github.com/anomalyco/blood/tree/v0.0.22) 编写的本地 Markdown 阅读器，支持轻度编辑。
 
-[平台与下载](#download) · [功能](#features) · [路线图](#roadmap) · [名字的由来](#behind-the-name) · [编辑与保存](#编辑与保存) · [阅读与书库](#阅读与书库)
+[平台与下载](#download) · [功能](#features) · [产品决策](docs/product.md) · [路线图](#roadmap) · [名字的由来](#behind-the-name) · [编辑与保存](#编辑与保存) · [阅读与书库](#阅读与书库)
 
 </div>
 
