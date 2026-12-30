@@ -44,7 +44,7 @@ test "Live heading prefix agrees with the Markdown reader" {
                  "#缺空格", "正文 # 片段", "山间\n---", "##\u{3000}全角", "\\# 转义"] {
         let parsed = book.parse(text)
         let level = if parsed.len()==1 && parsed[0].kind=="heading" { parsed[0].level } else { 0u64 }
-        assert live_level(text,0)==level
+        assert live_level(text,0)==.Some(level)
     }
 }
 
@@ -66,5 +66,25 @@ test "Live heading and emphasis apply on the closing keystroke in a new document
         article_event(mut w,key_event(127,0))
         assert w.app.docs[0].blocks[1].spans[0].flags==book.EMPHASIS
         assert draft_text(w.app.writer.draft)=="## 中文\n\n**风*"
+    }
+}
+
+test "Live heading separates a soft line without shifting the source caret" {
+    provide { std.sys.Host, std.os.Libc, ui.WindowHost, ui.desktop.Host.Memory, Sqlite, Files } {
+        let root = visible_fixture()?
+        defer { std.os.remove_all(root) ?? () }
+        let file = "$root/单换行.md"
+        std.sys.Fs.write(file,std.bytes.of_str("新标题\r\n接续的正文"))?
+        let store = init_store(":memory:")
+        defer close_library(store)
+        let w = workflow(store,file)
+        defer { release_article(mut w.app.article,mut w.win); w.win.close() }
+        place_in_text(mut w,0,0)
+        inline_type(mut w,"## ")
+        assert w.app.docs[0].blocks.len()==2 && w.app.docs[0].blocks[0].level==2
+        assert w.app.article.rows[0].pt>w.app.article.rows[1].pt
+        assert w.app.article.focus.byte==3 && w.app.article.focus.block==0
+        inline_type(mut w,"改")
+        assert draft_text(w.app.writer.draft)=="## 改新标题\r\n接续的正文"
     }
 }
