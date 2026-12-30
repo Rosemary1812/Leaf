@@ -81,6 +81,66 @@ struct PreviewTests {
         }
     }
 
+    static func testReadingStyle(_ controller: PreviewController, file: URL) async throws {
+        let rows = ["项目\t数量\t比率", "甲\t3\t0.25", "乙\t1024\t1"]
+        let body = """
+        正文
+
+        > 引用
+
+        ~~~
+        a
+        b
+        ~~~
+
+        | 项目 | 数量 | 比率 |
+        | --- | --- | --- |
+        | 甲 | 3 | 0.25 |
+        | 乙 | 1024 | 1 |
+        """
+        try body.write(to: file, atomically: true, encoding: .utf8)
+        let result = await prepare(controller, file)
+        precondition(result == nil)
+        let view = controller.view as! MarkdownPreview
+        let text = view.textView
+        let storage = text.textStorage!
+        let layout = text.layoutManager!
+        let container = text.textContainer!
+        let string = text.string as NSString
+        for (label, size, height) in [("正文", 16.0, 26.0), ("a", 14.0, 22.0)] {
+            let index = string.range(of: label).location
+            let attrs = storage.attributes(at: index, effectiveRange: nil)
+            precondition((attrs[.font] as? NSFont)?.pointSize == CGFloat(size))
+            precondition((attrs[.paragraphStyle] as? NSParagraphStyle)?.minimumLineHeight == CGFloat(height))
+        }
+        let quote = storage.attributes(at: string.range(of: "引用").location, effectiveRange: nil)
+        precondition(quote[PreviewText.quote] != nil && quote[.obliqueness] == nil)
+        let table = rows.joined(separator: "\n")
+        let range = string.range(of: table)
+        precondition(range.location != NSNotFound)
+        text.setSelectedRange(range)
+        for width: CGFloat in [1000, 360, 720] {
+            view.frame.size.width = width
+            view.layoutSubtreeIfNeeded()
+            layout.ensureLayout(for: container)
+            let available = container.size.width - 2 * container.lineFragmentPadding
+            precondition(available <= 640.5 && text.selectedText == table)
+            var index = range.location
+            let ends = rows.map { line in
+                line.components(separatedBy: "\t").map { cell -> CGFloat in
+                    let chars = NSRange(location: index, length: cell.utf16.count)
+                    index = NSMaxRange(chars) + 1
+                    let glyphs = layout.glyphRange(forCharacterRange: chars, actualCharacterRange: nil)
+                    return layout.boundingRect(forGlyphRange: glyphs, in: container).maxX
+                }
+            }
+            for row in ends {
+                precondition(abs(row[1] - ends[0][1]) < 2 && abs(row[2] - ends[0][2]) < 2, "\(ends)")
+                precondition(row[2] > available - 12 && row[2] <= container.size.width, "\(available) pt: \(ends)")
+            }
+        }
+    }
+
     static func testNavigation(_ controller: PreviewController, file: URL) async throws {
         let view = controller.view as! MarkdownPreview
         let body = (1...99).map { "本地搜索 第 \($0) 段的关键词" }.joined(separator: "\n\n")
@@ -234,6 +294,7 @@ struct PreviewTests {
         let again = await prepare(controller, file)
         precondition(again == nil && view.canExpand && view.headings.first?.block == 0)
         try await testNavigation(controller, file: file)
+        try await testReadingStyle(PreviewController(), file: file)
         try await testTableColumns(controller, file: file)
         print("Quick Look passed (Blood parser, AppKit light/dark, selection, scope, cancellation, long lines, reload, incremental search, table alignment)")
     }

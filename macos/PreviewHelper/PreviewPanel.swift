@@ -11,7 +11,7 @@ import AppKit
     private let searchBar = NSStackView()
     private(set) var document: URL?
     private(set) var ready = false
-    private var fontSize = 17
+    private var fontSize = MarkdownPreview.defaultPoints
     private var watch: PinnedWatch? {
         didSet {
             let hint = watch == nil ? "松开修饰键即可关闭预览" : "关闭预览 · Esc"
@@ -278,7 +278,7 @@ import AppKit
         let menu = NSMenu()
         _ = option(menu, "放大文字", #selector(changeFont(_:)), 1)
         _ = option(menu, "缩小文字", #selector(changeFont(_:)), -1)
-        _ = option(menu, "恢复字号（17 pt）", #selector(changeFont(_:)), 0)
+        _ = option(menu, "恢复字号（\(MarkdownPreview.defaultPoints) pt）", #selector(changeFont(_:)), 0)
         menu.addItem(.separator())
         let dark = effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
         for (i, name) in ["浅色", "深色"].enumerated() {
@@ -289,7 +289,7 @@ import AppKit
     }
 
     @objc func changeFont(_ item: NSMenuItem) {
-        fontSize = item.tag == 0 ? 17 : min(26, max(14, fontSize + item.tag))
+        fontSize = item.tag == 0 ? MarkdownPreview.defaultPoints : min(26, max(14, fontSize + item.tag))
         reader.setFontSize(fontSize)
     }
 

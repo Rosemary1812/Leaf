@@ -23,7 +23,7 @@ test "Preview bridges UTF-8 styles to UTF-16 including surrogate pairs" {
     assert runs[1].block==1 && runs[1].bold && runs[1].end_utf16==6
     assert !runs[2].bold && runs[2].end_utf16==7
     assert runs[3].mono && runs[3].end_utf16==9
-    assert runs[4].muted && runs[4].italic && runs[4].end_utf16==11
+    assert runs[4].muted && runs[4].quote && !runs[4].italic && runs[4].end_utf16==11
 }
 
 test "Preview never resolves document destinations" {

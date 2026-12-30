@@ -116,6 +116,8 @@ private struct PreviewDocument {
 
 final class PreviewText: NSTextView {
     static let fence = NSAttributedString.Key("BloodslideFence")
+    static let quote = NSAttributedString.Key("BloodslideQuote")
+    static let tableRow = NSAttributedString.Key("BloodslideTableRow")
     fileprivate var document: PreviewDocument?
 
     var selectedText: String {
@@ -141,14 +143,26 @@ final class PreviewText: NSTextView {
         let visible = rect.offsetBy(dx: -origin.x, dy: -origin.y).insetBy(dx: 0, dy: -10)
         let glyphs = layout.glyphRange(forBoundingRect: visible, in: container)
         let range = layout.characterRange(forGlyphRange: glyphs, actualGlyphRange: nil)
-        storage.enumerateAttribute(Self.fence, in: range) { value, chars, _ in
-            guard value != nil else { return }
-            let span = layout.glyphRange(forCharacterRange: chars, actualCharacterRange: nil)
-            let bounds = layout.boundingRect(forGlyphRange: span, in: container)
-            let box = NSRect(x: origin.x, y: origin.y + bounds.minY - 8,
-                             width: container.size.width, height: bounds.height + 14)
-            MarkdownPreview.code.setFill()
-            NSBezierPath(roundedRect: box, xRadius: 9, yRadius: 9).fill()
+        for key in [Self.fence, Self.tableRow, Self.quote] {
+            storage.enumerateAttribute(key, in: range) { value, chars, _ in
+                guard value != nil else { return }
+                let span = layout.glyphRange(forCharacterRange: chars, actualCharacterRange: nil)
+                let bounds = layout.boundingRect(forGlyphRange: span, in: container)
+                let x = origin.x + container.lineFragmentPadding
+                let y = origin.y + bounds.minY
+                let width = container.size.width - 2 * container.lineFragmentPadding
+                if key == Self.fence {
+                    let box = NSRect(x: x, y: y - 8, width: width, height: bounds.height + 16)
+                    MarkdownPreview.code.setFill()
+                    NSBezierPath(roundedRect: box, xRadius: 6, yRadius: 6).fill()
+                } else if key == Self.quote {
+                    MarkdownPreview.rule.setFill()
+                    NSRect(x: x, y: y, width: 2, height: bounds.height).fill()
+                } else {
+                    MarkdownPreview.rule.setFill()
+                    NSRect(x: x, y: floor(y + bounds.height + 4), width: width, height: 1).fill()
+                }
+            }
         }
     }
 }
@@ -159,8 +173,11 @@ final class MarkdownPreview: NSScrollView {
     private let loader = PreviewLoader()
     private var pending: Task<Void, Never>?
     private var displayedURL: URL?
-    private var points = 17
+    static let defaultPoints = 16
+    private var points = MarkdownPreview.defaultPoints
     private var offsets: [Int] = []
+    private var tableLayouts: [TableLayout] = []
+    private var tabWidth: CGFloat = 0
     private(set) var headings: [(block: Int, title: String)] = []
 
     private static func gray(_ light: CGFloat, _ dark: CGFloat) -> NSColor {
@@ -173,7 +190,8 @@ final class MarkdownPreview: NSScrollView {
     private static let paper = gray(1, 0.09)
     private static let ink = gray(0.12, 0.94)
     private static let secondary = gray(0.38, 0.74)
-    fileprivate static let code = gray(0.95, 0.18)
+    fileprivate static let code = gray(0.965, 0.14)
+    fileprivate static let rule = gray(0.86, 0.25)
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -205,13 +223,23 @@ final class MarkdownPreview: NSScrollView {
     override func tile() {
         super.tile()
         let width = contentSize.width
-        let margin = max(min(0.07 * width, 52), (width - 700) / 2)
+        let margin = max(min(0.06 * width, 36), (width - 640) / 2) - (textView.textContainer?.lineFragmentPadding ?? 0)
         guard width > 0 else { return }
-        let inset = NSSize(width: margin, height: 24)
+        let inset = NSSize(width: max(0, margin), height: 20)
         if textView.textContainerInset != inset { textView.textContainerInset = inset }
         if textView.frame.width != width {
             textView.setFrameSize(NSSize(width: width, height: max(1, textView.frame.height)))
         }
+        if !tableLayouts.isEmpty, tabWidth != columnWidth, let storage = textView.textStorage {
+            storage.beginEditing()
+            placeTables(in: storage)
+            storage.endEditing()
+        }
+    }
+
+    private var columnWidth: CGFloat {
+        let inset = textView.textContainerInset.width + (textView.textContainer?.lineFragmentPadding ?? 0)
+        return floor(contentSize.width - 2 * inset)
     }
 
     func cancel() {
@@ -221,6 +249,7 @@ final class MarkdownPreview: NSScrollView {
         textView.document = nil
         headings = []
         offsets = []
+        tableLayouts = []
         textView.string = ""
     }
 
@@ -323,50 +352,85 @@ final class MarkdownPreview: NSScrollView {
         return nearest
     }
 
+    private struct TableLayout {
+        let range: NSRange
+        let widths: [CGFloat]
+        let numeric: [Bool]
+        let style: NSParagraphStyle
+    }
+
+    // Resizing a panel only moves the stops. Never reshape the entire table
+    // or insert spaces into the user's selection to align the numbers.
+    private func placeTables(in content: NSMutableAttributedString) {
+        tabWidth = columnWidth
+        for table in tableLayouts {
+            let widths = table.widths
+            let spare = tabWidth - widths.reduce(0, +) - 4
+            let gap = max(ceil(CGFloat(points) * 0.65), floor(spare / CGFloat(widths.count - 1)))
+            let row = table.style.mutableCopy() as! NSMutableParagraphStyle
+            var x: CGFloat = 0
+            row.tabStops = widths.indices.dropFirst().map { column in
+                x += widths[column - 1] + gap
+                let right = table.numeric[column]
+                return NSTextTab(textAlignment: right ? .right : .left,
+                                 location: right ? x + widths[column] : x, options: [:])
+            }
+            content.addAttribute(.paragraphStyle, value: row, range: table.range)
+        }
+    }
+
     // Fixed tab intervals let a long label move only its own values one
     // column to the right. Set stops per table, keeping the selectable text
     // and every UTF-16 offset unchanged.
-    private func alignTable(_ range: NSRange, in content: NSMutableAttributedString,
+    private func measureTable(_ range: NSRange, in content: NSMutableAttributedString,
                             text: NSString, style: NSParagraphStyle,
                             widthsByCell: inout [NSAttributedString: CGFloat]) {
         let separators = CharacterSet(charactersIn: "\t\n")
         var widths: [CGFloat] = []
+        var numeric: [Bool] = []
         var column = 0
         var start = range.location
+        var rowStart = start
+        var header = true
         while start < NSMaxRange(range) {
             let next = text.rangeOfCharacter(from: separators, options: [],
                 range: NSRange(location: start, length: NSMaxRange(range) - start))
-            if next.location == NSNotFound { break }
-            if text.character(at: next.location) == 9 {
-                let cell = NSRange(location: start, length: next.location - start)
-                // Do not shape unbounded paragraphs or build a long list of
-                // tab stops for tables wider than any preview can display.
-                guard cell.length <= 512 && column < 32 else { return }
-                let value = content.attributedSubstring(from: cell)
-                let width: CGFloat
-                if let measured = widthsByCell[value] {
-                    width = measured
-                } else {
-                    let line = CTLineCreateWithAttributedString(value)
-                    width = CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil))
-                    if widthsByCell.count < 128 { widthsByCell[value] = width }
-                }
-                if widths.count == column { widths.append(0) }
-                widths[column] = max(widths[column], width)
+            let end = next.location == NSNotFound ? NSMaxRange(range) : next.location
+            let cell = NSRange(location: start, length: end - start)
+            // Keep the shape and tab budgets bounded for untrusted files.
+            guard cell.length <= 512 && column < 32 else { return }
+            if widths.count == column {
+                widths.append(0)
+                numeric.append(column > 0)
+            }
+            let value = content.attributedSubstring(from: cell)
+            let width: CGFloat
+            if let measured = widthsByCell[value] {
+                width = measured
+            } else {
+                let line = CTLineCreateWithAttributedString(value)
+                width = CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil))
+                if widthsByCell.count < 128 { widthsByCell[value] = width }
+            }
+            widths[column] = max(widths[column], ceil(width))
+            if !header && numeric[column] && Double(value.string)?.isFinite != true {
+                numeric[column] = false
+            }
+            if end < NSMaxRange(range), text.character(at: end) == 9 {
                 column += 1
             } else {
                 column = 0
+                header = false
+                // Add per-row identity only after measuring, so repeated cell
+                // values in different rows share the same shape cache.
+                let span = NSRange(location: rowStart, length: end - rowStart)
+                content.addAttribute(PreviewText.tableRow, value: rowStart, range: span)
+                rowStart = end + 1
             }
-            start = NSMaxRange(next)
+            start = end + 1
         }
-        guard !widths.isEmpty else { return }
-        let row = style.mutableCopy() as! NSMutableParagraphStyle
-        var x: CGFloat = 0
-        row.tabStops = widths.map { width in
-            x += ceil(width + CGFloat(points) * 0.65)
-            return NSTextTab(textAlignment: .left, location: x, options: [:])
-        }
-        content.addAttribute(.paragraphStyle, value: row, range: range)
+        guard widths.count > 1 else { return }
+        tableLayouts.append(TableLayout(range: range, widths: widths, numeric: numeric, style: style))
     }
 
     private func render() {
@@ -374,30 +438,40 @@ final class MarkdownPreview: NSScrollView {
         let content = NSMutableAttributedString(string: document.text)
         let text = document.text as NSString
         let normal = NSMutableParagraphStyle()
-        normal.lineSpacing = CGFloat(points) * 0.4
-        normal.paragraphSpacing = 16
+        normal.minimumLineHeight = ceil(CGFloat(points) * 1.625)
+        normal.paragraphSpacing = 12
         normal.defaultTabInterval = 128
         normal.tabStops = []
         let compact = normal.mutableCopy() as! NSMutableParagraphStyle
         compact.paragraphSpacing = 3
+        let table = compact.mutableCopy() as! NSMutableParagraphStyle
+        table.paragraphSpacing = 10
         let heading = normal.mutableCopy() as! NSMutableParagraphStyle
-        heading.paragraphSpacingBefore = 22
-        heading.paragraphSpacing = 8
+        heading.paragraphSpacingBefore = 19
+        heading.paragraphSpacing = 7
+        let quote = normal.mutableCopy() as! NSMutableParagraphStyle
+        quote.headIndent = 16
+        quote.firstLineHeadIndent = 16
         let code = normal.mutableCopy() as! NSMutableParagraphStyle
-        code.lineSpacing = 5
+        code.minimumLineHeight = ceil(CGFloat(points - 2) * 1.57)
         code.paragraphSpacing = 0
-        code.headIndent = 12
-        code.firstLineHeadIndent = 12
+        code.headIndent = 16
+        code.firstLineHeadIndent = 16
+        code.tailIndent = -16
+        let firstCode = code.mutableCopy() as! NSMutableParagraphStyle
+        firstCode.paragraphSpacingBefore = 12
 
         offsets = []
         headings = []
         var tables: [NSRange] = []
+        var codeStarts: [Int] = []
         var start = 0
         content.beginEditing()
         for run in document.runs {
             let end = Int(run.end_utf16)
             if Int(run.block) == offsets.count {
                 offsets.append(document.displayIndex(start))
+                if run.code { codeStarts.append(start) }
                 if run.table_header { tables.append(NSRange(location: start, length: 0)) }
                 if run.heading != 0 {
                     let line = text.lineRange(for: NSRange(location: start, length: 0))
@@ -407,15 +481,16 @@ final class MarkdownPreview: NSScrollView {
             }
             if run.table && !tables.isEmpty { tables[tables.count - 1].length += end - start }
             let scale = run.baseline == 0 ? 1.0 : 0.76
-            let delta = run.heading == 1 ? 14 : run.heading == 2 ? 6 : run.heading > 2 ? 3 : run.mono ? -2 : 0
+            let delta = run.heading == 1 ? 10 : run.heading == 2 ? 3 : run.mono ? -2 : 0
             let pt = CGFloat(points + delta) * scale
             let weight: NSFont.Weight = run.heading > 0 || run.bold ? .semibold : .regular
             let font: NSFont = run.mono ? .monospacedSystemFont(ofSize: pt, weight: weight)
                                         : .systemFont(ofSize: pt, weight: weight)
             var style: [NSAttributedString.Key: Any] = [
                 .font: font, .foregroundColor: run.muted ? Self.secondary : Self.ink,
-                .paragraphStyle: run.heading > 0 ? heading : run.code ? code : run.compact ? compact : normal
+                .paragraphStyle: run.heading > 0 ? heading : run.code ? code : run.quote ? quote : run.compact ? compact : normal
             ]
+            if run.quote { style[PreviewText.quote] = run.block }
             if run.code { style[PreviewText.fence] = run.block }
             else if run.mono { style[.backgroundColor] = Self.code }
             if run.italic { style[.obliqueness] = 0.16 }
@@ -424,17 +499,26 @@ final class MarkdownPreview: NSScrollView {
             content.setAttributes(style, range: NSRange(location: start, length: end - start))
             start = end
         }
+        for offset in codeStarts {
+            let line = text.lineRange(for: NSRange(location: offset, length: 0))
+            content.addAttribute(.paragraphStyle, value: firstCode, range: line)
+        }
         // Reuse measurements across rows with the same text and styling only
         // while rendering this document at this font size.
         var widthsByCell: [NSAttributedString: CGFloat] = [:]
-        for table in tables {
-            alignTable(table, in: content, text: text, style: compact, widthsByCell: &widthsByCell)
-        }
+        tableLayouts = []
         for index in document.breaks.reversed() {
             content.replaceCharacters(in: NSRange(location: index, length: 0), with: "\n")
         }
-        content.endEditing()
         layoutSubtreeIfNeeded()
+        for range in tables {
+            let location = document.displayIndex(range.location)
+            let end = document.displayIndex(NSMaxRange(range))
+            measureTable(NSRange(location: location, length: end - location), in: content,
+                         text: content.mutableString, style: table, widthsByCell: &widthsByCell)
+        }
+        placeTables(in: content)
+        content.endEditing()
         textView.textStorage?.setAttributedString(content)
         // A newly created panel may not have been drawn yet. Settle short
         // documents before a heading jump needs a real scroll extent.
