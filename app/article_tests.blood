@@ -149,3 +149,26 @@ test "Reading defaults keep a compact heading attached to its paragraph" {
     assert a.rows[3].pt==16.0 && a.rows[3].step==26.0
     assert a.rows[2].top > a.rows[2].height-a.rows[2].bottom+a.rows[3].top
 }
+
+test "Table alignment uses shaped widths and honors Markdown over inferred numbers" {
+    let blocks = book.parse("| Name | Left | Mid | Right | Count |\n| --- | :--- | :---: | ---: | --- |\n| A | 77 | 33 | ok | 8 |\n| B | 1 | 9 | yes | -2.75 |")
+    let a = provide { ui.WindowHost } { test_article(blocks,600.0) }
+    assert blocks.len()==3
+    for i in 0..3 {
+        let row = a.rows[i]
+        assert row.column_ends.len()==5 && row.lines.len()==5
+        assert row.glyphs[row.lines[1].first].x==132.0
+        let mid = row.lines[2]
+        let last = row.glyphs[mid.limit-1]
+        // layout_text reserves a one-point guard at the right of each cell.
+        let sum = row.glyphs[mid.first].x+last.x+last.w
+        assert sum>598.9 && sum<599.1
+        for col in 3..5 {
+            let edge = row.glyphs[row.lines[col].limit-1]
+            let end = edge.x+edge.w
+            let target: f32 = if col==3 { 467.0 } else { 599.0 }
+            assert end>target-0.1 && end<target+0.1
+        }
+    }
+    assert blocks[2].text=="B\t1\t9\tyes\t-2.75"
+}

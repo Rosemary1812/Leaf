@@ -102,7 +102,7 @@ test "Native reader window" {
         assert exercise_window(mut s,mut win,mut scene,drops,"d",true)
         assert is_star(store,path,"中文 阅读.md")
         assert exercise_window(mut s,mut win,mut scene,drops,"=",true)
-        assert s.size == 18
+        assert s.size == READING_SIZE + 1
         if std.os.macos() {
             // Send the shortcut and text to this instance before the next poll.
             for key in ["f","k"] {

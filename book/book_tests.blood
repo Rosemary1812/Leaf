@@ -82,3 +82,10 @@ test "code preserves indentation and literal symbols" {
     assert entries[0].text == "  **bold** <i> & "
     assert entries[0].spans.is_empty()
 }
+
+test "Column inference is local to each table and requires numeric body cells" {
+    let blocks = parse("| A | B | C | D |\n| --- | --- | --- | --- |\n| 101 | 7 | -0.5 | 3 |\n| 02 | n/a | 1.25 | |\n\n| X | Y |\n| :--- | :---: |\n| 2 | 3 |")
+    assert blocks.len()==5
+    for i in 0..3 { assert blocks[i].right_columns==5 && blocks[i].center_columns==0 }
+    for i in 3..5 { assert blocks[i].right_columns==0 && blocks[i].center_columns==2 }
+}

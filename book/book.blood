@@ -35,6 +35,9 @@ pub struct Block {
     pub unavailable: bool = false
     pub level: u64 = 0
     pub cells: Vec<str> = []
+    // One bit per supported column, shared by the header and all body rows.
+    pub right_columns: u32 = 0
+    pub center_columns: u32 = 0
     pub link: str = ""
     pub lang: str = ""
     pub image: str = ""
@@ -210,11 +213,25 @@ priv fn cell(mut row: Line, mut inlines: md.Inlines, bytes: [u8]) {
     row.block.cells.push(value)
 }
 
+// Infer alignment once per column. Do not pad cells or change copy offsets.
+priv fn numeric_column(rows: Vec<Block>, first: u64, column: u64) -> bool {
+    if first>=rows.len() { return false }
+    for j in first..rows.len() {
+        if column>=rows[j].cells.len() { return false }
+        let n = try { std.num.parse_f64(rows[j].cells[column])? } catch {
+            std.Malformed { .. } => return false
+        }
+        if !std.f64.is_finite(n) { return false }
+    }
+    true
+}
+
 priv fn table(mut out: Vec<Block>, mut inlines: md.Inlines, data: [u8], layout: md.TableLayout, columns: [md.TableColumn]) {
     let header = Line { block: Block { kind: "th", source_end: layout.body-1 } }
     for i in layout.start..layout.end {
         cell(mut header, mut inlines, columns[i].cell.slice(data))
     }
+    let first = out.len()
     out.push(move header.block)
     let spans: Vec<md.Span> = []
     let at = layout.body
@@ -235,6 +252,21 @@ priv fn table(mut out: Vec<Block>, mut inlines: md.Inlines, data: [u8], layout: 
         }
         out.push(move row.block)
         at = end + 1
+    }
+    let right = 0u32
+    let center = 0u32
+    for i in 0..std.num.min(width,32) {
+        let bit = 1u32 << i.to_u32()
+        match columns[layout.start+i].align {
+            .Center => center |= bit
+            .Right => right |= bit
+            .None => if numeric_column(out,first+1,i) { right |= bit }
+            .Left => {}
+        }
+    }
+    for j in first..out.len() {
+        out[j].right_columns = right
+        out[j].center_columns = center
     }
 }
 

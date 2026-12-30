@@ -227,13 +227,8 @@ priv fn opening_mark(cp: u32) -> bool {
     }
 }
 
-priv fn put_line(mut row: ArticleRow, first: u64, limit: u64, end: u64, x: f32, y: f32, width: f32, center: bool) {
-    let left = x
-    if center {
-        let text: f32 = 0.0
-        for k in first..limit { text += row.glyphs[k].w }
-        left += std.f32.max(0.0,(width-text)*0.5)
-    }
+priv fn put_line(mut row: ArticleRow, first: u64, limit: u64, end: u64, x: f32, y: f32, slack: f32, alignment: f32) {
+    let left = x+std.f32.max(0.0,slack)*alignment
     for k in first..limit {
         row.glyphs[k].x = left
         left += row.glyphs[k].w
@@ -290,7 +285,7 @@ priv fn word_break(row: ArticleRow, bytes: [u8], first: u64, limit: u64) -> u64 
 }
 
 priv fn wrap_lines(mut row: ArticleRow, win: ui.Window, mut cache: Measurements, text: str, start: u64, end: u64,
-                   left: f32, top: f32, width: f32, center: bool) -> f32 needs { ui.WindowHost } {
+                   left: f32, top: f32, width: f32, alignment: f32) -> f32 needs { ui.WindowHost } {
     let bytes: [u8] = text
     let count = row.glyphs.len()
     let first = start
@@ -307,7 +302,7 @@ priv fn wrap_lines(mut row: ArticleRow, win: ui.Window, mut cache: Measurements,
             let boundary = if stop == count { end } else { row.glyphs[stop].start.to_u64() }
             let actual = shape_line(mut row,win,mut cache,text,first,stop,boundary)
             if actual <= width || stop <= first+1 {
-                put_line(mut row,first,stop,boundary,left,y,width,center)
+                put_line(mut row,first,stop,boundary,left,y,width-actual,alignment)
                 break
             }
             stop = word_break(row,bytes,first,stop-1)
@@ -320,7 +315,7 @@ priv fn wrap_lines(mut row: ArticleRow, win: ui.Window, mut cache: Measurements,
 
 priv fn layout_text(mut row: ArticleRow, win: ui.Window, mut cache: Measurements,
                     b: book.Block, start: u64, end: u64, left: f32, available: f32,
-                    center: bool) -> f32 needs { ui.WindowHost } {
+                    alignment: f32) -> f32 needs { ui.WindowHost } {
     let bytes: [u8] = b.text
     let width = std.f32.max(1.0,available-1.0)
     let first = row.glyphs.len()
@@ -332,7 +327,7 @@ priv fn layout_text(mut row: ArticleRow, win: ui.Window, mut cache: Measurements
         let (cp,_) = ui.utf8_scalar(bytes,at,end)
         if cp == 10 || cp == 13 {
             if cp == 13 && next < end && bytes[next] == 10 { next += 1 }
-            y = wrap_lines(mut row,win,mut cache,b.text,first,at,left,y,width,center)
+            y = wrap_lines(mut row,win,mut cache,b.text,first,at,left,y,width,alignment)
             first = row.glyphs.len()
             at = next
             continue
@@ -350,7 +345,7 @@ priv fn layout_text(mut row: ArticleRow, win: ui.Window, mut cache: Measurements
         row.glyphs.push(Glyph { start:at.to_u32(), flags, w })
         at = next
     }
-    wrap_lines(mut row,win,mut cache,b.text,first,end,left,y,width,center)
+    wrap_lines(mut row,win,mut cache,b.text,first,end,left,y,width,alignment)
 }
 
 // Count half-width cells, respecting hard breaks. No font lookups, glyphs
@@ -390,7 +385,7 @@ priv fn layout_block(win: ui.Window, mut cache: Measurements, b: book.Block,
     let left: f32 = 0.0
     let right: f32 = 0.0
     let after: f32 = 6.0
-    let centered = false
+    let alignment: f32 = 0.0
     let columns: u64 = 0
     if b.kind == "rule" {
         row.top = above+20.0
@@ -428,12 +423,12 @@ priv fn layout_block(win: ui.Window, mut cache: Measurements, b: book.Block,
         after = 16.0
         left = 6.0
         right = 6.0
-        centered = true
+        alignment = 0.5
     } else if b.kind == "th" || b.kind == "tr" {
-        row.pt = size-2.0
-        row.step = row.pt*leading
-        row.top = above+(if b.kind == "th" { 19.0 } else { 10.0 })
-        after = 11.0
+        row.pt = size-(if b.kind == "th" { 1.5 } else { 0.5 })
+        row.step = row.pt*1.55
+        row.top = above+(if b.kind == "th" { 18.0 } else { 8.0 })
+        after = 10.0
         if b.kind == "th" { row.face = ui.FACE_SEMIBOLD }
         if b.cells.len() <= 8 && b.cells.len().to_f32()*(row.pt+12.0) <= width { columns = b.cells.len() }
     } else if b.kind == "code" {
@@ -465,7 +460,7 @@ priv fn layout_block(win: ui.Window, mut cache: Measurements, b: book.Block,
         row.step = 20.0
         row.top = above+20.0+(if row.picture.is_none() { 22.0 } else { row.display.h })
         after = 14.0
-        centered = true
+        alignment = 0.5
     }
     if estimate {
         row.pending = true
@@ -480,13 +475,17 @@ priv fn layout_block(win: ui.Window, mut cache: Measurements, b: book.Block,
         let start: u64 = 0
         for column in 0..columns {
             let end = start+b.cells[column].len()
-            let y = layout_text(mut row,win,mut cache,b,start,end,column.to_f32()*slot+inset,slot-2.0*inset,false)
+            let bit = 1u32 << column.to_u32()
+            let align: f32 = if b.right_columns & bit != 0 { 1.0 } else if b.center_columns & bit != 0 { 0.5 } else { 0.0 }
+            let pad = if column==0 { 0.0 } else { inset }
+            let trailing = if column+1==columns { 0.0 } else { inset }
+            let y = layout_text(mut row,win,mut cache,b,start,end,column.to_f32()*slot+pad,slot-pad-trailing,align)
             row.bottom = std.f32.max(row.bottom,y)
             row.column_ends.push(row.lines.len())
             start = end+1
         }
     } else {
-        row.bottom = layout_text(mut row,win,mut cache,b,0,b.text.len(),left,width-left-right,centered)
+        row.bottom = layout_text(mut row,win,mut cache,b,0,b.text.len(),left,width-left-right,alignment)
     }
     row.height = row.bottom+after
     row
