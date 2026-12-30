@@ -92,26 +92,31 @@ priv fn control(mut v: ui.View<Msg>, s: App, p: Palette, key: str, glyph: Icon, 
 }
 
 fn toolbar(mut v: ui.View<Msg>, s: App, p: Palette) {
-    let small = s.width<520.0
+    let small = s.width<(if std.os.macos() { 600.0 } else { 520.0 })
     let pt = if small { 29.0 } else { 34.0 }
     let pad = if small { 6.0 } else { 14.0 }
     let gap = if small { 1.0 } else { 4.0 }
-    let history = !small && (!s.trail.is_empty() || !s.ahead.is_empty())
+    let history = s.width>=520.0 && (!s.trail.is_empty() || !s.ahead.is_empty())
     let dirty = has_edits(s)
     let writing = editing(s)
     let save = dirty || writing
     let path = s.docs[s.doc].path
-    // Both wings consume four slots. Saving replaces Aa while editing.
-    let room = s.width-2.0*(pad+4.0*(pt+gap))
+    // AppKit overlays the native traffic lights on the full-size content view.
+    // Balance both sides around the filename without moving the trailing actions.
+    let leading = if std.os.macos() { if small { 88.0 } else { 90.0 } } else { pad }
+    let left = leading+(if history { 4.0 } else { 2.0 })*(pt+gap)
+    let right = pad+4.0*(pt+gap)
+    let room = s.width-2.0*std.f32.max(left,right)
     v.row("toolbar",ui.Box { h:.Fixed(BAR),align:.Center,gap,
-            pad:ui.Insets { left:pad,right:pad },style:surface(mut v,p.toolbar) }) { mut v =>
+            pad:ui.Insets { left:leading,right:pad },style:surface(mut v,p.toolbar) }) { mut v =>
         control(mut v,s,p,"sidebar",.Sidebar,.ToggleShelf,pt,s.shelf)
         control(mut v,s,p,"outline",.Outline,.ToggleOutline,pt,s.outline)
         if history {
             control(mut v,s,p,"back",.Back,.Travel(true),pt,false,!s.trail.is_empty())
             control(mut v,s,p,"forward",.Forward,.Travel(false),pt,false,!s.ahead.is_empty())
-        } else {
-            v.spacer("left-space",.Fixed(pt*2.0+gap),.Fixed(1.0))
+        }
+        if left<right {
+            v.spacer("left-space",.Fixed(right-left-gap),.Fixed(1.0))
         }
         let font = ui.Font.sized(13.0,ui.FACE_MEDIUM)
         let title = v.style(ui.Style { color:.Some(p.detail),font,text_align:.Some(.Center),clip_children:true })
@@ -119,6 +124,9 @@ fn toolbar(mut v: ui.View<Msg>, s: App, p: Palette) {
         let name = fit_label(mut v,basename(path),room-v.measure_text(status,font)-5.0,font)
         v.text_box("filename","$name$status",.Fill,.Fixed(20.0),title)
         v.describe(0,path)
+        if right<left {
+            v.spacer("right-space",.Fixed(left-right-gap),.Fixed(1.0))
+        }
         control(mut v,s,p,"find",.Search,.Find,pt,s.within)
         if save { control(mut v,s,p,"save",.Save,.Save,pt,dirty) }
         else { control(mut v,s,p,"type",.Type,.FormatSheet,pt,s.sheet==.Type) }

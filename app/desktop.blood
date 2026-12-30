@@ -103,7 +103,7 @@ fn event_buffer() -> buf<ui.engine.HostEvent> {
 fn reader_window(s: App) -> ui.Window needs { Incoming, ui.WindowHost } {
     incoming_prepare()
     ui.Window.open(s.width,s.height,"Bloodslide",if s.dark { .Dark } else { .Light },
-                   .Standard { min_w_pt: 340.0, min_h_pt: 352.0 })
+                   .Standard { unified_toolbar: std.os.macos(), min_w_pt: 340.0, min_h_pt: 352.0 })
 }
 
 fn position_reader(mut win: ui.Window, handle: u64, bounds: ReaderBounds, first: bool)

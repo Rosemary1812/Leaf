@@ -43,3 +43,33 @@ test "Inline toolbar New and Save remain clickable through compact and wide layo
         }
     }
 }
+
+test "Toolbar clears native window controls and centers the filename with or without history" {
+    provide { std.sys.Host, std.os.Libc, ui.WindowHost, ui.desktop.Host.Memory, Sqlite, Files } {
+        let store = init_store(":memory:")
+        defer close_library(store)
+        let w = workflow(store,"")
+        defer { release_article(mut w.app.article,mut w.win); w.win.close() }
+        let bar = toolbar_id()
+        for history in [false,true] {
+            if history { push_place(mut w.app.trail,Place { path:"previous.md" }) }
+            for width in [340i32,405,519,520,599,600,720,992] {
+                article_event(mut w,article_pointer(ui.engine.EV_RESIZE,width.to_f32(),420.0))
+                let first = w.scene.rect_of(bar.child("sidebar")) ?? ui.Rect.zero()
+                if std.os.macos() { assert first.x>=88.0 }
+                else { assert first.x==if width<520 { 6.0 } else { 14.0 } }
+                let last = w.scene.rect_of(bar.child("more")) ?? ui.Rect.zero()
+                assert last.w>0.0 && last.x+last.w<=w.app.width
+                let label = w.scene.rect_of(bar.child("filename")) ?? ui.Rect.zero()
+                assert label.w>40.0 && (label.x*2.0+label.w-w.app.width).abs()<=1.0
+                let back = w.scene.rect_of(bar.child("back"))
+                assert back.is_some()==(history && width>=520)
+                let shelf = w.app.shelf
+                press_inline_button(mut w,bar.child("sidebar"))
+                assert shelf!=w.app.shelf
+                press_inline_button(mut w,bar.child("sidebar"))
+                assert shelf==w.app.shelf
+            }
+        }
+    }
+}
