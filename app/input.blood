@@ -122,6 +122,7 @@ fn apply_actions(mut s: App, mut win: ui.Window, mut scene: ui.Scene<Msg>)
             focus = .Some(ui.Id.none())
         }
         if focus is .Some(id) {
+            s.copy_focus = ui.Id.none()
             ui.dispatch_with(mut scene, mut s, .Focus(id), draw, on)
             if id.is_none() { continue }
             // Mount the field before the next event, even when empty. The

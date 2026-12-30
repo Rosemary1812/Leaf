@@ -582,3 +582,24 @@ test "Minimum thumb and hidden column preserve exact long article jumps" {
         assert w.app.page.rows.top(397)-w.app.page.offset()==ui.engine.units(20.0)
     }
 }
+
+test "Find takes keyboard focus and hides the code copy affordance" {
+    provide { std.sys.Host, std.os.Libc, ui.WindowHost, ui.desktop.Host.Memory, Sqlite, Files } {
+        let root = visible_fixture()?
+        defer { std.os.remove_all(root) ?? () }
+        let path = "$root/手记.md"
+        std.sys.Fs.write(path,std.bytes.of_str(workflow_article()))?
+        let store = init_store(":memory:")
+        defer close_library(store)
+        let w = workflow(store,path)
+        defer { release_article(mut w.app.article,mut w.win); w.win.close() }
+        let copy = page_id().index(1).child("header").child("copy")
+        for _ in 0..40 {
+            w.key(9,0)
+            if w.scene.focused()==copy { break }
+        }
+        assert w.scene.focused()==copy && w.app.copy_focus==copy
+        w.key(102)
+        assert w.scene.focused()==find_id() && w.app.copy_focus.is_none()
+    }
+}
