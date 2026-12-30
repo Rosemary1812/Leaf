@@ -13,6 +13,18 @@ test "Preview distinguishes tables from lists without inserting display padding"
     }
 }
 
+test "Preview forwards author alignment and inferred numeric columns without padding" {
+    let text = Vec.filled<u8>(128,0)
+    let runs = Vec.filled<PreviewRun>(12,PreviewRun {})
+    let size = preview("| a | b | c | d | e |\n| ---: | :--- | :---: | ---: | --- |\n| X | 1 | 22 | Y | 3 |",
+                       mut text.slice_mut(0,128),mut runs.slice_mut(0,12))
+    assert size.runs>=2 && size.expandable
+    assert std.text.from_utf8_slice(text.view_of()[0..size.bytes.to_u64()])?=="a\tb\tc\td\te\nX\t1\t22\tY\t3"
+    for i in 0..size.runs.to_u64() {
+        assert runs[i].right_columns==25 && runs[i].center_columns==4
+    }
+}
+
 test "Preview bridges UTF-8 styles to UTF-16 including surrogate pairs" {
     let text = Vec.filled<u8>(128,0)
     let runs = Vec.filled<PreviewRun>(12,PreviewRun {})

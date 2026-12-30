@@ -355,7 +355,9 @@ final class MarkdownPreview: NSScrollView {
     private struct TableLayout {
         let range: NSRange
         let widths: [CGFloat]
-        let numeric: [Bool]
+        let right: UInt32
+        let center: UInt32
+        let firstCells: [(range: NSRange, width: CGFloat)]
         let style: NSParagraphStyle
     }
 
@@ -371,11 +373,25 @@ final class MarkdownPreview: NSScrollView {
             var x: CGFloat = 0
             row.tabStops = widths.indices.dropFirst().map { column in
                 x += widths[column - 1] + gap
-                let right = table.numeric[column]
-                return NSTextTab(textAlignment: right ? .right : .left,
-                                 location: right ? x + widths[column] : x, options: [:])
+                let bit = UInt32(1) << column
+                if table.right & bit != 0 {
+                    return NSTextTab(textAlignment: .right, location: x + widths[column], options: [:])
+                }
+                if table.center & bit != 0 {
+                    return NSTextTab(textAlignment: .center, location: x + widths[column] / 2, options: [:])
+                }
+                return NSTextTab(textAlignment: .left, location: x, options: [:])
             }
             content.addAttribute(.paragraphStyle, value: row, range: table.range)
+            // TextKit has no leading tab for the first cell. Indent only
+            // that row's first line, without changing its UTF-16 offsets.
+            for cell in table.firstCells {
+                let offset = widths[0] - cell.width
+                guard offset > 0 else { continue }
+                let indented = row.mutableCopy() as! NSMutableParagraphStyle
+                indented.firstLineHeadIndent = table.right & 1 != 0 ? offset : offset / 2
+                content.addAttribute(.paragraphStyle, value: indented, range: cell.range)
+            }
         }
     }
 
@@ -383,15 +399,15 @@ final class MarkdownPreview: NSScrollView {
     // column to the right. Set stops per table, keeping the selectable text
     // and every UTF-16 offset unchanged.
     private func measureTable(_ range: NSRange, in content: NSMutableAttributedString,
-                            text: NSString, style: NSParagraphStyle,
-                            widthsByCell: inout [NSAttributedString: CGFloat]) {
+                              text: NSString, style: NSParagraphStyle, right: UInt32, center: UInt32,
+                              widthsByCell: inout [NSAttributedString: CGFloat]) {
         let separators = CharacterSet(charactersIn: "\t\n")
         var widths: [CGFloat] = []
-        var numeric: [Bool] = []
+        var firstCells: [(range: NSRange, width: CGFloat)] = []
+        var firstWidth: CGFloat = 0
         var column = 0
         var start = range.location
         var rowStart = start
-        var header = true
         while start < NSMaxRange(range) {
             let next = text.rangeOfCharacter(from: separators, options: [],
                 range: NSRange(location: start, length: NSMaxRange(range) - start))
@@ -399,10 +415,7 @@ final class MarkdownPreview: NSScrollView {
             let cell = NSRange(location: start, length: end - start)
             // Keep the shape and tab budgets bounded for untrusted files.
             guard cell.length <= 512 && column < 32 else { return }
-            if widths.count == column {
-                widths.append(0)
-                numeric.append(column > 0)
-            }
+            if widths.count == column { widths.append(0) }
             let value = content.attributedSubstring(from: cell)
             let width: CGFloat
             if let measured = widthsByCell[value] {
@@ -413,24 +426,26 @@ final class MarkdownPreview: NSScrollView {
                 if widthsByCell.count < 128 { widthsByCell[value] = width }
             }
             widths[column] = max(widths[column], ceil(width))
-            if !header && numeric[column] && Double(value.string)?.isFinite != true {
-                numeric[column] = false
-            }
+            if column == 0 { firstWidth = width }
             if end < NSMaxRange(range), text.character(at: end) == 9 {
                 column += 1
             } else {
                 column = 0
-                header = false
                 // Add per-row identity only after measuring, so repeated cell
                 // values in different rows share the same shape cache.
                 let span = NSRange(location: rowStart, length: end - rowStart)
                 content.addAttribute(PreviewText.tableRow, value: rowStart, range: span)
+                if (right | center) & 1 != 0 {
+                    let row = NSRange(location: rowStart, length: min(end + 1, NSMaxRange(range)) - rowStart)
+                    firstCells.append((row, firstWidth))
+                }
                 rowStart = end + 1
             }
             start = end + 1
         }
         guard widths.count > 1 else { return }
-        tableLayouts.append(TableLayout(range: range, widths: widths, numeric: numeric, style: style))
+        tableLayouts.append(TableLayout(range: range, widths: widths, right: right, center: center,
+                                        firstCells: firstCells, style: style))
     }
 
     private func render() {
@@ -463,7 +478,7 @@ final class MarkdownPreview: NSScrollView {
 
         offsets = []
         headings = []
-        var tables: [NSRange] = []
+        var tables: [(range: NSRange, right: UInt32, center: UInt32)] = []
         var codeStarts: [Int] = []
         var start = 0
         content.beginEditing()
@@ -472,14 +487,16 @@ final class MarkdownPreview: NSScrollView {
             if Int(run.block) == offsets.count {
                 offsets.append(document.displayIndex(start))
                 if run.code { codeStarts.append(start) }
-                if run.table_header { tables.append(NSRange(location: start, length: 0)) }
+                if run.table_header {
+                    tables.append((NSRange(location: start, length: 0), run.right_columns, run.center_columns))
+                }
                 if run.heading != 0 {
                     let line = text.lineRange(for: NSRange(location: start, length: 0))
                     let title = text.substring(with: line).trimmingCharacters(in: .newlines)
                     headings.append((Int(run.block), title))
                 }
             }
-            if run.table && !tables.isEmpty { tables[tables.count - 1].length += end - start }
+            if run.table && !tables.isEmpty { tables[tables.count - 1].range.length += end - start }
             let scale = run.baseline == 0 ? 1.0 : 0.76
             let delta = run.heading == 1 ? 10 : run.heading == 2 ? 3 : run.mono ? -2 : 0
             let pt = CGFloat(points + delta) * scale
@@ -511,11 +528,12 @@ final class MarkdownPreview: NSScrollView {
             content.replaceCharacters(in: NSRange(location: index, length: 0), with: "\n")
         }
         layoutSubtreeIfNeeded()
-        for range in tables {
+        for (range, right, center) in tables {
             let location = document.displayIndex(range.location)
             let end = document.displayIndex(NSMaxRange(range))
             measureTable(NSRange(location: location, length: end - location), in: content,
-                         text: content.mutableString, style: table, widthsByCell: &widthsByCell)
+                         text: content.mutableString, style: table, right: right, center: center,
+                         widthsByCell: &widthsByCell)
         }
         placeTables(in: content)
         content.endEditing()

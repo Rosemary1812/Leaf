@@ -141,6 +141,46 @@ struct PreviewTests {
         }
     }
 
+    static func testExplicitAlignment(_ controller: PreviewController, file: URL) async throws {
+        let rows = ["序号\t左列\t居中\t右列", "1\t1\t2222\tA", "351\t1234\t3\tText"]
+        let body = """
+        | 序号 | 左列 | 居中 | 右列 |
+        | ---: | :--- | :---: | ---: |
+        | 1 | 1 | 2222 | A |
+        | 351 | 1234 | 3 | Text |
+        """
+        try body.write(to: file, atomically: true, encoding: .utf8)
+        let result = await prepare(controller, file)
+        precondition(result == nil)
+        let view = controller.view as! MarkdownPreview
+        let text = view.textView
+        let layout = text.layoutManager!
+        let container = text.textContainer!
+        let expected = rows.joined(separator: "\n")
+        let range = (text.string as NSString).range(of: expected)
+        precondition(range.location != NSNotFound)
+        text.setSelectedRange(range)
+        for width: CGFloat in [720, 360] {
+            view.frame.size.width = width
+            view.layoutSubtreeIfNeeded()
+            layout.ensureLayout(for: container)
+            precondition(text.selectedText == expected)
+            var index = range.location
+            let anchors = rows.map { line in
+                line.components(separatedBy: "\t").enumerated().map { column, cell -> CGFloat in
+                    let chars = NSRange(location: index, length: cell.utf16.count)
+                    index = NSMaxRange(chars) + 1
+                    let glyphs = layout.glyphRange(forCharacterRange: chars, actualCharacterRange: nil)
+                    let rect = layout.boundingRect(forGlyphRange: glyphs, in: container)
+                    return column == 1 ? rect.minX : column == 2 ? rect.midX : rect.maxX
+                }
+            }
+            for row in anchors {
+                precondition(zip(row, anchors[0]).allSatisfy { abs($0 - $1) < 2 }, "\(width)pt: \(anchors)")
+            }
+        }
+    }
+
     static func testNavigation(_ controller: PreviewController, file: URL) async throws {
         let view = controller.view as! MarkdownPreview
         let body = (1...99).map { "本地搜索 第 \($0) 段的关键词" }.joined(separator: "\n\n")
@@ -295,6 +335,7 @@ struct PreviewTests {
         precondition(again == nil && view.canExpand && view.headings.first?.block == 0)
         try await testNavigation(controller, file: file)
         try await testReadingStyle(PreviewController(), file: file)
+        try await testExplicitAlignment(PreviewController(), file: file)
         try await testTableColumns(controller, file: file)
         print("Quick Look passed (Blood parser, AppKit light/dark, selection, scope, cancellation, long lines, reload, incremental search, table alignment)")
     }

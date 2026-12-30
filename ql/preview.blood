@@ -18,6 +18,8 @@ pub struct PreviewRun {
     pub table: bool = false
     pub table_header: bool = false
     pub quote: bool = false
+    pub right_columns: u32 = 0
+    pub center_columns: u32 = 0
 }
 
 @repr(C) @derive(Copy)
@@ -40,6 +42,7 @@ priv fn run(b: book.Block, block: u64, end: u32, flags: u32) -> PreviewRun {
         code, quote, muted: quote || flags & book.COMMENT != 0,
         compact: b.kind == "th" || b.kind == "tr" || b.kind == "item",
         table: b.kind == "th" || b.kind == "tr", table_header: b.kind == "th",
+        right_columns: b.right_columns, center_columns: b.center_columns,
         baseline: if flags & book.SUPER != 0 { 1 } else if flags & book.SUB != 0 { -1 } else { 0 }
     }
 }
