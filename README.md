@@ -81,7 +81,7 @@
 
 ## 编辑与保存
 
-单击正文可定位，拖动可以选取文字。确认需要修改时，按 **Ctrl+E（⌘E）** 或点铅笔。当前段会显示 Markdown 源码，其他段落保持排版。按 **Esc** 或点对勾返回阅读，草稿和修改标记留在窗口内，点保存或按 **Ctrl+S** 才写入文件。
+单击正文可定位，拖动可以选取文字。确认需要修改时，按 **Ctrl+E（⌘E）** 或点铅笔。当前段保留可编辑的 Markdown 标记。增减标题开头的 `#` 会立即更新字号和间距，常见的加粗、强调、删除线和行内代码也随输入更新。离开段落后隐藏标记。按 **Esc** 或点对勾返回阅读，草稿和修改标记留在窗口内，点保存或按 **Ctrl+S** 才写入文件。
 
 - 正文中按 **Enter** 分段，上一段随即恢复排版。**Shift+Enter** 在段内换行。代码块中的 Enter 保留为普通换行。
 - **Ctrl+Z** 撤销，**Ctrl+Shift+Z** 重做。Mac 上用 ⌘ 代替 Ctrl。保存后依然可以撤销，需再次保存才会改动文件。
@@ -91,7 +91,7 @@
 - **Ctrl+Shift+S（⇧⌘S）** 只创建新文件，不能覆盖同名文件。保存时如果检测到原文件已被修改、替换或删除，请用这个快捷键另存。
 - 切换文档、重新加载或退出时，若有未保存的修改，请选择「保存」「不保存」或「取消」。选「取消」会留在当前文档，保留修改。
 
-**Editing and saving** · Select text to copy it. Click the pencil or press Ctrl+E (⌘E on Mac) to edit, or press Ctrl+N (⌘N on Mac) for a blank document. Press Enter to start a paragraph or Esc to restore formatting and keep your edits in the window. Press Ctrl+S (⌘S on Mac) to save. Ctrl+Shift+S (⇧⌘S) creates a new file only. Undo and redo remain available after saving. Renaming a shortcut link keeps its original reference ID. Edit paragraphs separately when they contain hidden definitions between them. Click a paragraph to edit the Markdown directly if a selection would split formatting markers.
+**Editing and saving** · Select text to copy it. Click the pencil or press Ctrl+E (⌘E on Mac) to edit, or press Ctrl+N (⌘N on Mac) for a blank document. Heading size and spacing update as you type, along with common emphasis, strikethrough and inline code. Markers stay editable until you leave the paragraph. Press Enter to start a paragraph or Esc to restore formatting and keep your edits in the window. Press Ctrl+S (⌘S on Mac) to save. Ctrl+Shift+S (⇧⌘S) creates a new file only. Undo and redo remain available after saving. Renaming a shortcut link keeps its original reference ID. Edit paragraphs separately when they contain hidden definitions between them. Click a paragraph to edit the Markdown directly if a selection would split formatting markers.
 
 Save a copy for built-in samples or if Bloodslide detects that another program changed, replaced or deleted the original. Choose Cancel (取消) when switching documents, reloading or quitting to keep editing. Use nonblank UTF-8 `.md` or `.markdown` files up to 1 MiB each.
 

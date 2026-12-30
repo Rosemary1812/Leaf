@@ -64,7 +64,7 @@ test "Live heading and emphasis apply on the closing keystroke in a new document
         assert w.app.docs[0].blocks[1].spans[0].flags==book.BOLD
         assert w.app.article.focus.byte=="**风**".len()
         article_event(mut w,key_event(127,0))
-        assert w.app.docs[0].blocks[1].spans.is_empty()
+        assert w.app.docs[0].blocks[1].spans[0].flags==book.EMPHASIS
         assert draft_text(w.app.writer.draft)=="## 中文\n\n**风*"
     }
 }
