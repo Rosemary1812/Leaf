@@ -173,9 +173,9 @@ test "Workflow distinguishes duplicate headings and navigates Chinese matches in
         w.key(27,0)
         assert w.app.query.is_empty()
         w.key(61)
-        assert w.app.size==18
-        w.key(45)
         assert w.app.size==17
+        w.key(45)
+        assert w.app.size==16
         w.event(ui.engine.EV_RESIZE,710*16,770*16)
         w.key(107)
         assert w.app.shelf && w.scene.focused()==search_id()
@@ -210,7 +210,7 @@ test "Workflow reopens a starred document with progress and typography from a pr
         w.click(sheet_id().child("top").child("night"))
         assert w.app.dark
         w.click(sheet_id().child("字号").child("more"))
-        w.click(sheet_id().child("行距").child("more"))
+        w.click(sheet_id().child("行高").child("more"))
         w.click(sheet_id().child("栏宽").child("less"))
         w.click(sheet_id().child("top").child("close"))
         assert w.app.sheet==.Closed
@@ -228,7 +228,7 @@ test "Workflow reopens a starred document with progress and typography from a pr
         defer close_library(reopened)
         let next = workflow(reopened,"")
         assert next.app.section==.Recent && next.app.root.is_empty()
-        assert next.app.size==18 && next.app.spacing==3 && next.app.column==650
+        assert next.app.size==17 && next.app.spacing==3 && next.app.column==590
         assert next.app.dark
         next.key(51)
         assert next.app.section==.Stars && next.app.saved.len()==2
@@ -237,7 +237,7 @@ test "Workflow reopens a starred document with progress and typography from a pr
         assert next.app.root==shelf && next.app.doc==1 && next.app.page.offset()>0
         assert next.app.pct==progress
         next.key(48)
-        assert next.app.size==17 && next.app.spacing==2 && next.app.column==700
+        assert next.app.size==16 && next.app.spacing==2 && next.app.column==640
     }
 }
 

@@ -51,7 +51,7 @@ test "headings and long mixed text reflow into bounded visible lines" {
     let wide = provide { ui.WindowHost } { test_article(blocks,690.0) }
     assert a.rows[0].pt>a.rows[1].pt && a.rows[1].lines.len()>300
     let gap = article_height(a,0)-a.rows[0].bottom+a.rows[1].top
-    assert gap>=23.9 && gap<=24.1
+    assert gap>=10.9 && gap<=11.1
     assert article_height(a,1) > article_height(wide,1)*2.0
     let line = a.rows[1].lines[200]
     let (first,_) = visible_lines(a.rows[1],0,line.y+1.0,line.y+40.0)
@@ -139,4 +139,13 @@ test "root rules stay with their operand and preserve the visible search range" 
     let _ = article_drag(mut a,0,test_drag(.Start,row.glyphs[0].x,y))
     let _ = article_drag(mut a,0,test_drag(.End,row.glyphs[4].x,y))
     assert article_selection(a,blocks)==term
+}
+
+test "Reading defaults keep a compact heading attached to its paragraph" {
+    let blocks = book.parse("# 题目\n\n引言\n\n## 说明\n\n正文")
+    let a = provide { ui.WindowHost } { test_article(blocks,640.0) }
+    assert a.rows.len()==4
+    assert a.rows[0].pt==26.0 && a.rows[2].pt==19.0
+    assert a.rows[3].pt==16.0 && a.rows[3].step==26.0
+    assert a.rows[2].top > a.rows[2].height-a.rows[2].bottom+a.rows[3].top
 }

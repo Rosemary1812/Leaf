@@ -13,7 +13,7 @@ priv fn stepper(mut v: ui.View<Msg>, p: Palette, title: str, label: str, less: F
 }
 
 priv fn type_settings(mut v: ui.View<Msg>, s: App, p: Palette) {
-    let steps = ["1.00","1.10","1.20","1.30","1.40","1.50"]
+    let line_height = (s.size.to_f32()*body_leading(s.spacing)+0.5).to_u64()
     v.row("top",ui.Box { h: .Fixed(33.0), align: .Center }) { mut v =>
         v.text("title","阅读设置",label_style(mut v,p.ink,16.0,true))
         v.space()
@@ -21,7 +21,7 @@ priv fn type_settings(mut v: ui.View<Msg>, s: App, p: Palette) {
         tool(mut v,p,"close",.Close,"关闭",.Dismiss,"",true,28.0)
     }
     stepper(mut v,p,"字号","${s.size} px",.Size(-1),.Size(1),s.size>14,s.size<26)
-    stepper(mut v,p,"行距",steps[s.spacing],.Spacing(-1),.Spacing(1),s.spacing>0,s.spacing<5)
+    stepper(mut v,p,"行高","$line_height px",.Spacing(-1),.Spacing(1),s.spacing>0,s.spacing<5)
     stepper(mut v,p,"栏宽","${s.column} px",.Width(-1),.Width(1),s.column>500,s.column<900)
     text_button(mut v,p,"reset","恢复默认",false,.Format(.Reset))
 }

@@ -32,12 +32,12 @@ test "macOS reader menu preserves text order and retries a full inbox" {
         for ch in "中文".chars() { assert win.post_event(ui.engine.EV_TEXT,0,0,ch.to_i32()) }
         poll_reader(mut s,mut win,mut scene,delegate.word,mut events,0)
         assert s.query=="abc" && s.find_text=="中文" && scene.focused()==find_id()
-        assert s.size==17
+        assert s.size==16
 
         // Ordinary shortcuts still pass through the standard key handler.
         for _ in 0..2 { assert win.post_event(ui.engine.EV_KEY,1,61,0) }
         poll_reader(mut s,mut win,mut scene,delegate.word,mut events,0)
-        assert s.size==19
+        assert s.size==18
 
         // Fill the real inbox. Reset then increase must run in order, once.
         let filled = 0u64
@@ -51,7 +51,7 @@ test "macOS reader menu preserves text order and retries a full inbox" {
         for _ in 0..(filled/32+2) {
             poll_reader(mut s,mut win,mut scene,delegate.word,mut events,0)
         }
-        assert Incoming.count(pending_commands(delegate))==0 && s.size==18
+        assert Incoming.count(pending_commands(delegate))==0 && s.size==17
         // New commands must also pass the native tag range check.
         for tag in [42i64,42i64] {
             let before = editing(s)
@@ -65,6 +65,6 @@ test "macOS reader menu preserves text order and retries a full inbox" {
         assert Incoming.associated(delegate,Incoming.selector(c"bloodslideWindowHost"))==0
         menu_command_cb(delegate,0,item)
         poll_reader(mut s,mut win,mut scene,delegate.word,mut events,0)
-        assert s.size==18
+        assert s.size==17
     }
 }

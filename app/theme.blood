@@ -39,14 +39,14 @@ priv fn palette(night: bool) -> Palette {
             paper: ui.Color.from_rgb(0xffffff, 1.0),
             side: ui.Color.from_rgb(0xf7f7f7, 1.0),
             toolbar: ui.Color.from_rgb(0xffffff, 1.0),
-            fg: ui.Color.from_rgb(0x252525, 1.0),
-            ink: ui.Color.from_rgb(0x1c1c1c, 1.0),
-            detail: ui.Color.from_rgb(0x555555, 1.0),
+            fg: ui.Color.from_rgb(0x292929, 1.0),
+            ink: ui.Color.from_rgb(0x191919, 1.0),
+            detail: ui.Color.from_rgb(0x666666, 1.0),
             emphasis: ui.Color.from_rgb(0x242424, 1.0),
             selected: ui.Color.from_rgb(0xe5e5e5, 1.0),
             hover: ui.Color.from_rgb(0xeaeaea, 1.0),
             rule: ui.Color.from_rgb(0xe7e7e7, 1.0),
-            band: ui.Color.from_rgb(0xf5f5f5, 1.0),
+            band: ui.Color.from_rgb(0xf6f6f6, 1.0),
             hit: ui.Color.from_rgb(0x252525, 1.0),
             hit_text: ui.Color.from_rgb(0xffffff, 1.0)
         }
