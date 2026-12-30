@@ -206,6 +206,23 @@ priv fn move_writer(mut s: App, win: ui.Window, i: u64, byte: u64, selecting: bo
     ensure_caret_visible(mut s,win)
 }
 
+// ATX headings need at most three spaces, six hashes and the next byte.
+// Let the reader handle Setext underlines and nested heading markers.
+priv fn live_level(text: str, previous: u64) -> u64 {
+    if text.len()<=8192 && (text.contains("\n") || text.contains("\r") ||
+        (previous>0 && !text.starts_with("#") && text.contains("#"))) {
+        let blocks = book.parse(text)
+        if blocks.len()==1 && blocks[0].kind=="heading" { return blocks[0].level }
+        return 0
+    }
+    let start: u64 = 0
+    while start<3 && start<text.len() && text.byte(start)==32 { start+=1 }
+    let end = start
+    while end<text.len() && end-start<6 && text.byte(end)==35 { end+=1 }
+    if end<text.len() && text.byte(end)!=32 && text.byte(end)!=9 { return 0 }
+    end-start
+}
+
 priv fn refresh_row(mut s: App, win: ui.Window, range: EditRow, cursor: u64, unchanged: u64 = 0)
     needs { ui.WindowHost } {
     let i = range.index
@@ -214,10 +231,13 @@ priv fn refresh_row(mut s: App, win: ui.Window, range: EditRow, cursor: u64, unc
     let prefix = if unchanged>0 && unchanged<=old.text.len() && unchanged<=text.len()
         && old.text.is_char_boundary(unchanged) && text.is_char_boundary(unchanged)
         && old.text[0..unchanged]==text[0..unchanged] { unchanged } else { 0u64 }
-    // Keep the heading's type ramp and the original byte coordinates.
-    // A block with a non-text representation edits its source in place.
-    let kind = if old.kind=="heading" { "heading" } else { "para" }
-    let block = book.Block { kind, level:old.level, text:move text,
+    // Style the source in place. Caret, selection and IME offsets stay in
+    // draft bytes until the user leaves this row.
+    let level = if range.prose { live_level(text,old.level) } else { 0u64 }
+    let kind = if level>0 { "heading" } else { "para" }
+    let spans = if range.prose { book.edit_spans(text) } else { [] }
+    if level!=old.level { prefix = 0 }
+    let block = book.Block { kind, level, text:move text, spans:move spans,
         source_start:old.source_start, source_end:old.source_end }
     s.docs[s.doc].blocks[i] = move block
     s.writer.row = .Some(range)

@@ -1,0 +1,70 @@
+namespace leaf
+
+test "Live heading resize follows the source caret before blur and keeps draft bytes" {
+    provide { std.sys.Host, std.os.Libc, ui.WindowHost, ui.desktop.Host.Memory, Sqlite, Files } {
+        let root = visible_fixture()?
+        defer { std.os.remove_all(root) ?? () }
+        let file = "$root/标题.md"
+        let original = "前文\n\n# 调到舒服的样子\n\n## 二级\n\n尾段"
+        std.sys.Fs.write(file,std.bytes.of_str(original))?
+        let store = init_store(":memory:")
+        defer close_library(store)
+        let w = workflow(store,file)
+        defer { release_article(mut w.app.article,mut w.win); w.win.close() }
+        let h1 = w.app.article.rows[1].pt
+        let h2 = w.app.article.rows[2].pt
+        let gap = w.app.article.rows[2].top
+        let body = w.app.article.rows[0].pt
+        place_in_text(mut w,1,0)
+        move_writer(mut w.app,w.win,1,1,false)
+        inline_type(mut w,"#")
+        assert w.app.article.focus.byte==2 && w.app.writer.focused
+        assert w.app.article.rows[1].pt==h2 && w.app.article.rows[1].top==gap
+        assert w.app.docs[0].blocks[1].text=="## 调到舒服的样子"
+        inline_type(mut w,"#")
+        assert w.app.article.rows[1].pt<h2 && w.app.article.rows[1].pt>body
+        erase_written(mut w.app,mut w.win,true)
+        assert w.app.article.rows[1].pt==h2
+        erase_written(mut w.app,mut w.win,true)
+        assert w.app.article.rows[1].pt==h1
+        erase_written(mut w.app,mut w.win,true)
+        assert w.app.article.rows[1].pt==body && w.app.docs[0].blocks[1].kind=="para"
+        inline_type(mut w,"##")
+        assert w.app.article.rows[1].pt==h2
+        place_in_text(mut w,3,0)
+        assert w.app.docs[0].blocks[1].text=="调到舒服的样子" && w.app.article.rows[1].pt==h2
+        assert std.sys.Fs.read_text(file)?==original
+        article_event(mut w,key_event(115,1))
+        assert std.sys.Fs.read_text(file)?=="前文\n\n## 调到舒服的样子\n\n## 二级\n\n尾段"
+    }
+}
+
+test "Live heading prefix agrees with the Markdown reader" {
+    for text in ["#", "## ", "### 标题", "   ####\t标题", "###### 六", "####### 七", "    # 缩进",
+                 "#缺空格", "正文 # 片段", "山间\n---", "##\u{3000}全角", "\\# 转义"] {
+        let parsed = book.parse(text)
+        let level = if parsed.len()==1 && parsed[0].kind=="heading" { parsed[0].level } else { 0u64 }
+        assert live_level(text,0)==level
+    }
+}
+
+test "Live heading and emphasis apply on the closing keystroke in a new document" {
+    provide { std.sys.Host, std.os.Libc, ui.WindowHost, ui.desktop.Host.Memory, Sqlite, Files } {
+        let store = init_store(":memory:")
+        defer close_library(store)
+        let w = workflow(store,"")
+        defer { release_article(mut w.app.article,mut w.win); w.win.close() }
+        article_event(mut w,key_event(110,1))
+        inline_type(mut w,"## ")
+        assert w.app.docs[0].blocks[0].level==2
+        inline_type(mut w,"中文")
+        article_event(mut w,key_event(13,0))
+        inline_type(mut w,"**风**")
+        assert w.app.docs[0].blocks[1].spans.len()==1
+        assert w.app.docs[0].blocks[1].spans[0].flags==book.BOLD
+        assert w.app.article.focus.byte=="**风**".len()
+        article_event(mut w,key_event(127,0))
+        assert w.app.docs[0].blocks[1].spans.is_empty()
+        assert draft_text(w.app.writer.draft)=="## 中文\n\n**风*"
+    }
+}
