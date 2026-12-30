@@ -1,0 +1,35 @@
+namespace book
+
+test "edit spans address source bytes in the heading, leaving delimiters editable" {
+    let text = "## 山谷 **山谷** *山谷* ~~山谷~~ `山谷`"
+    let spans = edit_spans(text)
+    assert spans.len()==4
+    assert spans[0].flags==BOLD && spans[0].start=="## 山谷 **".len()
+    assert spans[1].flags==EMPHASIS && spans[1].start=="## 山谷 **山谷** *".len()
+    assert spans[2].flags==STRIKE
+    assert spans[3].flags==MONO
+    for span in spans { assert text[span.start..span.end]=="山谷" }
+}
+
+test "edit spans follow Markdown nesting, escapes and incomplete input" {
+    let text = "\\*甲\\* **乙 *丙* 丁** `**戊**`"
+    let spans = edit_spans(text)
+    assert spans.len()==4
+    assert spans[0].flags==BOLD && text[spans[0].start..spans[0].end]=="乙 "
+    assert spans[1].flags==(BOLD | EMPHASIS) && text[spans[1].start..spans[1].end]=="丙"
+    assert spans[2].flags==BOLD && text[spans[2].start..spans[2].end]==" 丁"
+    assert spans[3].flags==MONO && text[spans[3].start..spans[3].end]=="**戊**"
+    assert edit_spans("**尚未闭合").is_empty()
+    assert edit_spans("word_break_here").is_empty()
+    assert edit_spans("**a&amp;b**").is_empty()
+    assert edit_spans("```md\n**山谷**\n```").is_empty()
+}
+
+test "edit spans bound per-keystroke work independently of document size" {
+    let many = ""
+    for _ in 0..17 { many.push("**词** ") }
+    assert edit_spans(many).is_empty()
+    let huge = "**词**"
+    for _ in 0..8192 { huge.push("a") }
+    assert edit_spans(huge).is_empty()
+}
