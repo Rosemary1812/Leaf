@@ -153,12 +153,35 @@ fn outline_view(mut v: ui.View<Msg>, s: App, p: Palette, g: Geometry) {
     }
 }
 
+priv fn copy_id(i: u64) -> ui.Id {
+    article_id().index(i).child("header").child("copy")
+}
+
+// The article owns drag capture. Observe the pointer without adding a
+// second control over selectable code or rebuilding on every mouse move.
+priv fn hovered_code(s: App, g: Geometry) -> ui.Id {
+    if !s.loaded || s.sheet != .Closed || g.page <= 0.0 { return ui.Id.none() }
+    let left = g.left+(g.page-g.column)*0.5
+    let top = g.height-g.body
+    if s.mouse_x<left || s.mouse_x>=left+g.column || s.mouse_y<top || s.mouse_y>=g.height { return ui.Id.none() }
+    let at = s.page.offset()+ui.engine.units(s.mouse_y-top)
+    if at>=s.page.rows.total() { return ui.Id.none() }
+    let hit = s.page.rows.seek(at)
+    let i = hit.row
+    if i>=s.article.rows.len() || s.docs[s.doc].blocks[i].kind!="code" { return ui.Id.none() }
+    let row = s.article.rows[i]
+    let y = ui.engine.points(at-hit.top)
+    if y<row.top-14.0 || y>row.bottom+14.0 || !row.graph.nodes.is_empty() { return ui.Id.none() }
+    copy_id(i)
+}
+
 fn article_view(mut v: ui.View<Msg>, s: App, p: Palette, g: Geometry) {
     let at = s.page.shown()
     let blocks = s.docs[s.doc].blocks
     let query = term(s)
     let offset = s.page.offset()
     let inset = (g.page-g.column)*0.5
+    let hovered = hovered_code(s,g)
     v.col("center",ui.Box { w: .Fixed(g.page), h: .Fill, style: surface(mut v,p.paper) }) { mut v =>
         if s.within { results_bar(mut v,s,p) }
         v.row("body",ui.Box { h: .Fixed(g.body), pad: ui.Insets { left: inset } }) { mut v =>
@@ -168,7 +191,8 @@ fn article_view(mut v: ui.View<Msg>, s: App, p: Palette, g: Geometry) {
                     let linked = !b.link.is_empty() && linked_document(s.docs,s.doc,b.link) < s.docs.len()
                     let active = s.hit < s.found.len() && s.found[s.hit] == i
                     let top = ui.engine.points(offset-s.page.rows.top(i))
-                    article_block(mut v,s.article,b,i,query,active,linked,std.num.max(0.0,top),top+g.body)
+                    let copy = b.kind=="code" && (hovered==copy_id(i) || s.copy_focus==copy_id(i))
+                    article_block(mut v,s.article,b,i,query,active,linked,std.num.max(0.0,top),top+g.body,copy)
                 }
             }
             // A row can be recycled before pointer-up. Keep capture on the

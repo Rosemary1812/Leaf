@@ -228,7 +228,7 @@ priv fn text_pointer(s: App, scene: ui.Scene<Msg>, x: f32, y: f32) -> ui.Pointer
     if i>=s.article.rows.len() { return .Default }
     let block = s.docs[s.doc].blocks[i]
     if block.kind=="code" {
-        let copy = article_id().index(i).child("header").child("copy")
+        let copy = copy_id(i)
         if scene.rect_of(copy) is .Some(rect) && rect.contains(x,y) { return .Pointer }
     }
     if !block.link.is_empty() {
@@ -256,8 +256,11 @@ fn route(mut s: App, mut win: ui.Window, mut scene: ui.Scene<Msg>, ev: ui.engine
         return
     }
     if ev.kind == ui.engine.EV_MOVE || ev.kind == ui.engine.EV_DOWN || ev.kind == ui.engine.EV_UP {
+        let g = metrics(s)
+        let before = hovered_code(s,g)
         s.mouse_x = ev.a.to_f32()/16.0
         s.mouse_y = ev.b.to_f32()/16.0
+        if before != hovered_code(s,g) { scene.invalidate() }
         if !s.offscreen && ev.kind==ui.engine.EV_MOVE {
             let _ = win.set_cursor(text_pointer(s,scene,s.mouse_x,s.mouse_y))
         }
@@ -297,6 +300,10 @@ fn route(mut s: App, mut win: ui.Window, mut scene: ui.Scene<Msg>, ev: ui.engine
         }
     }
     if !win.route_event_with(ev, mut scene, mut s, draw, on) { send(mut s,mut win,mut scene,.Quit); return }
+    if ev.kind==ui.engine.EV_KEY || ev.kind==ui.engine.EV_DOWN {
+        let focus = if ev.kind==ui.engine.EV_KEY { scene.focused() } else { ui.Id.none() }
+        if s.copy_focus!=focus { s.copy_focus=focus; scene.invalidate() }
+    }
     // A field can receive focus on mouse-down without emitting an Input.
     if s.writer.focused && (scene.focused()==search_id() || scene.focused()==find_id()) {
         finish_writing(mut s,mut win)

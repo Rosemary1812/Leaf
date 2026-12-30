@@ -182,9 +182,13 @@ priv fn paint_lines(mut v: ui.View<Msg>, a: Article, row: ArticleRow, p: Palette
 }
 
 priv fn graph_edges(mut ctx: ui.canvas.Ctx, graph: Flow, p: Palette) {
-    let wire = ui.canvas.StrokeStyle { width:1.3, ink:p.detail }
+    let wire = ui.canvas.StrokeStyle { width:1.0, ink:p.detail }
     for edge in graph.edges {
         let (a,b) = edge_ends(graph,edge)
+        if edge.label.is_empty() && graph.horizontal && a.y == b.y && b.x-a.x > 25.0 {
+            a.x += 9.0
+            b.x -= 9.0
+        }
         let st = wire
         if edge.kind == 2 { st.caps = ui.CAP_DASH; st.dash_period = 8.0; st.dash_duty = 0.56 }
         if edge.kind == 3 { st.width = 2.5 }
@@ -201,8 +205,8 @@ priv fn graph_edges(mut ctx: ui.canvas.Ctx, graph: Flow, p: Palette) {
         }
         if edge.kind == 1 { continue }
         if graph.horizontal {
-            ctx.line(ui.canvas.Pt.new(b.x-6.0,b.y-4.0),b,wire)
-            ctx.line(ui.canvas.Pt.new(b.x-6.0,b.y+4.0),b,wire)
+            ctx.line(ui.canvas.Pt.new(b.x-4.5,b.y-3.5),b,wire)
+            ctx.line(ui.canvas.Pt.new(b.x-4.5,b.y+3.5),b,wire)
         } else {
             ctx.line(ui.canvas.Pt.new(b.x-4.0,b.y-6.0),b,wire)
             ctx.line(ui.canvas.Pt.new(b.x+4.0,b.y-6.0),b,wire)
@@ -235,7 +239,7 @@ priv fn graph_view(mut v: ui.View<Msg>, row: ArticleRow, p: Palette, width: f32,
         rect.y += row.top
         if node.shape != 2 {
             let radius = if node.shape == 0 { 4.0 } else if node.shape == 1 { 10.0 } else { rect.h*0.5 }
-            let _ = v.paint_rect(ui.PaintRect { at:rect, fill:p.band, radius, border_w:1.0, border_color:p.detail })
+            let _ = v.paint_rect(ui.PaintRect { at:rect, fill:p.band, radius })
         }
         paint_words(mut v,node.label,rect,ui.Font.aligned(14.0,ui.FACE_MEDIUM,.Center),p.ink)
     }
@@ -243,15 +247,18 @@ priv fn graph_view(mut v: ui.View<Msg>, row: ArticleRow, p: Palette, width: f32,
     v.canvas_static("wires",ui.Size { w:width, h:graph.height }) { mut ctx => graph_edges(mut ctx,graph,p) }
 }
 
-priv fn code_header(mut v: ui.View<Msg>, row: ArticleRow, i: u64, p: Palette) {
-    v.spacer("before",.Fill,.Fixed { pt:row.top-31.0 })
+priv fn code_header(mut v: ui.View<Msg>, row: ArticleRow, i: u64, p: Palette, show: bool) {
+    // Preserve the hit target and keyboard focus order while the icon is hidden.
+    v.spacer("before",.Fill,.Fixed { pt:row.top-8.0 })
     v.row("header",ui.Box { h:.Fixed { pt:26.0 }, justify:.End }) { mut v =>
         let button = v.style(ui.Style { radius:6.0, hover_bg:.Some(p.hover), pressed_bg:.Some(p.selected) })
         v.row("copy",ui.Box { w:.Fixed(32.0), h:.Fixed(26.0), style:button }) { mut v =>
-            let _ = v.paint_rect(ui.PaintRect { at:ui.Rect.new(9.0,6.0,9.0,9.0), radius:2.0,
+            if show {
+                let _ = v.paint_rect(ui.PaintRect { at:ui.Rect.new(9.0,6.0,9.0,9.0), radius:2.0,
                                                  fill:ui.Color.clear(), border_w:1.6, border_color:p.detail })
-            let _ = v.paint_rect(ui.PaintRect { at:ui.Rect.new(14.0,11.0,9.0,9.0), radius:2.0,
+                let _ = v.paint_rect(ui.PaintRect { at:ui.Rect.new(14.0,11.0,9.0,9.0), radius:2.0,
                                                  fill:p.band, border_w:1.6, border_color:p.detail })
+            }
         }
         v.on_click(.CopyCode(i))
         v.describe(0u8,"复制代码")
@@ -260,7 +267,7 @@ priv fn code_header(mut v: ui.View<Msg>, row: ArticleRow, i: u64, p: Palette) {
 }
 
 priv fn article_block(mut v: ui.View<Msg>, a: Article, b: book.Block, i: u64, query: str, active: bool,
-                 linked: bool, top: f32, bottom: f32) {
+                 linked: bool, top: f32, bottom: f32, show_copy: bool = false) {
     if i >= a.rows.len() { return }
     let row = a.rows[i]
     let width = a.style.width
@@ -272,15 +279,14 @@ priv fn article_block(mut v: ui.View<Msg>, a: Article, b: book.Block, i: u64, qu
         } else if !row.graph.nodes.is_empty() {
             graph_view(mut v,row,p,width,b.text)
         } else {
-            if b.kind == "quote" {
-                paint_box(mut v,0.0,row.top-4.0,3.0,row.bottom-row.top+8.0,1.5,p.emphasis)
+            if i > 0 && b.kind == "heading" && b.level == 2 {
+                paint_box(mut v,0.0,row.top-15.0,width,1.0,0.0,p.rule)
+            } else if b.kind == "quote" {
+                paint_box(mut v,0.0,row.top,2.0,row.bottom-row.top,0.0,p.selected)
             } else if b.kind == "th" || b.kind == "tr" {
-                if b.kind == "th" { paint_box(mut v,0.0,row.top-10.0,width,row.bottom-row.top+20.0,0.0,p.band) }
-                paint_box(mut v,0.0,row.bottom+10.0,width,1.0,0.0,p.rule)
+                paint_box(mut v,0.0,row.bottom+8.0,width,1.0,0.0,p.rule)
             } else if b.kind == "code" {
-                paint_box(mut v,0.0,row.top-36.0,width,row.bottom-row.top+50.0,10.0,p.band)
-                let lang = if b.lang == "mermaid" { "Mermaid · 源码" } else if b.lang.is_empty() { "纯文本" } else { b.lang.clone() }
-                paint_words(mut v,lang,ui.Rect.new(18.0,row.top-31.0,width-80.0,26.0),ui.Font.sized(12.0,ui.FACE_MEDIUM),p.detail)
+                paint_box(mut v,0.0,row.top-14.0,width,row.bottom-row.top+28.0,6.0,p.band)
             } else if i==0 && a.rows.len()==1 && b.kind=="para" && b.text.is_empty() && a.preedit.is_empty() {
                 paint_words(mut v,"开始写作…",ui.Rect.new(4.0,row.top,width-4.0,row.step),
                     ui.Font.sized(row.pt,row.face),p.detail)
@@ -290,7 +296,7 @@ priv fn article_block(mut v: ui.View<Msg>, a: Article, b: book.Block, i: u64, qu
             paint_rows(mut v,a,row,p,b,i,query,active,linked,top,bottom)
             paint_caret(mut v,a,i,p)
             if b.kind == "code" {
-                code_header(mut v,row,i,p)
+                code_header(mut v,row,i,p,show_copy)
             } else if !row.picture.is_none() {
                 v.spacer("before",.Fill,.Fixed { pt:row.top-row.display.h-8.0 })
                 v.image("photo",row.display,row.picture)

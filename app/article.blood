@@ -407,8 +407,8 @@ priv fn layout_block(win: ui.Window, mut cache: Measurements, b: book.Block,
         }
         row.step = row.pt*(if b.level == 1 { 1.31 } else { 1.38 })
     } else if b.kind == "quote" {
-        row.pt = size-1.0
-        row.step = row.pt*leading
+        row.pt = size
+        row.step = row.pt*1.7
         row.top = above+15.0
         left = 19.0
         after = 13.0
@@ -442,13 +442,14 @@ priv fn layout_block(win: ui.Window, mut cache: Measurements, b: book.Block,
             }
         }
         row.pt = size-2.0
-        row.step = row.pt*1.48
+        row.step = row.pt*(22.0/14.0)
         row.face = ui.FACE_MONO
         row.keyword_face = keyword_face
-        row.top = above+45.0
-        after = 23.0
+        row.top = above+22.0
+        after = 22.0
         left = 18.0
-        right = 18.0
+        // Keep the copy target clear even when the first line wraps.
+        right = 44.0
     } else if b.unavailable || !b.image.is_empty() {
         for photo in photos {
             if photo.block == i {

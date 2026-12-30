@@ -146,6 +146,12 @@ test "Workflow distinguishes duplicate headings and navigates Chinese matches in
         assert box.w>0.0 && box.h>0.0
         let x = box.x+box.w*0.5
         let y = box.y+box.h*0.5
+        // Enter the code body away from the icon, then leave it again.
+        assert hovered_code(w.app,metrics(w.app)).is_none()
+        w.event(ui.engine.EV_MOVE,((x-96.0)*16.0).to_i32(),(y*16.0).to_i32())
+        assert hovered_code(w.app,metrics(w.app))==copy
+        w.event(ui.engine.EV_MOVE,0,0)
+        assert hovered_code(w.app,metrics(w.app)).is_none()
         w.scene.input_with(mut w.app,.Down { x,y },draw,on)
         w.scene.input_with(mut w.app,.Up { x,y },draw,on)
         assert w.app.actions==[Msg.CopyCode(1)]
